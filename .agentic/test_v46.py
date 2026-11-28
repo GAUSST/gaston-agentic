@@ -177,13 +177,15 @@ class CompileTests(Fixture):
             self.assertEqual(argv[-1],'test-compile');self.assertIn('-o',argv);self.assertNotIn('test',argv)
             self.assertTrue(any(x.startswith('-Dmaven.repo.local=') and 'backend-dependencies' in x for x in argv));self.assertIn('backend-dependencies',kw['env']['MAVEN_USER_HOME']);self.assertNotIn('GASTON_LEAD_TOKEN',kw['env'])
             return subprocess.CompletedProcess(argv,0,stdout='BUILD SUCCESS',stderr='')
-        with patch.object(backend_runner,'installed_jdks',return_value=[]),patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'),patch.object(backend_runner.subprocess,'run',side_effect=execute),patch.dict(os.environ,{'GASTON_LEAD_TOKEN':'private'}):
+        with patch.object(backend_runner,'run',side_effect=backend_runner._run),patch.object(backend_runner,'installed_jdks',return_value=[]),patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'),patch.object(backend_runner.subprocess,'run',side_effect=execute),patch.dict(os.environ,{'GASTON_LEAD_TOKEN':'private'}):
             result=compile_gate.check(self.root,'backend')
         self.assertEqual(result['status'],'pass');self.assertEqual(result['goal'],'test-compile');self.assertEqual(compile_gate.projects_for_paths(self.root,[self.code]),['backend'])
         self.assertEqual(vm.run_backend_tests('backend','test-compile')['status'],'blocked')
     def test_read_only_cache_error_reported_blocked(self):
-        with patch.object(backend_runner,'installed_jdks',return_value=[]),patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'),patch.object(backend_runner.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='Read-only file system',stderr='')):
-            self.assertEqual(compile_gate.check(self.root,'backend')['status'],'blocked')
+        with patch.object(backend_runner,'run',side_effect=backend_runner._run),patch.object(backend_runner,'installed_jdks',return_value=[]),patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'),patch.object(backend_runner.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='Read-only file system',stderr='')):
+            result=compile_gate.check(self.root,'backend')
+            self.assertEqual(result['status'],'blocked')
+            self.assertEqual(result['reason_code'],'CACHE_UNAVAILABLE')
     def test_compile_receipt_is_attempt_and_material_bound(self):
         self.init_git();digest=compile_gate.material_fingerprint(self.root,'backend')
         orch.put(compile_gate.receipt_path(self.folder,ATTEMPT,'backend'),{'attempt':ATTEMPT,'project':'backend','fingerprint':digest,'result':{'status':'pass'}})
