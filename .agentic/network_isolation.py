@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import socket
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -31,7 +32,7 @@ def isolated_command(argv):
 def _enter(ip, argv):
     # The trusted helper runs only inside the freshly created namespace.
     # Refuse to run project code if the namespace has any external interface.
-    if set(os.listdir('/sys/class/net')) != {'lo'}:
+    if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Expected a loopback-only network namespace')
     subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
                    stdin=subprocess.DEVNULL, timeout=10)

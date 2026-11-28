@@ -137,7 +137,7 @@
     ".agentic/test_documentation_review.py": "bdc92a427de521f87896353afb23aa1d6761ac2f30568b7b9a962dc124423e44",
     ".agentic/test_work_plan_supersession.py": "97170b367f44c0eb53b11f822df61d537e8be42a7559a6c94bc42c2bef8c7737",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
-    ".agentic/network_isolation.py": "a1c327471f377530e13f3416bc89e8def8cd191bdba2d90497b5a8d7a46a87f3",
+    ".agentic/network_isolation.py": "d04055c3e404cba8990b2bab50d14a7a90aee859b7ef8546ad25574afd958b1e",
     ".agentic/test_network_isolation.py": "bc13656aaf7704f99a6612704ad6e52d9fa36150e5dfd4b6b81349b000bf0a27"
   },
   "build": "1.7.8"
