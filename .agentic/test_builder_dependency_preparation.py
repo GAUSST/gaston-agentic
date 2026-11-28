@@ -58,7 +58,8 @@ class BuilderDependencyPreparationTests(unittest.TestCase):
         self.assertFalse((self.root/'.agentic/local/backend-dependencies/maven-repository/prepared.marker').exists())
 
     def test_explicit_preparation_warms_cache_then_builder_offline_passes(self):
-        result=vm.prepare_builder_dependencies('arbitrary-java-service',True,True,'Yes, download project build dependencies')
+        with patch.object(vm,'_grant_network',return_value=None):
+            result=vm.prepare_builder_dependencies('arbitrary-java-service',True,True,'Yes, download project build dependencies')
         self.assertEqual(result['status'],'pass',result)
         self.assertTrue(result['ready_for_delegation'])
         self.assertEqual(result['preflight']['resolution_mode'],'online_fallback')

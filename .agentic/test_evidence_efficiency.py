@@ -56,6 +56,7 @@ class EvidenceEfficiencyTests(unittest.TestCase):
                     'network_enforced':not kwargs.get('allow_network'),
                     'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0','stderr_tail':''}}
         self.stack.enter_context(patch.object(vm,'run_backend_tests',side_effect=run))
+        self.stack.enter_context(patch.object(vm,'_grant_network',return_value=None))
 
     def test_flutter_evidence_expiration_identifies_changed_inputs(self):
         folder=self.folders['task-one-0001']
