@@ -33,7 +33,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), \
              patch.object(backend_runner.subprocess,'run',side_effect=run):
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'pass')
         self.assertEqual(seen['argv'][0],str(wrapper))
         self.assertEqual(result['runner'],'mvnw')
@@ -59,7 +59,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
             seen['argv']=argv
             return subprocess.CompletedProcess(argv,0,stdout='BUILD SUCCESS',stderr='')
         with patch.object(backend_runner,'installed_jdks',return_value=[]), patch.object(backend_runner.shutil,'which',return_value='/usr/bin/gradle'), patch.object(backend_runner.subprocess,'run',side_effect=execute):
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'pass')
         self.assertEqual(result['runner'],'gradlew')
         self.assertIn('--offline',seen['argv'])
@@ -67,7 +67,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
     def test_unconfigured_wrapper_is_blocked_offline(self):
         wrapper=self.project/'mvnw';wrapper.write_text('#!/bin/sh\nexit 0\n');wrapper.chmod(0o755)
         with patch.object(backend_runner,'installed_jdks',return_value=[]), patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), patch.object(backend_runner.subprocess,'run') as run:
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'blocked')
         self.assertEqual(result['reason_code'],'DEPENDENCY_RESOLUTION_UNAVAILABLE')
         run.assert_not_called()
@@ -85,7 +85,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), \
              patch.object(backend_runner.subprocess,'run',side_effect=execute):
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'pass')
         self.assertIn('-o',seen['argv'])
 
@@ -95,7 +95,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), \
              patch.object(backend_runner.subprocess,'run') as run:
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'blocked')
         self.assertEqual(result['reason_code'],'DEPENDENCY_RESOLUTION_UNAVAILABLE')
         run.assert_not_called()
@@ -107,7 +107,8 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         def execute(argv,**kwargs):
             seen['argv']=argv
             return subprocess.CompletedProcess(argv,0,stdout='BUILD SUCCESS',stderr='')
-        with patch.object(backend_runner,'installed_jdks',return_value=[]), \
+        with patch.object(backend_runner,'run',side_effect=backend_runner._run), \
+             patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), \
              patch.object(backend_runner.subprocess,'run',side_effect=execute):
             result=builder_compile.check(self.root,'backend',allow_network=True,approval_quote='Approved for this test')
@@ -179,7 +180,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         message='Cannot access central in offline mode and the artifact org.example:parent:pom:1 has not been downloaded from it before.'
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout=message,stderr='')):
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'blocked')
         self.assertEqual(result['reason_code'],'DEPENDENCY_RESOLUTION_UNAVAILABLE')
 
@@ -187,7 +188,7 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
              patch.object(backend_runner.shutil,'which',return_value='/usr/bin/mvn'), \
              patch.object(backend_runner.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='Read-only file system',stderr='')):
-            result=backend_runner.run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test-compile',offline=True,allow_network=False)
         self.assertEqual(result['status'],'blocked')
         self.assertEqual(result['reason_code'],'CACHE_UNAVAILABLE')
 

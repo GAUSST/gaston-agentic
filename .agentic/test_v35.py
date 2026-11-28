@@ -225,7 +225,7 @@ ThreadingHTTPServer(('127.0.0.1',base.port),H).serve_forever()
         stack.enter_context(patch.dict(os.environ,{'JWT_SIGNING_JWK':'must-not-inherit','DOCKER_HOST':'unix:///var/run/docker.sock'}))
 
     def run_check(self):
-        return runtime.run(self.root,'backend',startup_timeout=4,suite_timeout=8)
+        return runtime._run(self.root,'backend',startup_timeout=4,suite_timeout=8)
 
     def test_live_curl_state_and_owned_cleanup(self):
         result=self.run_check();self.assertEqual(result['status'],'pass',result)

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import backend_runner
 import managed_backend
+import network_isolation
 import verification_mcp as vm
 
 
@@ -38,7 +39,7 @@ class BackendRunnerOfflinePolicyTests(unittest.TestCase):
         self.run_env.start();self.addCleanup(self.run_env.stop)
 
     def test_backend_runner_defaults_to_offline_and_strips_proxy_environment(self):
-        result=backend_runner.run(self.root,'backend')
+        result=backend_runner._run(self.root,'backend')
         self.assertEqual(result['status'],'pass',result)
         argv,kwargs=self.calls[-1]
         self.assertIn('-o',argv)
@@ -125,7 +126,7 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
                  patch.object(managed_backend.subprocess,'Popen',side_effect=popen),\
                  patch.object(managed_backend.subprocess,'run',side_effect=results),\
                  patch.object(managed_backend,'_stop',return_value=None):
-                result=managed_backend.run(root,'backend')
+                result=managed_backend._run(root,'backend')
             self.assertEqual(result['status'],'pass',result)
             self.assertIn('-o',calls[0])
             self.assertFalse(result['network_allowed'])
@@ -146,6 +147,37 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
             self.assertEqual(result['status'],'blocked')
             self.assertFalse(result['network_allowed'])
             popen.assert_not_called()
+
+
+class PublicIsolationBoundaryTests(unittest.TestCase):
+    def test_unavailable_isolation_blocks_backend_and_api_before_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(network_isolation, 'isolated_command',
+                              side_effect=network_isolation.IsolationUnavailable('unavailable')), \
+                 patch.object(backend_runner, '_run') as backend, \
+                 patch.object(managed_backend, '_run') as api:
+                for result in (backend_runner.run(root, 'backend'),
+                               managed_backend.run(root, 'backend')):
+                    self.assertEqual(result['status'], 'blocked')
+                    self.assertEqual(result['reason_code'], 'NETWORK_ISOLATION_UNAVAILABLE')
+                    self.assertFalse(result['network_allowed'])
+                    self.assertFalse(result['network_enforced'])
+                    self.assertFalse(result['network_attempted'])
+                backend.assert_not_called()
+                api.assert_not_called()
+
+    def test_worker_launch_failure_never_retries_without_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
+                 patch.object(network_isolation.subprocess, 'run',
+                              return_value=subprocess.CompletedProcess(['isolator'], 1, '', 'setup failed')) as launch, \
+                 patch.object(backend_runner, '_run') as backend:
+                result = backend_runner.run(Path(tmp), 'backend')
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIsNone(result['network_enforced'])
+                launch.assert_called_once()
+                backend.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()
