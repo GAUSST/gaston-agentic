@@ -374,7 +374,7 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
     # Maven/Gradle are always offline unless this call carries explicit approval.
     result=backend_runner.run(ROOT,project,goal=goal,test_filter=test_filter,
                                offline=effective_offline,allow_network=network_allowed,timeout=600)
-    usage=result.get('network_usage','unknown' if network_allowed else 'not_used_by_build_tool')
+    usage=result.get('network_usage','unknown')
     return {**result,'network_allowed':network_allowed,
             'network_policy':'approved_online' if network_allowed else 'offline',
             'network_usage':usage,'network_attempted':result.get('network_attempted',backend_runner.dependency_network_attempted(usage)),
@@ -407,7 +407,7 @@ def prepare_builder_dependencies(project=None, allow_network=False, explicit_dev
             'cache_scope':'.agentic/local/backend-dependencies',
             'network_allowed':result.get('network_allowed',False),
             'network_policy':'approved_online' if result.get('network_allowed') else 'offline',
-            'network_usage':result.get('network_usage','not_used_by_build_tool'),
+            'network_usage':result.get('network_usage','unknown'),
             'network_attempted':result.get('network_attempted'),
             'network_scope':result.get('network_scope','Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated'),
             'network_approval_quote':result.get('network_approval_quote'),
@@ -1252,6 +1252,9 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
         result,evidence_source=None,'recorded_task_acceptance'
     coverage=task_acceptance_report(task_id)
     report=coverage.get('acceptance',{})
+    if result is None and report.get('status')=='pass' and report.get('coverage')=='documentation_only':
+        result={'status':'pass','kind':'documentation_review','tests_executed':False}
+        evidence_source='document_review_only'
     if result is None:
         current=acceptance_audit.current(folder)
         result=next((e['evidence'] for e in reversed(current) if e.get('result')=='pass'),None)
@@ -1389,11 +1392,11 @@ def task_verification_plan(task_id):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
-    import eng, verification_brief
+    import eng, verification_brief, acceptance_audit
     task=eng.load_json(folder/'task.json')
     build=_sync_lead_build(folder)
     if not build:return response('blocked',reason='No implementation file changes to plan from')
-    result=verification_brief.produce(ROOT,task,build,eng.load_config())
+    result=verification_brief.produce(ROOT,task,build,eng.load_config(),review_only_documents=acceptance_audit.declared_review_documents(folder))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',result)
     return response(result['status'],**{k:v for k,v in result.items() if k!='status'})
 
@@ -1592,7 +1595,7 @@ def task_acceptance_report(task_id):
     try:cfg=eng.load_config()
     except SystemExit:
         return response('blocked',reason='Workspace configuration unavailable; cannot infer cross-component coverage')
-    plan=verification_brief.produce(ROOT,task,build,cfg)
+    plan=verification_brief.produce(ROOT,task,build,cfg,review_only_documents=acceptance_audit.declared_review_documents(folder))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',plan)
     results=acceptance_audit.current(folder)
     summary=acceptance_audit.summarize(plan,results)
@@ -1602,7 +1605,7 @@ def task_acceptance_report(task_id):
     summary['documentation_review']=docs
     quality=code_quality.report(folder)
     summary['code_review']=quality
-    if (docs['status']=='incomplete' or quality['status']=='incomplete') and summary['status']!='fail':
+    if (docs['status']=='incomplete' or quality['status']=='incomplete' or (plan.get('document_review_only') and docs['status']!='pass')) and summary['status']!='fail':
         summary.update(status='incomplete',coverage='partial')
     if build.get('scope_review_required'):summary.update(status='incomplete',coverage='partial',scope_review_required=build['scope_review_required'])
     if not _checkpoint_current(folder):summary.update(status='incomplete',coverage='partial',checkpoint_superseded_or_unfinished=True)
@@ -1808,7 +1811,8 @@ def review_work_slice(args):
     for e in evidence:
         target=(e.get('parameters') or {}).get('project') or (e.get('evidence') or {}).get('project') or '.'
         latest[(target,e.get('gate'))]=e.get('result')
-    if not needed or not needed<= {k for k,v in latest.items() if v=='pass'} or any(v=='fail' for v in latest.values()):return response('blocked',reason='Run relevant current targeted checks; resolve recorded failures before slice review',needed_checks=sorted(needed),observed=[{'project':k[0],'gate':k[1],'status':v} for k,v in latest.items()])
+    document_only=plan.get('document_review_only') is True and not checks and not plan.get('missing_gates') and doc['status']=='pass'
+    if (not needed and not document_only) or not needed<= {k for k,v in latest.items() if v=='pass'} or any(v=='fail' or (document_only and v=='blocked') for v in latest.values()):return response('blocked',reason='Run relevant current targeted checks; resolve recorded failures before slice review',needed_checks=sorted(needed),observed=[{'project':k[0],'gate':k[1],'status':v} for k,v in latest.items()])
     orch.put(f/'slice-review.json',{'reviewed_at':time.time(),'review_notes':args['review_notes'],'evidence_ids':[e['id'] for e in evidence],'revision_fingerprint':acceptance_audit.revision_fingerprint(f),'release_verified':False})
     with redirect_stdout(sys.stderr):eng.save_state(f,'slice_reviewed',lead_verified=False,revision=state.get('revision',0))
     return response('pass',task_id=f.name,slice_only=True,release_verified=False,work_plan=orch.plan_status(ROOT,task['work_plan_id']),note='Provisional slice checked. Combined checkpoint acceptance must pass after all slices.')

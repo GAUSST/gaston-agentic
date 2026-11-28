@@ -44,8 +44,8 @@ class BackendRunnerOfflinePolicyTests(unittest.TestCase):
         self.assertIn('-o',argv)
         self.assertFalse(result['network_allowed'])
         self.assertEqual(result['network_policy'],'offline')
-        self.assertEqual(result['network_usage'],'not_used_by_build_tool')
-        self.assertFalse(result['network_attempted'])
+        self.assertEqual(result['network_usage'],'unknown')
+        self.assertIsNone(result['network_attempted'])
         self.assertNotIn('HTTP_PROXY',kwargs['env'])
         self.assertNotIn('HTTPS_PROXY',kwargs['env'])
         self.assertNotIn('NO_PROXY',kwargs['env'])
@@ -55,7 +55,7 @@ class BackendRunnerOfflinePolicyTests(unittest.TestCase):
         self.assertEqual(backend_runner.dependency_network_usage('Downloading from central','',True),'request_observed')
         self.assertEqual(backend_runner.dependency_network_usage('Could not transfer artifact: status code: 401','',True),'request_observed')
         self.assertEqual(backend_runner.dependency_network_usage('BUILD SUCCESS','',True),'unknown')
-        self.assertEqual(backend_runner.dependency_network_usage('BUILD SUCCESS','',False),'not_used_by_build_tool')
+        self.assertEqual(backend_runner.dependency_network_usage('BUILD SUCCESS','',False),'unknown')
         self.assertIsNone(backend_runner.dependency_network_attempted('unknown'))
         self.assertTrue(backend_runner.dependency_network_attempted('request_observed'))
         self.assertFalse(backend_runner.dependency_network_attempted('not_used_by_build_tool'))
@@ -84,7 +84,7 @@ class ExplicitApprovalTests(unittest.TestCase):
             result=vm.run_task_acceptance_check('task-12345678','backend',allow_network=True)
         self.assertEqual(result['status'],'blocked')
         self.assertFalse(result['network_allowed'])
-        self.assertFalse(result['network_attempted'])
+        self.assertIsNone(result['network_attempted'])
 
 
 class ManagedApiOfflinePolicyTests(unittest.TestCase):
@@ -130,8 +130,8 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
             self.assertIn('-o',calls[0])
             self.assertFalse(result['network_allowed'])
             self.assertEqual(result['network_policy'],'offline')
-            self.assertEqual(result['network_usage'],'not_used_by_build_tool')
-            self.assertFalse(result['network_attempted'])
+            self.assertEqual(result['network_usage'],'unknown')
+            self.assertIsNone(result['network_attempted'])
             self.assertIn('not OS-network-isolated',result['network_scope'])
             self.assertTrue(result['log_path'])
             log=root/result['log_path']
