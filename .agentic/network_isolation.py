@@ -13,6 +13,7 @@ import sys
 import socket
 import ctypes
 import errno
+import json
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -102,9 +103,92 @@ def _enter(ip, setpriv, argv):
     os.execv(setpriv, [setpriv, '--bounding-set=-all', '--inh-caps=-all',
                          '--ambient-caps=-all', '--no-new-privs', '--', *argv])
 
+def blocked(reason, *, unknown=False):
+    return {'status': 'blocked', 'reason_code': 'NETWORK_ISOLATION_UNAVAILABLE',
+            'reason': reason, 'network_allowed': False, 'network_policy': 'offline',
+            'network_enforced': None if unknown else False,
+            'network_usage': 'unknown' if unknown else 'not_executed',
+            'network_attempted': None if unknown else False,
+            'network_scope': 'No verified isolated execution'}
+
+
+def run_worker(operation, root, relative_path, *, options, timeout):
+    """Execute a complete engine-owned verification inside one namespace.
+
+    All app/readiness/API processes share its private loopback. An isolated
+    worker is required; never retry the operation directly on the host.
+    """
+    if operation not in ('backend', 'api'):
+        return blocked('Unsupported isolation operation')
+    try:
+        payload = json.dumps({'root': str(Path(root).resolve()),
+                              'project': relative_path, 'options': options})
+        argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
+                                 '--worker', operation, payload])
+    except (IsolationUnavailable, OSError, TypeError, ValueError) as exc:
+        return blocked(str(exc))
+    env = os.environ.copy()
+    # The trusted setup executable must not load caller-selected libraries.
+    for key in tuple(env):
+        if key.startswith(('LD_', 'DYLD_')):
+            env.pop(key, None)
+    try:
+        result = subprocess.run(argv, cwd=Path(root).resolve(), env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True,
+                                encoding='utf-8', errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
+    except OSError as exc:
+        return blocked('Could not start isolated verification: ' + type(exc).__name__)
+    if result.returncode != 0:
+        return blocked('Isolation setup or isolated worker failed. Check user namespaces, '
+                       'util-linux, iproute2 and libseccomp; no unrestricted retry', unknown=True)
+    try:
+        record = json.loads(result.stdout)
+        if not isinstance(record, dict) or record.get('status') not in ('pass', 'fail', 'blocked'):
+            raise ValueError('Invalid isolated worker response')
+    except (ValueError, TypeError):
+        return blocked('Could not verify isolated worker response', unknown=True)
+    return {**record, 'network_allowed': False, 'network_policy': 'offline',
+            'network_enforced': True,
+            'network_scope': 'Linux private network/PID namespace and socket restrictions; '
+                             'loopback only; not a filesystem sandbox'}
+
+
+def _worker(operation, payload):
+    # Verify the child is inside the expected boundary before importing any
+    # verification code. The parent never accepts an unstructured response.
+    if {name for _, name in socket.if_nameindex()} != {'lo'}:
+        raise IsolationUnavailable('Worker does not have a private network namespace')
+    try:
+        probe = socket.socket(socket.AF_UNIX)
+    except PermissionError:
+        pass
+    else:
+        probe.close()
+        raise IsolationUnavailable('Worker socket restriction is not active')
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    request = json.loads(payload)
+    root = Path(request['root'])
+    project = request['project']
+    options = request['options']
+    if operation == 'backend':
+        import backend_runner
+        result = backend_runner._run(root, project, **options)
+    elif operation == 'api':
+        import managed_backend
+        result = managed_backend._run(root, project, **options)
+    else:
+        raise IsolationUnavailable('Unsupported worker operation')
+    print(json.dumps(result, ensure_ascii=True))
+
+
 if __name__ == '__main__':
     try:
-        _enter(sys.argv[1], sys.argv[2], sys.argv[3:])
+        if sys.argv[1] == '--worker':
+            _worker(sys.argv[2], sys.argv[3])
+        else:
+            _enter(sys.argv[1], sys.argv[2], sys.argv[3:])
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print('Gaston isolation setup failed: ' + str(exc), file=sys.stderr)
         sys.exit(125)

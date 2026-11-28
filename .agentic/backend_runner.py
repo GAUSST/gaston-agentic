@@ -191,6 +191,19 @@ def dependency_network_usage(stdout: str, stderr: str, network_allowed: bool) ->
 
 def run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str | None = None,
         timeout: int = 300, offline: bool = True, allow_network: bool = False) -> dict:
+    """Public verification entry: default-deny outbound network access."""
+    options = dict(goal=goal, test_filter=test_filter, timeout=timeout,
+                   offline=offline, allow_network=allow_network)
+    if allow_network and not offline:
+        return _run(root, relative_path, **options)
+    import network_isolation
+    options.update(offline=True, allow_network=False)
+    return network_isolation.run_worker('backend', root, relative_path, options=options,
+                                        timeout=2 * max(1, min(int(timeout), 1200)) + 60)
+
+
+def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str | None = None,
+        timeout: int = 300, offline: bool = True, allow_network: bool = False) -> dict:
     """Execute a bounded Java test within the exact discovered project root.
 
     Maven/Gradle dependency resolution is offline by default. An online retry

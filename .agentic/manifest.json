@@ -5,7 +5,7 @@
     ".agentic/LAUNCHER.md": "b59e4b2414bc3d0bb9e12d75802c50c6805582b241305f513265e178323c1bd0",
     ".agentic/acceptance_audit.py": "d810e6e9bb0e7b56779b342ce5891f002463cb972d5d3e64b6c2aef8c8381f75",
     ".agentic/api_checks.py": "134beeb4537f3a3dc6544d4650d9893338a6871d3c3d66780d086672f242adba",
-    ".agentic/backend_runner.py": "919d881e16bfa61f3e6c1a135df112d669a22bbeaf8e46af631b43e7b2295b1c",
+    ".agentic/backend_runner.py": "4b7cfa483b44f404ba86ba342f851a46b609968053e30391ab89576dd815da24",
     ".agentic/builder_compile.py": "a9a3ecd8fddca2cf719ad1d77bdec2c12e6be4c063b960defd66dd2e85748e3a",
     ".agentic/cli_bootstrap.py": "1ae060936ba9eb2100eb6ed0cbacd2aade143037d07153dea2a1802e263b6eab",
     ".agentic/code_quality.py": "a549ee995dfb45528f05e077ac0ab9a016fe5b3733671597d604ac20f73e3f86",
@@ -23,7 +23,7 @@
     ".agentic/lead_workspace_ops.py": "04baf1b09f865343630b118160e0d5e85e70d07a20b2713f1d4ee766fca06c78",
     ".agentic/learning_engine.py": "a99626de754c7fdb3c3ecfd8f14edf51f2510372eac67aaeefa1c3fece242dd7",
     ".agentic/live_builder_worker.py": "cf7ca059ba38e1be947629a0e31a78377a545b9a309bcee178293ed74c75c36c",
-    ".agentic/managed_backend.py": "adccfcd0b23b84d34c6a2c2f625a2f9ae465d991523806c8b058d454c71bf034",
+    ".agentic/managed_backend.py": "10ef71e343100caac39c1f2147bf0caea822cb2c40da2afe1dc9cc05754b6d83",
     ".agentic/model_menu.py": "aad6134c8390e6429e3aabd678a74c80a1c558ec9da7fe673732fe0ca0648a18",
     ".agentic/native_hooks.py": "2bb54e421b7aa80306abe55299c942f519c228ef72d803f5ad879d794ca050fd",
     ".agentic/orchestration.py": "8123423034815465a59582c98b08e9a383c5eb4adcb12ae4323471c19868259c",
@@ -137,7 +137,7 @@
     ".agentic/test_documentation_review.py": "bdc92a427de521f87896353afb23aa1d6761ac2f30568b7b9a962dc124423e44",
     ".agentic/test_work_plan_supersession.py": "97170b367f44c0eb53b11f822df61d537e8be42a7559a6c94bc42c2bef8c7737",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
-    ".agentic/network_isolation.py": "5413b4c873f0369e9239a72bfcf4096c1b7e039465a9c79b90a4fba586ada521",
+    ".agentic/network_isolation.py": "74c7997c0f1fb1c8969d235d8688af8a49d8f030de9ca7e5dfcfa9d5cecf38f3",
     ".agentic/test_network_isolation.py": "bc13656aaf7704f99a6612704ad6e52d9fa36150e5dfd4b6b81349b000bf0a27"
   },
   "build": "1.7.8"
