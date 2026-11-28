@@ -2,7 +2,8 @@
 
 ## v1.7.8
 
-- Make Maven/Gradle backend acceptance and managed API startup offline by default. Online dependency resolution requires explicit per-run developer approval; records distinguish permission from observed dependency-manager activity. This is dependency-manager enforcement, not an OS-level network sandbox for arbitrary project code.
+- Make Maven/Gradle backend acceptance and managed API startup offline by default. On Linux, the managed worker uses a private network/PID namespace, loopback, and socket restrictions in addition to dependency-manager offline flags. Missing isolation prerequisites block execution; the current Windows/macOS candidate also blocks these offline operations until native isolation is available. This boundary is not a filesystem sandbox.
+- Online verification requires a fresh, exact `Approve Gaston network once: ...` message matching the operation, project, task, goal and test selector, in the enrolled developer-facing provider session. The tool's `approval_prompt` supplies the exact message. The local grant receipt is consumed atomically; quoting or replaying an old approval cannot authorize another operation. Permission, isolation enforcement and observed dependency-manager activity are separate evidence fields. The local provider transcript is trusted developer-owned state, not protection from another process with the same OS privileges.
 - Persist complete verification subprocess logs in private local files and compact nested success/failure output while preserving diagnostic excerpts and log paths.
 - Reuse unchanged documentation reviews by per-file content hash and require a fresh cross-file integration review for each implementation revision.
 - Add auditable work-item supersession with an explicit replacement, reason and safe dependency rewiring; superseded work is not treated as completed.
