@@ -21,26 +21,28 @@ def isolated_command(argv):
         raise IsolationUnavailable('Native network isolation is not implemented on this OS')
     unshare = shutil.which('unshare', path=os.defpath + ':/usr/sbin:/sbin')
     ip = shutil.which('ip', path=os.defpath + ':/usr/sbin:/sbin')
-    if not unshare or not ip:
-        raise IsolationUnavailable('Linux isolation requires util-linux unshare and iproute2')
+    setpriv = shutil.which('setpriv', path=os.defpath + ':/usr/sbin:/sbin')
+    if not unshare or not ip or not setpriv:
+        raise IsolationUnavailable('Linux isolation requires util-linux unshare/setpriv and iproute2')
     if not argv:
         raise ValueError('Expected a nonempty verification command')
-    return [unshare, '--user', '--map-current-user', '--net', '--pid',
+    return [unshare, '--user', '--map-root-user', '--net', '--pid',
             '--fork', '--kill-child', '--',
-            sys.executable, '-I', str(Path(__file__).resolve()), ip, *map(str, argv)]
+            sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
-def _enter(ip, argv):
+def _enter(ip, setpriv, argv):
     # The trusted helper runs only inside the freshly created namespace.
     # Refuse to run project code if the namespace has any external interface.
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Expected a loopback-only network namespace')
     subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
                    stdin=subprocess.DEVNULL, timeout=10)
-    os.execvpe(argv[0], argv, os.environ)
+    os.execv(setpriv, [setpriv, '--bounding-set=-all', '--inh-caps=-all',
+                         '--ambient-caps=-all', '--no-new-privs', '--', *argv])
 
 if __name__ == '__main__':
     try:
-        _enter(sys.argv[1], sys.argv[2:])
+        _enter(sys.argv[1], sys.argv[2], sys.argv[3:])
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print('Gaston isolation setup failed: ' + str(exc), file=sys.stderr)
         sys.exit(125)
