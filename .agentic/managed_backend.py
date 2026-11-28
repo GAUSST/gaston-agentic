@@ -81,6 +81,21 @@ def _stop(proc):
 
 def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote=''):
+    """Keep app, readiness requests and scenario driver in one boundary."""
+    options = dict(startup_timeout=startup_timeout, suite_timeout=suite_timeout,
+                   allow_network=allow_network, explicit_developer_approval=explicit_developer_approval,
+                   approval_quote=approval_quote)
+    if allow_network:
+        return _run(root, relative_path, browser_check=browser_check, **options)
+    import network_isolation
+    if browser_check is not None:
+        return network_isolation.blocked('Managed browser callback requires a shared isolated browser lifecycle')
+    return network_isolation.run_worker('api', root, relative_path, options=options,
+                                        timeout=startup_timeout + suite_timeout + 660)
+
+
+def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
+        allow_network=False,explicit_developer_approval=False,approval_quote=''):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
     if network_allowed and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
