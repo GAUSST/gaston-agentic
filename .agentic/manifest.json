@@ -88,7 +88,7 @@
     ".agents/skills/e2e-feature/SKILL.md": "7206232eb7be69e26e46649298b3978c26943ec6c69e26b2f95df280833d6ae6",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",
     ".claude/skills/independent-review/SKILL.md": "8d47180b5fc2bcd704777fd4f52978e0b55bf0267f456f6c3ae2d46e0dc4fe9b",
-    ".github/workflows/native-cli-validation.yml": "7ae412f5e09f70cb2a231c04aa96fec99b7fa48afb5a29d27a8a54f43540ca34",
+    ".github/workflows/native-cli-validation.yml": "9fc123895711334ac1b0d752d1787ca342293c5ac92315115718ff2af9c57b3b",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
     "AGENTS.md": "783965d932b316793067748cbd36bebed07a749f50ff7b0b0e68d5bba5a8c8b3",
     "CLAUDE.md": "2f92d9a7e88aece5432fbfdef3bfc73da5e415dfd5a969fa4c682676983c80b8",
@@ -136,7 +136,9 @@
     ".agentic/test_network_policy.py": "b9552c469ace6c1dac930972bd9425ce1b717aeb1d0c7e6d84addebba0e28254",
     ".agentic/test_documentation_review.py": "bdc92a427de521f87896353afb23aa1d6761ac2f30568b7b9a962dc124423e44",
     ".agentic/test_work_plan_supersession.py": "97170b367f44c0eb53b11f822df61d537e8be42a7559a6c94bc42c2bef8c7737",
-    ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88"
+    ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
+    ".agentic/network_isolation.py": "a1c327471f377530e13f3416bc89e8def8cd191bdba2d90497b5a8d7a46a87f3",
+    ".agentic/test_network_isolation.py": "bc13656aaf7704f99a6612704ad6e52d9fa36150e5dfd4b6b81349b000bf0a27"
   },
   "build": "1.7.8"
 }
