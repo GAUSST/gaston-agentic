@@ -69,6 +69,24 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
     def finish(self,notes=None,gaps=None):
         return vm.finalize_delegated_task(self.folder.name,reviewed=True,review_notes='Reviewed implementation and current assertions',documentation_reviews=notes,documentation_gaps=gaps)
 
+    def test_checkpoint_reuses_accepted_source_review_only_for_identical_content(self):
+        import code_quality
+        source_task={'goal':'Identity slice','code_review_policy':38,'work_plan_id':'plan-identity'}
+        write_json(self.folder/'task.json',source_task)
+        notes={self.source:{'clarity':'Identity name matches domain','difficult_logic':'No complex logic in fixture','maintainability':'No redundant code','correctness':'Inspected current source'}}
+        self.assertEqual(code_quality.record(self.folder,notes,[])['status'],'pass')
+        write_json(self.folder/'slice-review.json',{'reviewed_at':time.time()+1,'revision_fingerprint':audit.revision_fingerprint(self.folder)})
+        write_json(self.folder/'state.json',{'stage':'slice_reviewed'})
+        checkpoint=self.folder.parent/'checkpoint-reuse-0001';checkpoint.mkdir()
+        write_json(checkpoint/'task.json',{'goal':'Integrated identity','code_review_policy':38,'work_plan_id':'plan-identity','checkpoint_acceptance':True,'source_tasks':[self.folder.name]})
+        write_json(checkpoint/'build.json',{'status':'done','changed_files':[self.source,self.doc]})
+        report=code_quality.report(checkpoint)
+        self.assertEqual(report['status'],'pass',report)
+        self.assertEqual(report['reused_source_reviews'][self.source]['task_id'],self.folder.name)
+        self.assertEqual(audit.read(checkpoint),[])
+        (self.root/self.source).write_text('class IdentityController { int changed; }')
+        self.assertEqual(code_quality.report(checkpoint)['missing_files'],[self.source])
+
     def test_declared_editorial_change_closes_without_claiming_application_tests(self):
         prose='backend/docs/guide.md'
         (self.root/prose).write_text('Corrected spelling only')
