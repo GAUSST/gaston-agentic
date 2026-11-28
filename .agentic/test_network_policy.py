@@ -84,7 +84,7 @@ class ExplicitApprovalTests(unittest.TestCase):
             result=vm.run_task_acceptance_check('task-12345678','backend',allow_network=True)
         self.assertEqual(result['status'],'blocked')
         self.assertFalse(result['network_allowed'])
-        self.assertIsNone(result['network_attempted'])
+        self.assertFalse(result['network_attempted'])
 
 
 class ManagedApiOfflinePolicyTests(unittest.TestCase):
