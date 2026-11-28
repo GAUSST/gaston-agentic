@@ -52,6 +52,8 @@ class EvidenceEfficiencyTests(unittest.TestCase):
             self.calls.append(kwargs)
             return {'status':'pass','exit_code':0,'goal':'test','project':'backend',
                     'runner':'mvnw','elapsed_seconds':2.5,
+                    'network_allowed':bool(kwargs.get('allow_network')),
+                    'network_enforced':not kwargs.get('allow_network'),
                     'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0','stderr_tail':''}}
         self.stack.enter_context(patch.object(vm,'run_backend_tests',side_effect=run))
 
@@ -83,6 +85,35 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         records=audit.read(self.folders['task-two-0002'])
         self.assertEqual(records[-1]['reused_from']['task_id'],'task-one-0001')
         self.assertEqual(len(audit.current(self.folders['task-two-0002'])),1)
+
+    def test_old_dependency_flag_receipt_cannot_satisfy_offline_check(self):
+        first=self.folders['task-one-0001']
+        fingerprint=__import__('hashlib').sha256(self.src.read_bytes()).hexdigest()
+        audit.record(first,'backend',{'status':'pass','exit_code':0,'goal':'test',
+                     'runner':'mvnw','project':'backend','network_allowed':False,
+                     'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0'}},
+                     parameters={'project':'backend','test_filter':'PricingServiceTest',
+                                 'workspace_fingerprint':fingerprint,
+                                 'environment_fingerprint':'jdk25-mvnw','network_allowed':False})
+        result=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
+        self.assertEqual(len(self.calls),1)
+        self.assertNotIn('reused',result)
+
+    def test_online_receipt_and_approval_are_never_reused(self):
+        online=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest',
+                    allow_network=True,explicit_developer_approval=True,approval_quote='one approved run')
+        self.assertEqual(online['status'],'pass')
+        offline=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
+        self.assertEqual(len(self.calls),2)
+        self.assertNotIn('reused',offline)
+        parameters=audit.read(self.folders['task-two-0002'])[-1]['parameters']
+        self.assertFalse(parameters['network_allowed'])
+        self.assertTrue(parameters['network_enforced'])
+        self.assertNotIn('network_approval_quote',parameters)
+        again=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest',
+                    allow_network=True,explicit_developer_approval=True,approval_quote='another approved run')
+        self.assertEqual(len(self.calls),3)
+        self.assertNotIn('reused',again)
 
     def test_fresh_integrated_check_never_reuses_other_task(self):
         vm.run_task_acceptance_check('task-one-0001','backend','backend')
