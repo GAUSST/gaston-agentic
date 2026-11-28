@@ -192,9 +192,10 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
     failed=sorted(name for name,status in latest.items() if status=='fail')
     blocked=sorted(name for name,status in latest.items() if status=='blocked')
     gaps=sorted(missing)
-    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or not planned)
+    document_only=plan.get('document_review_only') is True and not planned and not gaps
+    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or (not planned and not document_only))
             else 'pass')
-    return {'status':status,'coverage':'complete' if status=='pass' else 'partial',
+    return {'status':status,'coverage':('documentation_only' if document_only else 'complete') if status=='pass' else 'partial',
             'planned_gates':sorted(planned),'observed_gates':latest,
             'unverified_planned_gates':unexecuted,'missing_configured_gates':gaps,
             'failed_gates':failed,'blocked_gates':blocked,'advisory_unconfigured_gates':plan.get('advisory_gaps',[]),'full_backend_gates':plan.get('full_backend_gates',[]),

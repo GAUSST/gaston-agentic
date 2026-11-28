@@ -69,6 +69,26 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
     def finish(self,notes=None,gaps=None):
         return vm.finalize_delegated_task(self.folder.name,reviewed=True,review_notes='Reviewed implementation and current assertions',documentation_reviews=notes,documentation_gaps=gaps)
 
+    def test_declared_editorial_change_closes_without_claiming_application_tests(self):
+        prose='backend/docs/guide.md'
+        (self.root/prose).write_text('Corrected spelling only')
+        write_json(self.folder/'task.json',{'goal':'Fix spelling','write_scope':[prose]})
+        write_json(self.folder/'build.json',{'status':'done','changed_files':[prose]})
+        self.assertTrue(vm.task_verification_plan(self.folder.name)['selected_checks'])
+        declared=vm.orch.declare_review_only_documents(self.root,self.folder.name,[prose],'Inspected prose, no runtime input')
+        self.assertEqual(declared['status'],'ready')
+        self.assertEqual(vm.task_verification_plan(self.folder.name)['selected_checks'],[])
+        self.assertEqual(self.finish()['status'],'blocked')
+        notes={prose:'Confirmed spelling only','__integration__':'Confirmed no change in application behavior or requirements'}
+        with patch.object(vm,'run_backend_tests',side_effect=AssertionError('No application test needed')):
+            result=self.finish(notes,[])
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['verification_source'],'document_review_only')
+        self.assertEqual(result['acceptance']['coverage'],'documentation_only')
+        self.assertEqual(audit.read(self.folder),[])
+        (self.root/prose).write_text('Changed after review')
+        self.assertFalse(vm.delegation_status(self.folder.name)['all_passed'])
+
     def test_checkpoint_needs_actual_http_full_suite_and_documents(self):
         self.backend('IdentityTest');self.http(False)
         self.assertEqual(self.finish()['status'],'blocked')
