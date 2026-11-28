@@ -118,7 +118,7 @@ def run_worker(operation, root, relative_path, *, options, timeout):
     All app/readiness/API processes share its private loopback. An isolated
     worker is required; never retry the operation directly on the host.
     """
-    if operation not in ('backend', 'api'):
+    if operation not in ('backend', 'api', 'web_browser'):
         return blocked('Unsupported isolation operation')
     try:
         payload = json.dumps({'root': str(Path(root).resolve()),
@@ -178,6 +178,21 @@ def _worker(operation, payload):
     elif operation == 'api':
         import managed_backend
         result = managed_backend._run(root, project, **options)
+    elif operation == 'web_browser':
+        import managed_backend
+        import web_acceptance
+        from project_layout import project_state
+        def execute(argv, *, cwd, env, timeout):
+            result = web_acceptance.execute_owned(argv, cwd=cwd, env=env, timeout=timeout,
+                                                  log_dir=project_state(root)/'local/verification-logs')
+            if isinstance(result.get('log_path'), str):
+                try:
+                    result['log_path'] = Path(result['log_path']).resolve().relative_to(root.resolve()).as_posix()
+                except (OSError, ValueError):
+                    result.pop('log_path', None)
+            return result
+        result = web_acceptance.run_browser(root, project, execute=execute,
+                                            managed_run=managed_backend._run, **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
     print(json.dumps(result, ensure_ascii=True))

@@ -345,7 +345,13 @@ def run_project_web_tests(project=None,visible=False):
     if project is None and len(candidates)==1:project=candidates[0]
     if project not in candidates:
         return response('blocked',reason='Select exactly one app with real Playwright specs',projects=candidates)
-    return web_acceptance.run_browser(ROOT,project,execute=_execute_browser,external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),visible=visible)
+    if execute is not _DEFAULT_EXECUTE:
+        return web_acceptance.run_browser(ROOT,project,execute=_execute_browser,external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),visible=visible)
+    import network_isolation
+    # The backend, frontend and Playwright must share the same private
+    # loopback. An external host-loopback server is not in that namespace.
+    return network_isolation.run_worker('web_browser', ROOT, project,
+        options={'visible':visible}, timeout=900)
 
 
 
