@@ -75,7 +75,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
         plan=vm.task_verification_plan(self.folder.name)
         self.assertIn('api_integration',plan['managed_api_gates'])
         self.assertIn('backend_verify',plan['full_backend_gates'])
-        result=self.finish({self.doc:'Read the contract and compared request/response'},[])
+        result=self.finish({self.doc:'Read the contract and compared request/response','__integration__':'Compared the identity implementation with the reviewed contract and its request/response behavior'},[])
         self.assertEqual(result['status'],'blocked',result)
         self.assertEqual(set(result['acceptance']['unverified_planned_gates']),{'backend_verify','api_integration'})
         self.backend();self.http()
@@ -88,7 +88,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
         task=task_runtime.read_record(self.folder/'task.json');task['code_review_policy']=38
         write_json(self.folder/'task.json',task)
         self.backend();self.http()
-        docnotes={self.doc:'Read the complete identity contract'}
+        docnotes={self.doc:'Read the complete identity contract','__integration__':'Compared the identity implementation with the complete reviewed contract'}
         blocked=self.finish(docnotes,[])
         self.assertEqual(blocked['status'],'blocked',blocked)
         self.assertEqual(blocked['code_review']['missing_files'],[self.source])
@@ -102,7 +102,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
 
     def test_document_findings_and_stale_review_cannot_finalize(self):
         self.backend();self.http()
-        notes={self.doc:'Read the full identity contract',self.spec:'Reviewed separate key requirement'}
+        notes={self.doc:'Read the full identity contract',self.spec:'Reviewed separate key requirement','__integration__':'Compared both documents with the identity implementation and found a material rotation gap'}
         result=self.finish(notes,['OTP key rotation invalidates staff MFA encryption'])
         self.assertEqual(result['status'],'blocked',result)
         self.assertEqual(docs.report(self.folder)['unresolved_gaps'],['OTP key rotation invalidates staff MFA encryption'])
@@ -111,7 +111,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
         self.assertEqual(docs.report(self.folder)['status'],'incomplete')
         self.assertEqual(self.finish({self.doc:'Updated contract reviewed'},[])['status'],'blocked')
         # Re-read both documents and verify the corrected revision instead.
-        result=self.finish({self.doc:'Confirmed separate key configuration',self.spec:'Confirmed independent rotation against requirement'},[])
+        result=self.finish({self.doc:'Confirmed separate key configuration',self.spec:'Confirmed independent rotation against requirement','__integration__':'Compared the corrected implementation with both identity contract and independent rotation requirement'},[])
         self.assertEqual(result['status'],'blocked')
         self.backend();self.http()
         self.assertEqual(self.finish()['status'],'pass')
@@ -177,6 +177,11 @@ class H(BaseHTTPRequestHandler):
 ThreadingHTTPServer(('127.0.0.1',base.port),H).serve_forever()
 '''
         launcher=self.project/'mvnw';launcher.write_text(script);launcher.chmod(0o755)
+        properties=self.project/'.mvn/wrapper/maven-wrapper.properties'
+        properties.parent.mkdir(parents=True)
+        properties.write_text('distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n')
+        cached=self.root/'.agentic/local/backend-dependencies/maven-user/wrapper/dists/apache-maven-3.9.9-bin/hash/apache-maven-3.9.9/bin/mvn'
+        cached.parent.mkdir(parents=True);cached.write_text('#!/bin/sh\nexit 0\n');cached.chmod(0o755)
         stack=contextlib.ExitStack();self.addCleanup(stack.close)
         stack.enter_context(patch.object(runtime.backend_runner,'installed_jdks',return_value=[{'home':'/usr','version':25}]))
         stack.enter_context(patch.dict(os.environ,{'JWT_SIGNING_JWK':'must-not-inherit','DOCKER_HOST':'unix:///var/run/docker.sock'}))

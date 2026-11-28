@@ -107,6 +107,8 @@ def infer_path_areas(paths: list[str]) -> tuple[set[str], set[str]]:
         fixture_html=(path.endswith('.html') and
                       (any(part in tokens for part in ('test','tests','fixture','fixtures','resources','testdata'))
                        or '/src/test/' in path or '/src/testresources/' in path))
+        if not documentation_only and fixture_html and backend_context:
+            areas.add('backend')
         if not documentation_only and not fixture_html and (suffix in ('.tsx', '.jsx', '.vue', '.svelte', '.html', '.css', '.scss', '.sass', '.less') or path.endswith(('.spec.ts', '.spec.js'))):
             areas.add('web')
         if not documentation_only and tokens & {'performance', 'benchmark', 'benchmarks', 'loadtest'}:

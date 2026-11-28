@@ -165,9 +165,10 @@ def _wrapper_distribution_cached(properties: Path, user_home: Path, executable: 
     distributions=user_home/'wrapper'/'dists'
     if not distributions.is_dir():return False
     binary='mvn' if executable=='maven' else 'gradle'
+    names={binary,binary+'.cmd',binary+'.bat'} if os.name=='nt' else {binary}
     try:
-        return any(path.name==binary and path.parent.parent.name==name
-                   for path in distributions.rglob(binary) if path.is_file())
+        return any(path.name in names and path.parent.parent.name==name
+                   for path in distributions.rglob(binary+'*') if path.is_file())
     except OSError:
         return False
 
@@ -270,7 +271,7 @@ def run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str 
         binary = str(wrapper) if wrapper.is_file() else shutil.which('gradle')
         if not binary:return {'status':'blocked','reason':'Gradle binary or wrapper not found'}
         wrapper_ready=wrapper.is_file()
-        if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'.gradle/wrapper/gradle-wrapper.properties',Path(env['GRADLE_USER_HOME']),'gradle'):
+        if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'gradle/wrapper/gradle-wrapper.properties',Path(env['GRADLE_USER_HOME']),'gradle'):
             return {'status':'blocked','reason_code':'DEPENDENCY_RESOLUTION_UNAVAILABLE',
                     'reason':'Pinned Gradle Wrapper distribution cannot be verified as cached; online fallback requires explicit approval',
                     'runner':'gradlew','project':rel,'build_system':build,'goal':goal,
