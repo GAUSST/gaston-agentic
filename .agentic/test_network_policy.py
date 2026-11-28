@@ -66,7 +66,7 @@ class ExplicitApprovalTests(unittest.TestCase):
     def test_online_backend_run_requires_verbatim_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            with patch.object(vm,'ROOT',root),patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(backend_runner,'run') as run:
+            with patch.object(vm,'ROOT',root),patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(backend_runner,'run') as run,patch.object(vm,'_grant_network',return_value=None):
                 denied=vm.run_backend_tests('backend',allow_network=True)
                 self.assertEqual(denied['status'],'blocked')
                 run.assert_not_called()
@@ -79,6 +79,41 @@ class ExplicitApprovalTests(unittest.TestCase):
                 self.assertEqual(approved['network_usage'],'download_observed')
                 self.assertFalse(run.call_args.kwargs['offline'])
                 self.assertTrue(run.call_args.kwargs['allow_network'])
+
+    def test_real_provider_event_exact_scope_and_atomic_replay(self):
+        from session_store import Store
+        import token_intelligence as ti
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            transcript=root/'native.jsonl'
+            sid='12345678-1234-1234-1234-123456789abc'
+            quote=vm._network_approval_prompt('backend_test','backend',goal='test',test_filter='ExampleTest')
+            event={'type':'event_msg','timestamp':'2026-11-28T22:00:00Z',
+                   'payload':{'type':'user_message','message':quote}}
+            transcript.write_text(json.dumps(event)+'\n',encoding='utf-8')
+            with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True),\
+                 patch.object(vm,'_authorized_delegate',return_value=True),\
+                 patch.object(Store,'get',return_value={'id':sid}),\
+                 patch.object(ti,'_native_file',return_value=transcript),\
+                 patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex'}):
+                self.assertEqual(vm._grant_network('backend_test','other',quote,goal='test',test_filter='ExampleTest')['status'],'blocked')
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='verify',test_filter='ExampleTest')['status'],'blocked')
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='OtherTest')['status'],'blocked')
+                self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest')['status'],'blocked')
+                event['timestamp']='2026-11-28T22:01:00Z'
+                with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
+                self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
+
+    def test_fabricated_quote_does_not_start_online_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(vm,'ROOT',root),patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(backend_runner,'run') as run:
+                quote=vm._network_approval_prompt('backend_test','backend',goal='test')
+                result=vm.run_backend_tests('backend',allow_network=True,explicit_developer_approval=True,approval_quote=quote)
+                self.assertEqual(result['status'],'blocked')
+                self.assertEqual(result['approval_prompt'],quote)
+                run.assert_not_called()
 
     def test_task_acceptance_rejects_unapproved_online_run_before_execution(self):
         with patch.object(vm,'_authorized_delegate',return_value=True),patch.object(vm,'_task_folder',return_value=Path('/unused')):

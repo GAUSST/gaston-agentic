@@ -79,8 +79,8 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
     {'name':'wait_for_builder','description':'Register one completion wait after delegation or revision; default waits for the actual Builder outcome (up to one hour, covering the normal provider execution deadline). Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-    {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. An online run requires allow_network=true plus explicit_developer_approval=true and a verbatim approval_quote for this specific check. network_usage reports dependency-manager evidence only; project test code is not OS-network-isolated. kind=web_verify executes selected project unit/typecheck/lint/build scripts; kind=web executes browser acceptance; kind=api launches the isolated Spring Boot app from gaston-e2e.json and executes loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
-     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval and a verbatim approval_quote'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'}},'required':['task_id','kind'],'additionalProperties':False}},
+    {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. An online run requires allow_network=true plus explicit_developer_approval=true and the exact fresh scoped approval_prompt in the enrolled developer session (not a fabricated quote) for this specific check. network_usage reports dependency-manager evidence only; offline backend/API execution fails closed if native isolation is unavailable. kind=web_verify executes selected project unit/typecheck/lint/build scripts; kind=web executes browser acceptance; kind=api launches the isolated Spring Boot app from gaston-e2e.json and executes loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
+     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval and the exact fresh scoped approval_prompt in the enrolled developer session (not a fabricated quote)'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real recorded backend/API/web/mobile checks against the task risk-based plan; expose missing checks and any untested cross-component paths.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files, discovered project test gates, and cross-component impacts. Reports missing coverage; does not run or pass tests.',
@@ -103,7 +103,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'prepare_builder_dependencies','description':'Before delegating Java work, check or prepare the shared project-local Maven/Gradle cache via a bounded compile-only preflight. Offline by default; authorized online fallback only after explicit developer approval. This is readiness, never task acceptance.',
      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Exact discovered Java build root; optional only when one is found'},'allow_network':{'type':'boolean','description':'Retry online if offline dependencies are missing; requires explicit developer authorization'},'explicit_developer_approval':{'type':'boolean','description':'True only after developer has explicitly approved a dependency download for this project'},'approval_quote':{'type':'string','description':'Actual developer authorization for dependency fetching; do not fabricate'}},'additionalProperties':False}},
-    {'name':'run_backend_tests','description':'Independently run bounded Maven/Gradle tests in an existing Java repository. Dependency resolution is offline by default. Online dependency access requires allow_network=true, explicit_developer_approval=true and a verbatim approval_quote. Records distinguish permission from observed dependency-manager activity; project test code is not OS-network-isolated.',
+    {'name':'run_backend_tests','description':'Independently run bounded Maven/Gradle tests in an existing Java repository. Dependency resolution is offline by default. Online dependency access requires allow_network=true, explicit_developer_approval=true and the exact fresh scoped approval_prompt in the enrolled developer session (not a fabricated quote). Records distinguish permission from observed dependency-manager activity; offline execution requires native isolation and fails closed when unavailable.',
      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Relative Java project path (omit if exactly one discovered project)'},'goal':{'type':'string','enum':['test','verify']},'test_filter':{'type':'string','description':'Optional exact Maven/JUnit test selector (e.g. SlugHelperTest)'},'offline':{'type':'boolean','description':'Force offline mode even when network is approved'},'allow_network':{'type':'boolean','description':'Permit dependency downloads for this run; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after explicit developer approval for this project/run'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'}},'additionalProperties':False}},
     {'name':'run_http_smoke','description':'Run a real curl HTTP/JSON assertion against a disposable loopback service. No application changes, external hosts or shell access.',
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
@@ -355,8 +355,89 @@ def run_project_web_tests(project=None,visible=False):
 
 
 
+def _network_approval_prompt(operation, project, *, task_id=None, goal=None, test_filter=None):
+    """Exact, machine-readable scope the developer can approve in one message."""
+    return 'Approve Gaston network once: ' + json.dumps(
+        {'operation':operation,'project':project,'task_id':task_id,
+         'goal':goal,'test_filter':test_filter},sort_keys=True,separators=(',',':'),ensure_ascii=True)
+
+
+def _latest_native_approval(provider, sid):
+    """Read the last genuine provider user event, not a tool/model assertion."""
+    import token_intelligence as ti
+    last=None
+    text=None
+    for event in ti._events(ti._native_file(provider,sid)):
+        if provider=='codex':
+            payload=event.get('payload')
+            if event.get('type')=='event_msg' and isinstance(payload,dict) and payload.get('type')=='user_message':
+                last=event
+                text=payload.get('message')
+        elif provider=='claude' and event.get('type')=='user' and not any(
+                event.get(key) for key in ('isSidechain','isMeta','isCompactSummary','isSynthetic')):
+            message=event.get('message')
+            if not isinstance(message,dict):continue
+            content=message.get('content')
+            if isinstance(content,str):
+                last=event;text=content
+            elif isinstance(content,list) and not any(
+                    isinstance(block,dict) and block.get('type')=='tool_result' for block in content):
+                last=event
+                text=(content[0].get('text') if len(content)==1 and isinstance(content[0],dict)
+                      and content[0].get('type')=='text' else None)
+    if last is None or not isinstance(text,str):return None,None
+    digest=hashlib.sha256(json.dumps(last,sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
+    return text,digest
+
+
+def _grant_network(operation, project, quote, *, task_id=None, goal=None, test_filter=None):
+    """Consume a scoped user event once, only in the enrolled live Lead session.
+
+    The provider log and local registry are trusted developer-owned state,
+    not protection against another process with the developer's OS privileges.
+    """
+    expected=_network_approval_prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter)
+    denied=response('blocked',reason='A fresh scoped developer message in the enrolled Lead session is required; a tool-supplied quote is not authorization.',
+                    reason_code='NETWORK_APPROVAL_REQUIRED',approval_prompt=expected,
+                    network_allowed=False,network_enforced=None,network_usage='not_executed',
+                    network_attempted=False)
+    if quote!=expected or not LIVE_SERVER or not _authorized_delegate():
+        return denied
+    try:
+        from session_store import Store
+        provider=os.environ.get('GASTON_LEAD_PROVIDER')
+        enrolled=Store(ROOT).get(provider,'reviewer')
+        if not enrolled:return denied
+        sid=enrolled['id']
+        actual,digest=_latest_native_approval(provider,sid)
+        if actual!=expected or not digest:return denied
+        local=project_state(ROOT)/'local'
+        grants=local/'network-grants'
+        grants.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if grants.is_symlink() or not grants.resolve().is_relative_to(local.resolve()):
+            return denied
+        from platform_compat import protect_private_path
+        protect_private_path(grants)
+        key=hashlib.sha256((provider+':'+sid+':'+digest).encode('utf-8')).hexdigest()
+        receipt=grants/(key+'.json')
+        # Atomic exclusive creation rejects parallel or later replay.
+        fd=os.open(receipt,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w',encoding='utf-8') as handle:
+            json.dump({'provider':provider,'session':sid,'event_digest':digest,'scope':expected,
+                       'consumed_at':time.time()},handle,ensure_ascii=True)
+            handle.flush();os.fsync(handle.fileno())
+        protect_private_path(receipt)
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+        return denied
+    return None
+
+
+# Internal identity marker; not exposed in the MCP schema.
+_TASK_NETWORK_GRANT=object()
+
+
 def run_backend_tests(project=None, goal='test', test_filter=None, offline=None, allow_network=False,
-                      explicit_developer_approval=False, approval_quote=''):
+                      explicit_developer_approval=False, approval_quote='', *, _grant=None):
     if goal not in ('test','verify'):return response('blocked',reason='Lead test verification requires test or verify, not compile-only')
     if allow_network and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
         return response('blocked',reason='Online dependency access requires explicit developer approval for this run',
@@ -374,7 +455,12 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
                             network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
                             network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
         project=options[0]['path']
+    if project not in {item['path'] for item in options}:
+        return response('blocked',reason='Choose an exact discovered Java project',network_allowed=False,network_attempted=False)
     network_allowed=bool(allow_network and offline is not True)
+    if network_allowed and _grant is not _TASK_NETWORK_GRANT:
+        denied=_grant_network('backend_test',project,approval_quote,goal=goal,test_filter=test_filter)
+        if denied is not None:return denied
     effective_offline=bool(offline) if offline is not None else not network_allowed
     if not network_allowed:effective_offline=True
     # Maven/Gradle are always offline unless this call carries explicit approval.
@@ -408,6 +494,9 @@ def prepare_builder_dependencies(project=None, allow_network=False, explicit_dev
         return response('blocked',reason='Online dependency fetching requires explicit, project-specific developer approval; offline preflight is available without it',
                         project=project,network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',
                         network_attempted=False,network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
+    if allow_network:
+        denied=_grant_network('prepare_dependencies',project,approval_quote,goal='test-compile')
+        if denied is not None:return denied
     result=builder_compile.check(ROOT,project,allow_network=bool(allow_network),approval_quote=approval_quote)
     return {'status':result.get('status','blocked'),'project':project,'goal':'test-compile',
             'cache_scope':'.agentic/local/backend-dependencies',
@@ -1468,6 +1557,16 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     # integrated acceptance retains full-suite verification.
     if kind=='backend' and test_filter is None and current_task.get('work_plan_id') and not current_task.get('checkpoint_acceptance'):
         test_filter=evidence_efficiency.focused_test_selector(ROOT,folder,project)
+    if allow_network:
+        import backend_runner
+        discovered={entry['path'] for entry in backend_runner.discover(ROOT)}
+        if project is None and len(discovered)==1:project=next(iter(discovered))
+        if project not in discovered:
+            return response('blocked',reason='Choose an exact discovered Java project for network approval',
+                            network_allowed=False,network_attempted=False)
+        denied=_grant_network('task_'+kind,project,approval_quote,task_id=task_id,
+                              goal='test' if kind=='backend' else 'managed_api',test_filter=test_filter)
+        if denied is not None:return denied
     before_inputs={}
     before=acceptance_audit.revision_fingerprint(folder,input_hashes=before_inputs)
     # Reuse only a current actual backend pass, same selector and explicit project,
@@ -1510,7 +1609,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
                                     evidence=prior['evidence'],reused=True,reused_from=entry['reused_from'],
                                     note='Identical real backend check reused; final integrated acceptance remains fresh.')
     if kind=='backend':result=_executed_backend(run_backend_tests(project=project,goal='test',test_filter=test_filter,
-        allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote))
+        allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
+        **({'_grant':_TASK_NETWORK_GRANT} if allow_network else {})))
     elif kind=='api':
         if project is None:
             import backend_runner
