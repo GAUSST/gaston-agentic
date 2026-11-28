@@ -72,6 +72,57 @@ else:
                 host.accept()
 
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')
+    def test_dns_and_udp_egress_blocked_in_child_and_grandchild(self):
+        # A controlled local listener is a positive control for direct DNS/UDP
+        # traffic. No public resolver or Internet dependency is involved.
+        address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
+                       if '.' in a and not a.startswith('127.'))
+        packet = bytes.fromhex('123401000001000000000000076578616d706c6507696e76616c69640000010001')
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as host:
+            host.bind((address, 0))
+            host.settimeout(2)
+            endpoint = host.getsockname()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                client.sendto(packet, endpoint)
+            self.assertEqual(host.recvfrom(512)[0], packet)
+            probe = '''
+import socket, sys
+address, port, query = sys.argv[1:]
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+    try:
+        udp.sendto(bytes.fromhex(query), (address, int(port)))
+    except OSError:
+        pass
+    else:
+        raise SystemExit('External UDP/DNS send unexpectedly succeeded')
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+    server.bind(('127.0.0.1', 0))
+    server.settimeout(2)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.sendto(bytes.fromhex(query), server.getsockname())
+    assert server.recvfrom(512)[0] == bytes.fromhex(query)
+'''
+            child = '''
+import subprocess, sys
+source, *args = sys.argv[1:]
+exec(compile(source, '<dns-probe>', 'exec'))
+subprocess.run([sys.executable, '-I', '-c', source, *args], check=True, timeout=10)
+'''
+            # The first exec sees sys.argv as child args, so run the same probe
+            # in the initial child and independently in its descendant.
+            child = child.replace("exec(compile(source, '<dns-probe>', 'exec'))",
+                                  "sys.argv = ['dns-probe', *args]\nexec(compile(source, '<dns-probe>', 'exec'))")
+            command = network_isolation.isolated_command(
+                [sys.executable, '-I', '-c', child, probe, address,
+                 str(endpoint[1]), packet.hex()])
+            result = subprocess.run(command, capture_output=True, text=True, timeout=25)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            host.settimeout(0.25)
+            with self.assertRaises(socket.timeout):
+                host.recvfrom(512)
+
+
 class PublicWorkerTests(unittest.TestCase):
     def fixture(self, root, address, port):
         project = root / 'backend'

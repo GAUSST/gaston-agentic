@@ -90,7 +90,7 @@
     ".claude/skills/independent-review/SKILL.md": "8d47180b5fc2bcd704777fd4f52978e0b55bf0267f456f6c3ae2d46e0dc4fe9b",
     ".github/workflows/native-cli-validation.yml": "fc8a7cb3dbcf74dcdc62250b0e23e7edaa39f40f05bf6a3d299169987e9fc39d",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
-    "AGENTS.md": "783965d932b316793067748cbd36bebed07a749f50ff7b0b0e68d5bba5a8c8b3",
+    "AGENTS.md": "1852cc9f9b588e94b2fc87182357119f328138ebd1c15c4cb5633c17ed575e31",
     "CLAUDE.md": "2f92d9a7e88aece5432fbfdef3bfc73da5e415dfd5a969fa4c682676983c80b8",
     "README.md": "296911379846fa12533237bdc86953ec17d9db91eeae3cc3f6c00410e0f874fd",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
@@ -103,7 +103,7 @@
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "207f6e7852461c4f904fbf3b0bed3f6fff29620dd2313985e164324e454f021e",
-    "docs/UPDATES.md": "fa88debdcf81f3c9db9d769a9497d021b4b551c734dbbe143cfc63d2b2d3fb45",
+    "docs/UPDATES.md": "6381084d7cf410e0d72517d2077c2ff16d4aade0a68f06b744cd59ebb4ca642e",
     ".agentic/test_engineering_quality_contract.py": "114a3332d0ace26d88c38c3fd4598a22d7bb7733954127dba116629447b44b34",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -138,7 +138,7 @@
     ".agentic/test_work_plan_supersession.py": "97170b367f44c0eb53b11f822df61d537e8be42a7559a6c94bc42c2bef8c7737",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
     ".agentic/network_isolation.py": "317f766445e643c159aca6cf82bc5a755e2c6d102fb9c94207bad2562846fe09",
-    ".agentic/test_network_isolation.py": "3630e86ae904618261850fd38f8930ddc5670533eb24bc8700c7d7898bed6746"
+    ".agentic/test_network_isolation.py": "3e91a52068a262ed0ddd704e1285efbbc29b595bb0af7e9ac94026f5d02909b0"
   },
   "build": "1.7.8"
 }
