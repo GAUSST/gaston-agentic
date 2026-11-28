@@ -50,11 +50,32 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+      - name: Prepare disposable hosted Linux namespace fixture
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          # Ubuntu 24.04's AppArmor user-namespace restriction can reject uid_map.
+          # This is a disposable hosted CI VM only, never an installer or host change.
+          if ! unshare --user --map-root-user --net --pid --fork --kill-child -- true; then
+            key=kernel.apparmor_restrict_unprivileged_userns
+            original="$(sysctl -n "$key")"
+            printf '%s\n' "$original" > "$RUNNER_TEMP/gaston-userns-original"
+            sudo sysctl -w "$key=0"
+          fi
+          unshare --user --map-root-user --net --pid --fork --kill-child -- true
       - name: Run all toolkit unit tests
         timeout-minutes: 25
         run: python -m unittest discover -s .agentic -p 'test_*.py' -q
         env:
           PYTHONPATH: .agentic
+      - name: Restore disposable Linux namespace fixture policy
+        if: always() && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/gaston-userns-original" ]; then
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$(cat "$RUNNER_TEMP/gaston-userns-original")"
+            rm -f "$RUNNER_TEMP/gaston-userns-original"
+          fi
   publish:
     name: Publish GitHub release after gates
     needs: [verify, regression]
