@@ -151,6 +151,62 @@ def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check
                 else:
                     checked=subprocess.run([sys.executable,str(Path(__file__).with_name('api_checks.py')),str(suite)],cwd=project,env=env,capture_output=True,text=True,timeout=suite_timeout)
                     captured_stdout=checked.stdout or '';captured_stderr=checked.stderr or ''
+                    # Only the numeric aggregate is safe to expose, never raw scenario output.
+                    counts=re.findall(r'^API checks: (\d+)/(\d+) passed
+                    result.update(status='pass' if checked.returncode==0 else 'blocked' if checked.returncode==2 else 'fail',managed_application=True,readiness_http_status=ready_status,exit_code=checked.returncode,suite=suite.relative_to(project).as_posix())
+                    if checked.returncode==0 and driver is not None:
+                        # Allows real nonce signing/TOTP/other stateful protocol tests
+                        # without inventing a generic authentication protocol. Only
+                        # project-owned test code, reviewed by the Lead, is executed.
+                        # The driver emits exit status and must never print secrets.
+                        extra=subprocess.run([sys.executable,str(driver)],cwd=project,env=env,capture_output=True,text=True,timeout=driver_budget)
+                        captured_stdout+='\nSCENARIO STDOUT\n'+(extra.stdout or '')
+                        captured_stderr+='\nSCENARIO STDERR\n'+(extra.stderr or '')
+                        result['scenario_driver_timeout_seconds']=driver_budget
+                        result.update(scenario_driver=driver.relative_to(project).as_posix(),scenario_driver_exit_code=extra.returncode)
+                        if extra.returncode!=0:
+                            (Path(td)/'scenario.log').write_text(extra.stdout[-32000:]+'\n'+extra.stderr[-32000:],encoding='utf8')
+                            result.update(status='fail',reason='Stateful application scenario driver failed')
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            result.update(status='blocked',reason='Managed backend launch/check did not complete: '+type(exc).__name__)
+        finally:
+            try:
+                startup_text=(Path(td)/'startup.log').read_text(encoding='utf8',errors='replace')
+                result['network_usage']=backend_runner.dependency_network_usage(startup_text,'',network_allowed)
+                result['network_attempted']=backend_runner.dependency_network_attempted(result['network_usage'])
+                from platform_compat import persist_verification_log
+                log_path=persist_verification_log(local/'verification-logs',startup_text,captured_stdout+'\n'+captured_stderr)
+                if log_path:result['log_path']=Path(log_path).resolve().relative_to(root).as_posix()
+            except (OSError,ValueError):
+                if network_allowed:result['network_usage']='unknown'
+                result['network_attempted']=None if network_allowed else False
+            if proc:
+                try:_stop(proc);result['process_cleanup']='complete'
+                except (OSError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
+            if result['status']!='pass':
+                # Preserve private synthetic-test diagnostics for the Lead to
+                # inspect locally; never dump raw fixture OTPs/tokens into MCP.
+                try:
+                    failures=local/'managed-backend-failures'
+                    failures.mkdir(mode=0o700,exist_ok=True)
+                    if failures.is_symlink() or not failures.resolve().is_relative_to(local.resolve()):
+                        raise OSError('Unsafe log directory')
+                    for name in ('startup.log','scenario.log'):
+                        source=Path(td)/name
+                        if not source.is_file():continue
+                        with source.open('rb') as stream:
+                            stream.seek(max(0,os.fstat(stream.fileno()).st_size-65536))
+                            tail=stream.read(65536)
+                        fd,target=tempfile.mkstemp(prefix=name.split('.')[0]+'-',suffix='.log',dir=failures)
+                        with os.fdopen(fd,'wb') as dest:dest.write(tail)
+                        result[name.split('.')[0]+'_diagnostic_log']=Path(target).relative_to(root).as_posix()
+                except OSError:pass
+    return result
+,captured_stdout,re.M)
+                    if counts:
+                        passed,total=map(int,counts[-1])
+                        result['summary']=f'API checks: {passed}/{total} passed'
+                        result['api_test_counts']={'passed':passed,'total':total}
                     result.update(status='pass' if checked.returncode==0 else 'blocked' if checked.returncode==2 else 'fail',managed_application=True,readiness_http_status=ready_status,exit_code=checked.returncode,suite=suite.relative_to(project).as_posix())
                     if checked.returncode==0 and driver is not None:
                         # Allows real nonce signing/TOTP/other stateful protocol tests
