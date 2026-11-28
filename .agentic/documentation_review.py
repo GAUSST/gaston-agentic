@@ -76,7 +76,7 @@ def report(folder):
     integration_fingerprint=_integration_fingerprint(folder,required)
     missing=[];reusable=[]
     for p in required:
-        try:digest=_document_digest(folder,p,allow_deleted=True)
+        try:digest=_document_digest(folder,p,allow_deleted=p in _changed_documents(folder))
         except (OSError,ValueError):digest=None
         if (not isinstance(prior_notes.get(p),str) or not prior_notes[p].strip()
                 or digest is None or prior_digests.get(p)!=digest):
@@ -84,6 +84,7 @@ def report(folder):
         else:
             reusable.append(p)
     integration_required=bool(required) and (
+        integration_fingerprint is None or
         not isinstance(previous.get('integration_review'),str)
         or not previous.get('integration_review','').strip()
         or previous.get('integration_fingerprint',previous.get('integration_revision_fingerprint'))!=integration_fingerprint
@@ -110,19 +111,26 @@ def record(folder,documents=None,gaps=None):
     if not isinstance(prior_digests,dict):prior_digests={}
     prior_reviewed=previous.get('document_reviewed_at',{})
     if not isinstance(prior_reviewed,dict):prior_reviewed={}
-    required=sorted(set(_required(folder))|set(prior_notes))
-    unknown=set(supplied)-set(required)
-    if unknown:raise ValueError('Review paths outside the current documentation obligations: '+', '.join(sorted(unknown)))
+    # A Lead may discover an additional relevant requirement or contract.
+    # Validate it as a real document and retain the obligation on later reviews.
+    for name in supplied:
+        _document_digest(folder,name,allow_deleted=name in _changed_documents(folder))
+    required=sorted(set(_required(folder))|set(prior_notes)|set(supplied))
     fingerprint=acceptance_audit.revision_fingerprint(folder)
     if required and fingerprint is None:raise ValueError('Cannot bind documentation review to current changed files')
     integration_fingerprint=_integration_fingerprint(folder,required)
     merged_notes=dict(prior_notes);merged_digests=dict(prior_digests);reviewed_at=dict(prior_reviewed)
     for p in required:
-        digest=_document_digest(folder,p,allow_deleted=True)
+        digest=_document_digest(folder,p,allow_deleted=p in _changed_documents(folder))
         if p in supplied:
             merged_notes[p]=supplied[p].strip()
             merged_digests[p]=digest
             reviewed_at[p]=time.time()
+    # Clearing an earlier material finding requires a fresh integrated review.
+    if previous.get('unresolved_gaps') and not gaps and (not integration or any(
+            merged_digests.get(name)!=_document_digest(folder,name,allow_deleted=name in _changed_documents(folder))
+            for name in required)):
+        gaps=previous['unresolved_gaps']
     saved={
         'revision_fingerprint':fingerprint,
         'reviewed_at':time.time(),

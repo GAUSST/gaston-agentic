@@ -45,8 +45,9 @@ class BuilderNetworkPolicyTests(unittest.TestCase):
         return properties
 
     def test_cached_gradle_all_distribution_allows_offline_execution(self):
+        (self.project/'pom.xml').unlink() # Gradle-only fixture; Maven wins when both descriptors exist.
         (self.project/'build.gradle').write_text('plugins {}')
-        properties=self.project/'.gradle/wrapper/gradle-wrapper.properties'
+        properties=self.project/'gradle/wrapper/gradle-wrapper.properties'
         properties.parent.mkdir(parents=True)
         properties.write_text('distributionUrl=https://services.gradle.org/distributions/gradle-8.8-all.zip')
         wrapper=self.project/'gradlew';wrapper.write_text('#!/bin/sh\nexit 0\n');wrapper.chmod(0o755)

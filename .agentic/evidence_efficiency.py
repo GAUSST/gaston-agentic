@@ -175,15 +175,19 @@ def compact_outcome(outcome:dict, *, failure:bool=False)->dict:
 
     def visit(value, failed=False):
         if isinstance(value,dict):
-            local_failed=failed or value.get('status') in ('blocked','fail') or (
-                isinstance(value.get('exit_code'),int) and value.get('exit_code')!=0)
+            # A passed child of a failed aggregate does not need a failure log.
+            if value.get('status')=='pass' or value.get('exit_code')==0:
+                local_failed=False
+            else:
+                local_failed=failed or value.get('status') in ('blocked','fail') or (
+                    isinstance(value.get('exit_code'),int) and value.get('exit_code')!=0)
             compact={}
             for key,item in value.items():
                 if key in log_fields:
                     if isinstance(item,str):
                         collected.append(item)
                         if local_failed and item:
-                            compact[key+'_excerpt']=_safe_diagnostic_excerpt(item[-MAX_TOOL_DIAGNOSTIC:])
+                            compact[key+'_excerpt']=_safe_diagnostic_excerpt(item)[-MAX_TOOL_DIAGNOSTIC:]
                     continue
                 if isinstance(item,dict):
                     compact[key]=visit(item,local_failed)
