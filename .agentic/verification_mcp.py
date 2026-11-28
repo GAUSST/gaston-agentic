@@ -1447,6 +1447,20 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
     except (OSError,ValueError) as exc:return response('blocked',reason='Verification coordination: '+str(exc))
 
 
+def _reusable_offline_backend(entry):
+    """Reuse evidence only if the original check proved enforced offline execution.
+
+    A prior online grant, or an older dependency-flag-only receipt, cannot
+    authorize or establish an isolated check on the current task.
+    """
+    evidence = entry.get('evidence') or {}
+    parameters = entry.get('parameters') or {}
+    return (evidence.get('network_enforced') is True
+            and evidence.get('network_allowed') is False
+            and parameters.get('network_allowed') is False
+            and not parameters.get('network_approval_quote'))
+
+
 def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,current_task,reservation,cancel_event,
                              *,allow_network=False,explicit_developer_approval=False,approval_quote=''):
     import acceptance_audit,evidence_efficiency,task_runtime
@@ -1467,30 +1481,29 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
             import eng,workspace_git
             workspace_before=workspace_git.fingerprint(ROOT,eng.load_config().get('project'),review_documents=acceptance_audit.declared_review_documents(folder))
         except (OSError,ValueError,SystemExit):pass
-        if workspace_before and before and project is not None and not force:
+        if workspace_before and before and project is not None and not force and not allow_network:
             candidates=[e for e in acceptance_audit.current(folder) if e.get('kind')=='backend' and (e.get('parameters') or {}).get('project')==project and (e.get('parameters') or {}).get('test_filter')==test_filter]
             if candidates:
                 last=candidates[-1]
-                if (last.get('result')=='pass' and last.get('parameters',{}).get('workspace_fingerprint')==workspace_before
+                if (_reusable_offline_backend(last) and last.get('result')=='pass' and last.get('parameters',{}).get('workspace_fingerprint')==workspace_before
                         and (not env_digest or last.get('parameters',{}).get('environment_fingerprint')==env_digest)):
                     return response('pass',task_id=task_id,check_id=last['id'],kind=kind,evidence=last['evidence'],reused=True,note='Reused actual passing check on unchanged Git workspace and environment.')
             if env_digest and not current_task.get('checkpoint_acceptance'):
                 previous=evidence_efficiency.matching_backend_evidence(ROOT,folder,project,test_filter,workspace_before,env_digest)
-                if previous:
+                if previous and _reusable_offline_backend(previous[1]):
                     source,prior=previous
                     prior_parameters=prior.get('parameters') or {}
                     prior_evidence=prior.get('evidence') or {}
                     reused_parameters={
                         'project':project,'test_filter':test_filter,'relative_path':relative_path,
                         'workspace_fingerprint':workspace_before,'environment_fingerprint':env_digest,
-                        'network_allowed':prior_parameters.get('network_allowed',prior_evidence.get('network_allowed')),
+                        'network_allowed':False,
+                        'network_enforced':True,
                         'network_policy':prior_parameters.get('network_policy',prior_evidence.get('network_policy','unknown')),
                         'network_usage':prior_parameters.get('network_usage',prior_evidence.get('network_usage','unknown')),
                         'network_attempted':prior_parameters.get('network_attempted',prior_evidence.get('network_attempted')),
                         'network_scope':prior_parameters.get('network_scope',prior_evidence.get('network_scope','unknown')),
                     }
-                    if prior_parameters.get('network_approval_quote'):
-                        reused_parameters['network_approval_quote']=prior_parameters['network_approval_quote']
                     entry=acceptance_audit.record(folder,'backend',prior['evidence'],parameters=reused_parameters,
                         reused_from={'task_id':source.name,'check_id':prior['id']})
                     return response('pass',task_id=task_id,check_id=entry['id'],kind=kind,
@@ -1525,12 +1538,13 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         result=run_project_mobile_tests(project, relative_path)
     params={'project':project or result.get('project'),'test_filter':test_filter,'relative_path':relative_path}
     if kind in ('backend','api'):
-        params.update(network_allowed=bool(allow_network),
+        params.update(network_allowed=result.get('network_allowed',False),
+                      network_enforced=result.get('network_enforced'),
                       network_policy='approved_online' if allow_network else 'offline',
                       network_usage=result.get('network_usage','unknown'),
                       network_attempted=result.get('network_attempted'),
                       network_scope=result.get('network_scope','Maven/Gradle dependency resolution only; project test code is not OS-network-isolated'))
-        if allow_network:params['network_approval_quote']=approval_quote
+        if result.get('network_allowed') is True:params['network_approval_quote']=approval_quote
     if env_digest:params['environment_fingerprint']=env_digest
     if workspace_before:
         try:
