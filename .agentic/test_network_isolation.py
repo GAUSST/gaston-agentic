@@ -4,6 +4,7 @@ import os
 import json
 from pathlib import Path
 import tempfile
+import shutil
 import socket
 import subprocess
 import sys
@@ -180,6 +181,63 @@ Path('driver-ran').write_text('yes')
                 self.assertEqual(api['process_cleanup'], 'complete')
                 self.assertTrue((project / 'wrapper-ran').is_file())
                 self.assertTrue((project / 'driver-ran').is_file())
+            listener.settimeout(0.25)
+            with self.assertRaises(socket.timeout):
+                listener.accept()
+
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux native isolation worker')
+    def test_managed_browser_driver_shares_backend_loopback(self):
+        self.assertIsNotNone(shutil.which('node'), 'CI fixture requires Node')
+        address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
+                       if '.' in a and not a.startswith('127.'))
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind((address, 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            root = Path(tmp)
+            backend, jdk = self.fixture(root, address, port)
+            front = root / 'admin'
+            (front / 'node_modules/@playwright/test').mkdir(parents=True)
+            (front / 'e2e').mkdir()
+            (front / 'package.json').write_text('{"dependencies":{"react":"1"}}')
+            (front / 'e2e/login.spec.ts').write_text('test("login",()=>{})')
+            (front / 'playwright.config.ts').write_text(
+                'export default { webServer: { command: "npm run dev", url: process.env.PLAYWRIGHT_BASE_URL } };')
+            (front / 'gaston-web-e2e.json').write_text(json.dumps({
+                'backend_project': 'backend', 'frontend': 'playwright_webServer'}))
+            # Real Node process used as a deterministic driver fixture; this
+            # tests shared namespace plumbing, not Chromium compatibility.
+            script = """
+const http = require('http');
+const fs = require('fs');
+const assert = require('assert');
+const endpoint = ENDPOINT;
+const api = process.env.AGENTIC_TEST_API_BASE_URL;
+assert.strictEqual(api, process.env.GASTON_API_BASE_URL);
+assert.notStrictEqual(api, process.env.PLAYWRIGHT_BASE_URL);
+http.get(api + '/health', r => {
+  assert.strictEqual(r.statusCode, 200);
+  r.resume();
+  r.on('end', () => {
+    const req = http.get(endpoint, response => {
+      response.resume();
+      process.exit(9);
+    });
+    req.on('error', () => fs.writeFileSync('browser-driver-ran', 'yes'));
+    req.setTimeout(2000, () => req.destroy(new Error('timeout')));
+  });
+}).on('error', e => { console.error(e); process.exit(8); });
+""".replace('ENDPOINT', json.dumps('http://' + address + ':' + str(port)))
+            (front / 'node_modules/@playwright/test/cli.js').write_text(script)
+            with patch.dict(os.environ, {'JAVA_HOME': str(jdk), 'GASTON_ENGINE_MODE': 'legacy'}):
+                result = network_isolation.run_worker('web_browser', root, 'admin',
+                                                      options={'visible': False}, timeout=60)
+            self.assertEqual(result['status'], 'pass', result)
+            self.assertIs(result['network_enforced'], True)
+            self.assertEqual(result['process_cleanup'], 'complete')
+            self.assertTrue((front / 'browser-driver-ran').is_file())
+            self.assertTrue((backend / 'wrapper-ran').is_file())
             listener.settimeout(0.25)
             with self.assertRaises(socket.timeout):
                 listener.accept()

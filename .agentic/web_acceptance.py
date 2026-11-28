@@ -100,7 +100,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None):
     root = Path(root).resolve()
     try:
         folder = _project(root, project)
@@ -146,7 +146,8 @@ def run_browser(root, project, *, execute, external_url=None, visible=False):
         return {**result,'lifecycle':'playwright_webServer'}
     if backend is not None:
         import managed_backend
-        result = managed_backend.run(root,backend,browser_check=run)
+        launcher = managed_backend.run if managed_run is None else managed_run
+        result = launcher(root,backend,browser_check=run)
         return {**result,'project':project,'backend_project':backend,'lifecycle':'managed_backend_and_playwright_webServer' if split else 'managed_backend'}
     if external_url:
         try:
