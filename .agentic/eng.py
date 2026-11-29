@@ -122,11 +122,17 @@ def fail(message: str, exit_code: int = 2):
 
 def load_json(path: Path) -> dict:
     try:
+        from task_runtime import critical_kind, read_record
+        if critical_kind(path):
+            obj = read_record(path)
+            if not obj:
+                fail(f'Missing critical record: {path}')
+            return obj
         obj = json.loads(path.read_text(encoding='utf-8'))
         if not isinstance(obj, dict):
             fail(f'{path} must contain a JSON object')
         return obj
-    except (OSError, json.JSONDecodeError) as ex:
+    except (OSError, ValueError) as ex:
         fail(f'Cannot read {path}: {ex}')
 
 
