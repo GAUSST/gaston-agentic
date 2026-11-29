@@ -158,4 +158,77 @@ test('database and SMTP backed page', async ({page}) => {
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
 
-if __name__=='__main__':unittest.main()
+JAVA_POM='''<project xmlns="http://maven.apache.org/POM/4.0.0">
+<modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>docker-check</artifactId><version>1</version>
+<properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+<dependencies>
+<dependency><groupId>org.testcontainers</groupId><artifactId>postgresql</artifactId><version>1.21.4</version><scope>test</scope></dependency>
+<dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.7</version><scope>test</scope></dependency>
+<dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
+</dependencies>
+<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin></plugins></build>
+</project>'''
+JAVA_TEST=r'''
+import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+import java.sql.*;
+import java.net.*;
+import java.io.*;
+import static org.junit.jupiter.api.Assertions.*;
+public class RealTestcontainersTest {
+  @Test void postgresAndEmail() throws Exception {
+    try (PostgreSQLContainer<?> pg=new PostgreSQLContainer<>("postgres:16-alpine");
+         GenericContainer<?> mail=new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.24.0"))
+            .withExposedPorts(1025).waitingFor(Wait.forListeningPort())) {
+      pg.start();mail.start();
+      try (Connection c=DriverManager.getConnection(pg.getJdbcUrl(),pg.getUsername(),pg.getPassword());
+           Statement s=c.createStatement()) {
+        s.execute("create table events(id integer primary key)");
+        s.execute("insert into events values (1)");
+        try(ResultSet rs=s.executeQuery("select count(*) from events")) {
+          assertTrue(rs.next());assertEquals(1,rs.getInt(1));
+        }
+      }
+      try (Socket client=new Socket(mail.getHost(),mail.getMappedPort(1025))) {
+        client.setSoTimeout(5000);
+        BufferedReader input=new BufferedReader(new InputStreamReader(client.getInputStream()));
+        assertTrue(input.readLine().startsWith("220"));
+        client.getOutputStream().write("QUIT\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        assertTrue(input.readLine().startsWith("221"));
+      }
+    }
+  }
+}
+'''
+
+def prepare_java(root):
+    # CI-only dependency preparation, outside the isolated verification gate.
+    root=Path(root).resolve();project=root/'backend';project.mkdir(parents=True)
+    (project/'pom.xml').write_text(JAVA_POM,encoding='utf-8')
+    source=project/'src/test/java';source.mkdir(parents=True)
+    (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
+    (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
+    cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
+    subprocess.run(['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),'-Dtest=CacheWarmupTest','test'],
+                   cwd=project,check=True,timeout=300)
+
+@unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
+                     'required real Testcontainers hosted CI fixture')
+class JavaTestcontainersTests(unittest.TestCase):
+    def test_real_java_client_offline(self):
+        root=Path(os.environ['GASTON_JAVA_DOCKER_FIXTURE']).resolve()
+        with patch.dict(os.environ,{'GASTON_ENGINE_MODE':'legacy'}):
+            result=backend_runner.run(root,'backend',test_filter='RealTestcontainersTest',timeout=180,allow_docker=True)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertIn('Tests run: 1, Failures: 0, Errors: 0',result['evidence']['stdout_tail'])
+        self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
+        self.assertEqual(result['docker_cleanup'],'complete')
+        self.assertEqual(len(result['docker_images']),2)
+
+if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--prepare-java':prepare_java(sys.argv[2])
+    else:unittest.main()
