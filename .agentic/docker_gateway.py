@@ -30,6 +30,7 @@ LABEL='io.gaston.offline-run'
 MAX_BODY=4*1024*1024
 MAX_RESPONSE=32*1024*1024
 MAX_PORTS=256
+GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
      'TESTCONTAINERS_HOST_OVERRIDE':HOST,'TESTCONTAINERS_RYUK_DISABLED':'true',
@@ -90,13 +91,13 @@ def sanitized_create(data,network,image,token):
              'OpenStdin','StdinOnce','Healthcheck','StopSignal','StopTimeout','ArgsEscaped',
              'Shell','HostConfig','NetworkingConfig'}
     if any(k not in allowed and not empty(v) for k,v in data.items()):
-        raise Denied('Unsupported container configuration; host mounts and custom runtimes forbidden')
+        raise Denied('Unsupported container configuration fields: '+', '.join(sorted(k for k,v in data.items() if k not in allowed and not empty(v))))
     hc=data.get('HostConfig') or {}
     if not isinstance(hc,dict):raise Denied('Invalid HostConfig')
     safe={'PortBindings','NetworkMode','PublishAllPorts','AutoRemove','ShmSize','Memory',
           'MemorySwap','NanoCpus','CpuShares','CpuPeriod','CpuQuota','PidsLimit','ReadonlyRootfs','Init'}
     if any(k not in safe and not empty(v) for k,v in hc.items()):
-        raise Denied('Unsupported host configuration: privileges, mounts, devices and namespaces forbidden')
+        raise Denied('Unsupported host configuration fields: '+', '.join(sorted(k for k,v in hc.items() if k not in safe and not empty(v))))
     if hc.get('NetworkMode') not in (None,'','default','bridge') or hc.get('PublishAllPorts'):
         raise Denied('Only explicit random TCP test ports on the private network are supported')
     if data.get('NetworkingConfig') not in (None,{}, {'EndpointsConfig':{}},{'EndpointsConfig':None}):
@@ -127,6 +128,7 @@ SIDECAR=r'''
 import socket,socketserver,select,os
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
+        self.request.sendall(b'GASTON-DOCKER-GATEWAY-1\n')
         line=b''
         while not line.endswith(b'\n') and len(line)<128:
             b=self.request.recv(1)
@@ -150,6 +152,16 @@ with Server('/relay/sidecar.sock',Handler) as server:
     os.chmod('/relay/sidecar.sock',0o600)
     server.serve_forever()
 '''
+
+def greeting(sock):
+    sock.settimeout(3)
+    received=b''
+    while len(received)<len(GREETING):
+        data=sock.recv(len(GREETING)-len(received))
+        if not data:raise GatewayError('Docker relay endpoint closed before greeting')
+        received+=data
+    if received!=GREETING:raise GatewayError('Unexpected Docker relay endpoint')
+
 
 def pipe(a,b):
     a.settimeout(None);b.settimeout(None)
@@ -176,7 +188,7 @@ class Broker:
     def __init__(self,docker,directory):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
         self.network='gaston-offline-'+self.token;self.network_id=None
-        self.containers={};self.port_map={};self.ready=set();self.sidecar=None
+        self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.execs={}
         self.lock=threading.RLock();self.servers=[];self.next_port=30000
         self.image_ids=set();self.closing=False
     def call(self,method,path,body=None,*,ok=(200,201,204),timeout=30):
@@ -287,6 +299,8 @@ class Broker:
 
 class APIHandler(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.0'
+    def setup(self):
+        super().setup();self.request.sendall(GREETING)
     def log_message(self,*args):pass
     def address_string(self):return 'isolated-verifier'
     def reply(self,status,data=None):
@@ -299,10 +313,11 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         size=int(self.headers.get('Content-Length','0'))
         if size<0 or size>MAX_BODY:raise Denied('Docker request exceeds bound')
         return parsed(self.rfile.read(size)) if size else {}
-    def upstream(self,method,target,*,stream=False):
+    def upstream(self,method,target,*,stream=False,data=None):
         conn=UnixHTTP(self.server.broker.docker,timeout=120 if stream else 30)
         try:
-            conn.request(method,target);reply=conn.getresponse();self.send_response(reply.status)
+            conn.request(method,target,body=None if data is None else json.dumps(data).encode(),headers={'Content-Type':'application/json'} if data is not None else {})
+            reply=conn.getresponse();self.send_response(reply.status)
             for name,value in reply.getheaders():
                 if name.lower() in ('content-type','content-length','api-version','docker-experimental','ostype','swarm','builder-version'):
                     self.send_header(name,value)
@@ -345,6 +360,31 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
             rows=b.call('GET','/containers/json?'+query)
             return self.reply(200,[row for row in rows if row.get('Id') in b.containers])
         if method=='POST' and path=='/containers/create':return self.reply(201,b.create(self.input()))
+        match=re.fullmatch(r'/containers/([a-f0-9]{64})/exec',path)
+        if method=='POST' and match:
+            cid=b.owned(match[1]);data=self.input()
+            allowed={'AttachStdin','AttachStdout','AttachStderr','Tty','Cmd','Env','User','WorkingDir','Privileged','DetachKeys'}
+            if (not isinstance(data,dict) or any(k not in allowed and not empty(v) for k,v in data.items())
+                or data.get('Privileged') or data.get('AttachStdin') or data.get('Tty')
+                or not isinstance(data.get('Cmd'),list)):
+                raise Denied('Only nonprivileged noninteractive exec in an owned container is supported')
+            data={k:v for k,v in data.items() if k in allowed and k not in ('DetachKeys','Privileged')}
+            data['Privileged']=False
+            result=b.call('POST','/containers/'+cid+'/exec',data)
+            eid=result.get('Id')
+            if not ID_RE.fullmatch(eid or ''):raise GatewayError('Unverifiable owned exec identity')
+            with b.lock:b.execs[eid]=cid
+            return self.reply(201,result)
+        match=re.fullmatch(r'/exec/([a-f0-9]{64})/(start|json)',path)
+        if match:
+            eid,action=match.groups()
+            b.owned(b.execs.get(eid))
+            if method=='GET' and action=='json':return self.upstream('GET','/exec/'+eid+'/json')
+            if method=='POST' and action=='start':
+                data=self.input()
+                if not isinstance(data,dict) or any(k not in ('Detach','Tty') and not empty(v) for k,v in data.items()) or data.get('Detach') or data.get('Tty'):
+                    raise Denied('Detached or interactive exec forbidden')
+                return self.upstream('POST','/exec/'+eid+'/start',stream=True,data={'Detach':False,'Tty':False})
         match=re.fullmatch(r'/containers/([a-f0-9]{64})(?:/(json|start|stop|kill|logs|wait))?',path)
         if match:
             cid=b.owned(match[1]);action=match[2];target='/containers/'+cid
@@ -359,7 +399,7 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
             if method=='DELETE' and action is None:
                 b.call('DELETE',target+'?force=1&v=1',ok=(204,404))
                 return self.reply(204)
-        raise Denied('Docker operation unsupported offline: pulls, mounts, exec, host access and custom networks forbidden')
+        raise Denied('Docker operation unsupported offline: pulls, mounts, host access and custom networks forbidden')
     def handle_request(self):
         try:self.dispatch()
         except (BrokenPipeError,ConnectionResetError):pass
@@ -371,6 +411,7 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
 class PortHandler(socketserver.BaseRequestHandler):
     def handle(self):
         try:
+            self.request.sendall(GREETING)
             line=b'';self.request.settimeout(5)
             while not line.endswith(b'\n') and len(line)<16:
                 byte=self.request.recv(1)
@@ -379,6 +420,7 @@ class PortHandler(socketserver.BaseRequestHandler):
             host,port=self.server.broker.target(int(line))
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
                 remote.settimeout(5);remote.connect(str(self.server.broker.directory/'relay/sidecar.sock'))
+                greeting(remote)
                 remote.sendall(f'{host} {port}\n'.encode());pipe(self.request,remote)
         except (OSError,GatewayError,ValueError):return
 
@@ -402,10 +444,19 @@ def relay(directory):
             raise GatewayError('Docker relay endpoint changed')
         sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         sock.connect(str(p))
+        greeting(sock)
         st=p.lstat()
         if (st.st_dev,st.st_ino)!=(old.st_dev,old.st_ino) or p.is_symlink():
             sock.close();raise GatewayError('Docker relay endpoint changed')
         return sock
+    def control(method,path,data=None):
+        conn=http.client.HTTPConnection('localhost',timeout=5)
+        conn.sock=connect('api.sock')
+        try:
+            conn.request(method,path,body=None if data is None else json.dumps(data).encode(),
+                         headers={'Content-Type':'application/json'} if data is not None else {})
+            reply=conn.getresponse();return reply.status,dict(reply.getheaders()),reply.read(MAX_RESPONSE+1)
+        finally:conn.close()
     class API(socketserver.BaseRequestHandler):
         def handle(self):
             try:
@@ -414,7 +465,7 @@ def relay(directory):
     server=background(TCPServer((HOST,API_PORT),API));listeners={}
     try:
         while True:
-            status,_,raw=request(directory/'api.sock','GET','/__gaston_ports',timeout=3)
+            status,_,raw=control('GET','/__gaston_ports')
             if status!=200:raise GatewayError('Docker relay control failed')
             ports=parsed(raw)
             for port in ports:
@@ -429,7 +480,7 @@ def relay(directory):
                 target=TCPServer((HOST,port),Forward);target.virtual_port=port
                 listeners[port]=background(target)
             if ports:
-                status,_,_=request(directory/'api.sock','POST','/__gaston_ready',list(listeners),timeout=3)
+                status,_,_=control('POST','/__gaston_ready',list(listeners))
                 if status!=204:raise GatewayError('Docker relay registration failed')
             time.sleep(.05)
     finally:

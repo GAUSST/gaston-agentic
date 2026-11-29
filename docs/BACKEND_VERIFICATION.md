@@ -124,8 +124,7 @@ The gateway creates a unique internal isolated Docker bridge without host
 published ports or a host bridge address. It rejects host mounts, privileged
 containers, custom networks, host namespaces and unsupported daemon calls.
 The broker owns cleanup; Testcontainers Ryuk and startup probes are disabled
-only for this scoped run. Only random TCP ports are supported; exec, archive,
-custom networks and mounts remain unsupported and block. Use trusted cached
+only for this scoped run. Only random TCP ports are supported; noninteractive, nonprivileged exec is scoped to owned containers. Archive, custom networks and mounts remain unsupported and block. Use trusted cached
 images; not a general malicious-code or filesystem sandbox. Results record
 Docker permission, immutable image IDs and cleanup separately. Docker-backed
 results are not reused across tasks. Fresh runs require fresh grants.

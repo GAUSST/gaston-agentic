@@ -88,13 +88,13 @@
     ".agents/skills/e2e-feature/SKILL.md": "7206232eb7be69e26e46649298b3978c26943ec6c69e26b2f95df280833d6ae6",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",
     ".claude/skills/independent-review/SKILL.md": "8d47180b5fc2bcd704777fd4f52978e0b55bf0267f456f6c3ae2d46e0dc4fe9b",
-    ".github/workflows/native-cli-validation.yml": "6eb230908f232b0cea9b9247531175476ea309e052b2f12e5ab2e4a8026ff6aa",
+    ".github/workflows/native-cli-validation.yml": "b982f40e6f2cd89904cc9cb741d1ef4534d384892c04c7c070c14bffcfa71470",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
     "AGENTS.md": "1852cc9f9b588e94b2fc87182357119f328138ebd1c15c4cb5633c17ed575e31",
     "CLAUDE.md": "2f92d9a7e88aece5432fbfdef3bfc73da5e415dfd5a969fa4c682676983c80b8",
     "README.md": "3741abb6014b2f6b497c17f020fe2b1a012bdcebe51373ec5befde4fc6fadc71",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "1f79c8eb9bcc8ae9bcd90d785942b8406d242a8d80178ac1c9aa2e2d9197f90a",
+    "docs/BACKEND_VERIFICATION.md": "c191aa0032f6e385f12d90206d75b0ff4642561c2f5838ecd226ddf49c1317e1",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "152c76137b82a35f3fee042305a76ffb0c13dd8f8fda72fc0fb8a2f2e6523cdd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "fefc8b16dfdc2d8d604b92962c9d184f306f781e2778b7fa6f6140a6dfe9362c",
@@ -117,7 +117,7 @@
     ".agentic/test_central_runtime_acceptance.py": "b3eaac505750537ef9ce91a56a226aae44a12e65e7bae1c6e1bf57123eb225b5",
     ".agentic/test_central_update.py": "20ac3656702e56c5347c213fc5fcf2bcd323dd44025734ca622a78adb4249f2e",
     ".agentic/central_install.py": "8f28c3935e64ead7e42e2d75518dc7180db13cfe97e4c1c204a48d9ddb2ef5d7",
-    ".agentic/test_central_install.py": "f0ebf1e7b7e5b6a007e3db87c6c9efc16da4f2182c1450170bff6cdb10919a6b",
+    ".agentic/test_central_install.py": "65cff56002c68024b75cc7da496807b069cb28b63ec574de378f8dc72fd1ca4e",
     ".agentic/mobile_acceptance.py": "d3c4765ef1604e3a976495447a888a7b43b80c3aca7c58952228c9981f0bdfc6",
     ".agentic/test_central_mobile_acceptance.py": "fe24d68758d09ca755a1444a7452061967fcc8efb0fe9eee29f02d25f2122917",
     ".agentic/wait_guard.py": "dc26bebd423914ea2c45c54ff2124fc9e2ebd38a6c5c56d32818edae00021d5c",
@@ -141,8 +141,8 @@
     ".agentic/test_network_isolation.py": "5b388fd5ff38ba6060bf4a595b6553f9acab7e846087bb2c4d1039440d694d72",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "89525d80c879291b29956b1ca006d9748edfb9ae70ca1ad9857a58e5a8e8f4a4",
-    ".agentic/docker_gateway.py": "3cee7c07c73e2da3caf5bc22e1959729d89d8b773ab6e3905cb629412662a135",
-    ".agentic/test_docker_gateway.py": "09960657cd5c2729804702dbefcf5493f8f40b5fe23304a6b61dd87dd64e5af1"
+    ".agentic/docker_gateway.py": "4407c9c31f0782be13f1799cb14bde10f06295c28cd98721ee79afedd97dcb70",
+    ".agentic/test_docker_gateway.py": "30b4a8b0ec7686a0a7ff4b2a4967b41c067c5f92fb31d3c8f7c8b3438c267d53"
   },
   "build": "1.8.0"
 }

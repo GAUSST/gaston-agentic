@@ -132,7 +132,8 @@ class CentralInstallTests(unittest.TestCase):
             marker = project / '.gaston/project.json'
             self.assertEqual(json.loads(marker.read_text())['created_with'], version)
             self.assertEqual(dev('init').returncode, 0)
-            self.assertEqual(dev('--help').returncode, 0)
+            result=dev('--help')
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             self.assertFalse((project / '.agentic').exists())
             self.assertEqual(app.read_text(), 'user owned')
 
