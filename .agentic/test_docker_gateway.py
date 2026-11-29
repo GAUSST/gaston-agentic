@@ -29,6 +29,15 @@ class GatewayPolicyTests(unittest.TestCase):
                          {'Devices':[{'PathOnHost':'/dev/kvm'}]},{'PidMode':'host'},{'PublishAllPorts':True}):
             with self.subTest(override=override),self.assertRaises(dg.Denied):
                 dg.sanitized_create({**cfg,'HostConfig':{**cfg['HostConfig'],**override}},'net','image','token')
+    def test_exec_metadata_is_scoped_and_not_forwarded(self):
+        cid='a'*64
+        body=dg.sanitized_exec({'containerId':cid,'Cmd':['pg_isready'],'AttachStdout':True},cid)
+        self.assertNotIn('containerId',body)
+        self.assertEqual(body['Cmd'],['pg_isready'])
+        self.assertFalse(body['Privileged'])
+        for override in ({'containerId':'b'*64},{'Privileged':True},{'AttachStdin':True},{'Tty':True}):
+            with self.subTest(override=override),self.assertRaises(dg.Denied):
+                dg.sanitized_exec({'Cmd':['pg_isready'],**override},cid)
     def test_permission_cannot_be_inferred_or_replaced_by_network_permission(self):
         with patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]), \
              patch.object(backend_runner,'run') as run:

@@ -124,6 +124,22 @@ def sanitized_create(data,network,image,token):
         CapDrop=['NET_RAW','NET_ADMIN'],SecurityOpt=['no-new-privileges'],DNS=['127.0.0.1'])
     return result,mappings
 
+def sanitized_exec(data,cid):
+    if not isinstance(data,dict):raise Denied('Expected exec configuration object')
+    allowed={'AttachStdin','AttachStdout','AttachStderr','Tty','Cmd','Env','User','WorkingDir','Privileged','DetachKeys'}
+    # docker-java serializes the path ID in its command object. Check it
+    # matches the already-authorized container, then discard it.
+    metadata={'containerId','ContainerId','ContainerID'}
+    if any(k in data and not empty(data[k]) and data[k]!=cid for k in metadata):
+        raise Denied('Exec container identity mismatch')
+    unknown=[k for k,v in data.items() if k not in allowed|metadata and not empty(v)]
+    if unknown:raise Denied('Unsupported exec configuration fields: '+', '.join(sorted(unknown)))
+    if data.get('Privileged') or data.get('AttachStdin') or data.get('Tty') or not isinstance(data.get('Cmd'),list):
+        raise Denied('Only nonprivileged noninteractive exec in an owned container is supported')
+    result={k:v for k,v in data.items() if k in allowed and k not in ('DetachKeys','Privileged')}
+    result['Privileged']=False
+    return result
+
 SIDECAR=r'''
 import socket,socketserver,select,os
 class Handler(socketserver.BaseRequestHandler):
@@ -363,13 +379,7 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         match=re.fullmatch(r'/containers/([a-f0-9]{64})/exec',path)
         if method=='POST' and match:
             cid=b.owned(match[1]);data=self.input()
-            allowed={'AttachStdin','AttachStdout','AttachStderr','Tty','Cmd','Env','User','WorkingDir','Privileged','DetachKeys'}
-            if (not isinstance(data,dict) or any(k not in allowed and not empty(v) for k,v in data.items())
-                or data.get('Privileged') or data.get('AttachStdin') or data.get('Tty')
-                or not isinstance(data.get('Cmd'),list)):
-                raise Denied('Only nonprivileged noninteractive exec in an owned container is supported')
-            data={k:v for k,v in data.items() if k in allowed and k not in ('DetachKeys','Privileged')}
-            data['Privileged']=False
+            data=sanitized_exec(data,cid)
             result=b.call('POST','/containers/'+cid+'/exec',data)
             eid=result.get('Id')
             if not ID_RE.fullmatch(eid or ''):raise GatewayError('Unverifiable owned exec identity')
