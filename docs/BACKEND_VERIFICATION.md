@@ -44,7 +44,7 @@ Maven and Gradle dependency resolution for \`run_backend_tests\`, task-linked ba
 
 An online dependency-resolution run requires all three fields on that specific call: \`allow_network=true\`, \`explicit_developer_approval=true\`, and a verbatim \`approval_quote\` from the developer. A generic request to update Gaston, run tests, or prepare a release is not network approval. \`network_allowed\` records permission; \`network_usage\` records only dependency-manager activity visible in its output (\`download_observed\`, \`request_observed\`, \`not_used_by_build_tool\`, or \`unknown\`). \`network_attempted\` is true, false or null based on that same evidence; null means unobserved. \`unknown\` is not evidence that no network was used.
 
-**Important boundary:** this is offline enforcement for Maven/Gradle dependency resolution, not an OS-level network sandbox. Trusted project build plugins, application code, scenario drivers and arbitrary project tests may still open their own network connections. Gaston does not claim to have measured those connections. Use only reviewed trusted project code; do not interpret \`not_used_by_build_tool\` as proof that every child process was unable to access the network.
+Offline managed backend/API/browser checks on Linux additionally require a private network/PID namespace and socket restrictions. Direct IP egress and host Unix sockets (including Docker) are blocked; loopback is available. This is not a filesystem sandbox. Other operating systems fail closed when native isolation is required. Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
 
 ## Evidence standard
 
@@ -102,10 +102,42 @@ The optional `scenario_driver_timeout_seconds` sets a bounded driver-only timeou
 
 The main class must exist under `src/test/java`. The JSON cases use `path`, `method`, `expected_status`, `expect_json`, `json_body`, and `allow_local_mutation` for mutations of disposable state. `capture_json` maps a variable name to a JSON path (e.g. `{"access":"accessToken"}`); use `${access}` in a later test authorization header. Assertions can compare captured values. Never put credentials in URLs, case names or output. The optional Python `scenario_driver` under `src/test/` uses the provided `AGENTIC_TEST_API_BASE_URL` for real stateful HTTP assertions (e.g. dynamic signatures or TOTP), exits nonzero on any failed test, and must be reviewed for coverage and isolation. No hardcoded real user data. The Lead reviews test assertions and calls `gaston_verify.run_task_acceptance_check` with `kind=api` and the project path, after executing the relevant backend suite.
 
-The runner selects an installed compatible JDK, runs Maven `test-compile spring-boot:test-run` with the reviewed test main and profile, waits for curl readiness, executes the actual curl suite and optional driver, then terminates its own application process group. The launched Java test fixture is responsible for disposable database cleanup, including Testcontainers lifecycle. Inherited application secret environment variables are excluded; a local Docker socket is selected. This is a trusted-workspace test runner, not a security sandbox against project code or Maven plugins. Failed launch diagnostics are retained privately under `.agentic/local/managed-backend-failures`, not printed to the MCP response; they must contain synthetic fixtures only. The Lead inspects failures and corrects the fixture or directs scoped application corrections as appropriate. A missing fixture, unavailable runtime, readiness failure, scenario failure, or unconfirmed cleanup does not pass. The declarative suite must include JSON assertions and use actual endpoints; readiness or a toy response alone does not establish business coverage.
+The runner selects an installed compatible JDK, runs Maven `test-compile spring-boot:test-run` with the reviewed test main and profile, waits for curl readiness, executes the actual curl suite and optional driver, then terminates its own application process group. The launched Java test fixture is responsible for application fixture cleanup. Inherited application secret environment variables are excluded. Offline workers cannot access the host Docker socket. Approved online launchers may use local Testcontainers, but online approval is not a workaround for offline database tests. This is a trusted-workspace test runner, not a security sandbox against project code or Maven plugins. Failed launch diagnostics are retained privately under `.agentic/local/managed-backend-failures`, not printed to the MCP response; they must contain synthetic fixtures only. The Lead inspects failures and corrects the fixture or directs scoped application corrections as appropriate. A missing fixture, unavailable runtime, readiness failure, scenario failure, or unconfirmed cleanup does not pass. The declarative suite must include JSON assertions and use actual endpoints; readiness or a toy response alone does not establish business coverage.
 
 `task_acceptance_report` distinguishes planned gates from executed current-revision passes. Finalization refuses missing checks or documentation review. For complex checkpoints the Lead must demonstrate the actual business workflow, not just HTTP reachability. After upgrading, earlier test records remain historical; reopen security-sensitive checkpoints for the new checks if acceptance was incomplete. Do not retroactively fabricate evidence.
 
+
+## Disposable PostgreSQL inside offline verification
+
+For Linux backend, managed API and managed browser checks, a reviewed backend-root
+`gaston-postgres.json` can opt into a fresh native PostgreSQL server on the
+worker's private loopback:
+
+```json
+{"major": 16}
+```
+
+The specified major's PostgreSQL server tools (`postgres`, `initdb`, `psql`)
+must already be installed in a supported system directory (e.g.
+`/usr/lib/postgresql/16/bin`). Use an ordinary non-root developer account.
+Gaston does not install packages, pull images, touch host databases or grant
+access to Docker. Each check creates its own temporary cluster and database,
+uses a random test password, shuts down the owned process and removes its data.
+Compile-only checks do not start a database. Missing prerequisites block, not pass.
+
+Both the project's test classes and its managed E2E launcher must select this
+fixture **before constructing or starting any Testcontainers container** when
+`GASTON_TEST_DB_MODE=isolated_postgres`. Use the provided
+`GASTON_TEST_JDBC_URL`, `GASTON_TEST_DB_USER`, `GASTON_TEST_DB_PASSWORD`
+for test-only datasource configuration. The associated host, port and database
+name are available as `GASTON_TEST_DB_HOST`, `GASTON_TEST_DB_PORT`, `GASTON_TEST_DB_NAME`.
+Keep the original Testcontainers path for ordinary non-Gaston runs if needed.
+Do not skip tests, change assertions, reuse the host database, or edit production
+configuration. This is an explicit project adapter, not transparent emulation
+of Docker or Testcontainers. Existing hard-wired Docker launchers remain blocked
+offline until adapted; do not enable network access to bypass that restriction.
+The result reports the real PostgreSQL version, fresh fixture and cleanup;
+`network_enforced` still refers to the original isolation boundary.
 
 ## Database inspection versus acceptance
 

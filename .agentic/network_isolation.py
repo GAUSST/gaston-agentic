@@ -14,11 +14,12 @@ import socket
 import ctypes
 import errno
 import json
+import tempfile
 
 class IsolationUnavailable(RuntimeError):
     pass
 
-def isolated_command(argv):
+def isolated_command(argv, *, preserve_uid=False):
     """Return an argv that creates a private network and PID namespace."""
     if sys.platform != 'linux':
         raise IsolationUnavailable('Native network isolation is not implemented on this OS')
@@ -29,7 +30,12 @@ def isolated_command(argv):
         raise IsolationUnavailable('Linux isolation requires util-linux unshare/setpriv and iproute2')
     if not argv:
         raise ValueError('Expected a nonempty verification command')
-    return [unshare, '--user', '--map-root-user', '--net', '--pid',
+    # PostgreSQL refuses UID 0. Preserve the real non-root UID only for
+    # opted-in database fixtures; retain capabilities just for loopback setup.
+    if preserve_uid and os.geteuid() == 0:
+        raise IsolationUnavailable('Native PostgreSQL requires a non-root developer account')
+    mapping = ['--map-current-user', '--keep-caps'] if preserve_uid else ['--map-root-user']
+    return [unshare, '--user', *mapping, '--net', '--pid',
             '--fork', '--kill-child', '--',
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
@@ -120,11 +126,35 @@ def run_worker(operation, root, relative_path, *, options, timeout):
     """
     if operation not in ('backend', 'api', 'web_browser'):
         return blocked('Unsupported isolation operation')
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import offline_postgres
+    try:
+        database = offline_postgres.requested(root, relative_path, operation, options)
+    except (OSError, TypeError, ValueError, AttributeError) as exc:
+        return {**blocked('Invalid PostgreSQL fixture or project descriptor: '+str(exc)),
+                'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
+    # Parent owns the data directory, so it can remove it even after a worker
+    # timeout kills the private PID namespace. No existing DB is touched.
+    try:
+        with tempfile.TemporaryDirectory(prefix='gaston-postgres-') if database else _no_directory() as directory:
+            return _run_worker(operation, root, relative_path, options, timeout, database, directory)
+    except OSError:
+        return {**blocked('Could not prepare or remove owned PostgreSQL fixture directory'),
+                'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
+
+
+def _no_directory():
+    from contextlib import nullcontext
+    return nullcontext(None)
+
+
+def _run_worker(operation, root, relative_path, options, timeout, database, directory):
     try:
         payload = json.dumps({'root': str(Path(root).resolve()),
-                              'project': relative_path, 'options': options})
+                              'project': relative_path, 'options': options,
+                              'database': database, 'database_directory': directory})
         argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
-                                 '--worker', operation, payload])
+                                 '--worker', operation, payload], preserve_uid=database is not None)
     except (IsolationUnavailable, OSError, TypeError, ValueError) as exc:
         return blocked(str(exc))
     env = os.environ.copy()
@@ -135,7 +165,7 @@ def run_worker(operation, root, relative_path, *, options, timeout):
     try:
         result = subprocess.run(argv, cwd=Path(root).resolve(), env=env,
                                 stdin=subprocess.DEVNULL, capture_output=True,
-                                encoding='utf-8', errors='replace', timeout=timeout)
+                                encoding='utf-8', errors='replace', timeout=timeout + (120 if database else 0))
     except subprocess.TimeoutExpired:
         return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
     except OSError as exc:
@@ -172,12 +202,29 @@ def _worker(operation, payload):
     root = Path(request['root'])
     project = request['project']
     options = request['options']
+    import offline_postgres
+    try:
+        database = offline_postgres.requested(root, project, operation, options)
+        if database != request.get('database'):
+            raise offline_postgres.FixtureUnavailable('PostgreSQL descriptor changed during verification')
+        with offline_postgres.fixture(database, request.get('database_directory')) as (database_env, evidence):
+            result = _execute_worker(operation, root, project, options, database_env)
+        if evidence is not None:
+            result['database_fixture'] = evidence
+    except (offline_postgres.FixtureUnavailable, OSError, ValueError, TypeError) as exc:
+        result = {'status': 'blocked', 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE',
+                  'reason': str(exc), 'database_fixture': {'kind': 'isolated_postgresql',
+                  'docker_access': False, 'cleanup': 'unconfirmed'}}
+    print(json.dumps(result, ensure_ascii=True))
+
+
+def _execute_worker(operation, root, project, options, database_env):
     if operation == 'backend':
         import backend_runner
-        result = backend_runner._run(root, project, **options)
+        result = backend_runner._run(root, project, **options, database_env=database_env)
     elif operation == 'api':
         import managed_backend
-        result = managed_backend._run(root, project, **options)
+        result = managed_backend._run(root, project, **options, database_env=database_env)
     elif operation == 'web_browser':
         import managed_backend
         import web_acceptance
@@ -191,11 +238,13 @@ def _worker(operation, payload):
                 except (OSError, ValueError):
                     result.pop('log_path', None)
             return result
+        def managed_run(*args, **kwargs):
+            return managed_backend._run(*args, **kwargs, database_env=database_env)
         result = web_acceptance.run_browser(root, project, execute=execute,
-                                            managed_run=managed_backend._run, **options)
+                                            managed_run=managed_run, **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
-    print(json.dumps(result, ensure_ascii=True))
+    return result
 
 
 if __name__ == '__main__':

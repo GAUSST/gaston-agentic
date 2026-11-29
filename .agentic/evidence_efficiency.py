@@ -60,7 +60,7 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
                'PGHOST','PGPORT','PGDATABASE','PGUSER','PGPASSWORD','DOCKER_HOST',
                'TESTCONTAINERS_HOST_OVERRIDE','CI','TZ')
     cache = project_state(root)/'local/backend-dependencies'
-    docker_context=None
+    database_identity=None
     build_files = [directory/x for x in ('pom.xml','build.gradle','build.gradle.kts')]
     uses_testcontainers=False
     for build_file in build_files:
@@ -68,22 +68,22 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
             if build_file.is_file() and 'testcontainers' in build_file.read_text(encoding='utf8').lower():
                 uses_testcontainers=True
         except (OSError,UnicodeError):return None
-    if uses_testcontainers:
-        docker_binary=shutil.which('docker')
-        if not docker_binary:return None  # Docker-dependent tests cannot be cached blindly.
-        try:
-            proc=subprocess.run([docker_binary,'info','--format','{{.ID}}'],text=True,
-                                capture_output=True,timeout=4,check=False)
-            if proc.returncode or not proc.stdout.strip():return None
-            # Include the daemon identity and local image IDs. No remote pulls.
-            images=subprocess.run([docker_binary,'image','ls','--quiet','--no-trunc'],text=True,
-                                  capture_output=True,timeout=4,check=False)
-            if images.returncode:return None
-            docker_context=[proc.stdout.strip(),sorted(set(images.stdout.splitlines()))]
-        except (OSError,subprocess.TimeoutExpired):return None
+    # Never contact a Docker daemon (including a remote context) merely to
+    # compute an offline receipt fingerprint. Without an explicit native DB
+    # fixture, Testcontainers-dependent evidence is not reusable.
+    import offline_postgres
+    try:
+        major=offline_postgres.descriptor(directory)
+        if major is not None:
+            database_identity=[major, *[_file_identity(Path(path)) for path in
+                                offline_postgres.binaries(major).values()]]
+            if any(item is None for item in database_identity):return None
+        elif uses_testcontainers:
+            return None
+    except (OSError,ValueError,offline_postgres.FixtureUnavailable):return None
     payload={
-        'kind':'gaston-backend-environment-v1','os':os.name,'platform':platform.system(),
-        'docker_test_environment':docker_context,
+        'kind':'gaston-backend-environment-v2','os':os.name,'platform':platform.system(),
+        'isolated_database_environment':database_identity,
         'machine':platform.machine(),'python':sys.version_info[:3],
         'runner':_file_identity(runner), 'java':_file_identity(java),
         'project':str(directory.relative_to(root)),

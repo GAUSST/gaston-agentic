@@ -63,6 +63,14 @@ class BackendRunnerOfflinePolicyTests(unittest.TestCase):
 
 
 
+class DockerOfflineDiagnosticTests(unittest.TestCase):
+    def test_specific_docker_errors_not_misclassified_as_cache_or_general_failure(self):
+        import offline_postgres
+        self.assertTrue(offline_postgres.docker_blocked('DOCKER_HOST unix:///var/run/docker.sock is not listening: SocketException: Operation not permitted'))
+        self.assertFalse(offline_postgres.docker_blocked('Operation not permitted'))
+        self.assertFalse(offline_postgres.docker_blocked('Docker integration business assertion failed'))
+
+
 class WrapperCacheCompatibilityTests(unittest.TestCase):
     def _check(self, relative, *, executable='maven', expected=True, binary=None):
         with tempfile.TemporaryDirectory() as td:
