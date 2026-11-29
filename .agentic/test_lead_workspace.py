@@ -150,8 +150,10 @@ class DeletionFinalization(unittest.TestCase):
         self.assertEqual(task_runtime.read_record(self.folder/'state.json')['stage'],'awaiting_lead_review')
 
     def test_post_builder_real_recorded_pass_completes_deletion(self):
-        acceptance_audit.record(self.folder,'backend',{'status':'pass','evidence':{'stdout_tail':'Tests run: 5'}},
-                                parameters={'project':'backend','test_filter':'HealthControllerTest,PingControllerTest'})
+        acceptance_audit.record(self.folder,'backend',{'status':'pass','network_allowed':False,
+                                'network_enforced':True,'evidence':{'stdout_tail':'Tests run: 5'}},
+                                parameters={'project':'backend','test_filter':'HealthControllerTest,PingControllerTest',
+                                            'network_allowed':False,'network_enforced':True})
         self.record_api()
         result=self.done(project='backend',test_filter='HealthControllerTest,PingControllerTest')
         self.assertEqual(result['status'],'pass')
