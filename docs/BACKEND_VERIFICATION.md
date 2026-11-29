@@ -160,8 +160,9 @@ name are available as `GASTON_TEST_DB_HOST`, `GASTON_TEST_DB_PORT`, `GASTON_TEST
 Keep the original Testcontainers path for ordinary non-Gaston runs if needed.
 Do not skip tests, change assertions, reuse the host database, or edit production
 configuration. This is an explicit project adapter, not transparent emulation
-of Docker or Testcontainers. Existing hard-wired Docker launchers remain blocked
-offline until adapted; do not enable network access to bypass that restriction.
+of Docker or Testcontainers. Existing hard-wired Docker launchers should instead use the separately
+approved scoped Docker gateway above; do not enable Internet access to bypass
+that restriction.
 The result reports the real PostgreSQL version, fresh fixture and cleanup;
 `network_enforced` still refers to the original isolation boundary.
 
