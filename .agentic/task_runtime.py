@@ -21,7 +21,55 @@ WORKER_STARTUP_GRACE_SECONDS = 15
 RUNNING = frozenset({'queued_for_builder','implementing','repairing','verifying'})
 
 
+def critical_kind(path):
+    path = Path(path)
+    if path.name == 'state.json' and path.parent.parent.name == 'runs':
+        return 'task state'
+    if path.name == 'verification-reservation.json' and path.parent.name == 'local':
+        return 'verification reservation'
+    return None
+
+
+def critical_payload(raw, kind):
+    try:
+        row = json.loads(raw.decode('utf-8'))
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(row, dict) or not row:
+        return None
+    if kind == 'task state' and (not isinstance(row.get('stage'), str) or not row['stage'].strip()):
+        return None
+    if kind == 'verification reservation' and (
+            not isinstance(row.get('token'), str) or not row['token']
+            or not isinstance(row.get('owner'), dict)):
+        return None
+    return row
+
+
+def critical_status(path, kind=None):
+    """Return distinct missing/corrupt/valid states; unreadable or linked is unsafe."""
+    path = Path(path)
+    kind = kind or critical_kind(path)
+    if path.is_symlink():
+        raise ValueError('Refusing linked critical record: ' + str(path))
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return 'missing', None, None
+    row = critical_payload(raw, kind)
+    return ('valid' if row is not None else 'corrupt'), raw, row
+
+
 def read_record(path: Path) -> dict:
+    path = Path(path)
+    kind = critical_kind(path)
+    if kind:
+        status, _, row = critical_status(path, kind)
+        backup = path.with_name('.' + path.name + '.last-good')
+        if status == 'corrupt' or (status == 'missing' and kind == 'task state' and backup.exists()):
+            raise ValueError('Unreadable ' + kind + ': ' + str(path)
+                             + '. Close Gaston and run dev recover; do not edit internal files.')
+        return row or {}
     try:
         value=json.loads(path.read_text(encoding='utf-8'))
         return value if isinstance(value,dict) else {}
