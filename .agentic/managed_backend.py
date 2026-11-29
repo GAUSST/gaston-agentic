@@ -56,16 +56,19 @@ def scenario_timeout(project, default=240):
         raise ValueError('scenario_driver_timeout_seconds must be an integer from 1 to 600')
     return value
 
-def _env(root,jdk):
+def _env(root,jdk,*,allow_docker=True):
     # Keep only ordinary process/build/Docker settings. No inherited app,
     # database, provider, auth tokens or production environment variables.
     allowed={'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','TMPDIR','XDG_RUNTIME_DIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH','USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES'}
     env={k:v for k,v in os.environ.items() if k in allowed}
-    # Reject remote Docker overrides; the test launcher may use local Testcontainers.
+    # Online approved launchers may use local Testcontainers; offline workers cannot.
     if env.get('DOCKER_HOST') and not (env['DOCKER_HOST'].startswith('unix://') or (os.name=='nt' and env['DOCKER_HOST']=='npipe:////./pipe/docker_engine')):
         raise ValueError('Managed E2E requires a local Docker socket, not a remote Docker host')
     env.pop('DOCKER_CONTEXT',None)
-    if not env.get('DOCKER_HOST') and os.name!='nt':
+    if not allow_docker:
+        for key in tuple(env):
+            if key.startswith('DOCKER_'):env.pop(key,None)
+    if allow_docker and not env.get('DOCKER_HOST') and os.name!='nt':
         rootless=Path(env.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
         env['DOCKER_HOST']='unix://'+str(rootless if rootless.is_socket() else Path('/var/run/docker.sock'))
     cache=project_state(root)/'local/backend-dependencies';cache.mkdir(parents=True,exist_ok=True)
@@ -95,7 +98,7 @@ def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check
 
 
 def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote=''):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
     if network_allowed and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
@@ -112,7 +115,9 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         if not shutil.which('curl'):raise ValueError('curl is missing')
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
         if not jdk:raise ValueError('Compatible JDK unavailable')
-        env,cache=_env(root,jdk)
+        import offline_postgres
+        env,cache=_env(root,jdk,allow_docker=network_allowed)
+        offline_postgres.clean_environment(env, database_env)
         wrapper=project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
         binary=str(wrapper) if wrapper.is_file() else shutil.which('mvn')
         if not binary:raise ValueError('Maven unavailable')
@@ -191,6 +196,9 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         finally:
             try:
                 startup_text=(Path(td)/'startup.log').read_text(encoding='utf8',errors='replace')
+                if not network_allowed and result['status'] != 'pass' and offline_postgres.docker_blocked(startup_text):
+                    result.update(status='blocked',reason_code='LOCAL_DOCKER_UNAVAILABLE_OFFLINE',
+                                  reason=offline_postgres.DOCKER_REMEDY)
                 result['network_usage']=backend_runner.dependency_network_usage(startup_text,'',network_allowed)
                 result['network_attempted']=backend_runner.dependency_network_attempted(result['network_usage'])
                 from platform_compat import persist_verification_log
