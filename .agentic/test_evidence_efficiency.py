@@ -52,8 +52,11 @@ class EvidenceEfficiencyTests(unittest.TestCase):
             self.calls.append(kwargs)
             return {'status':'pass','exit_code':0,'goal':'test','project':'backend',
                     'runner':'mvnw','elapsed_seconds':2.5,
+                    'network_allowed':bool(kwargs.get('allow_network')),
+                    'network_enforced':not kwargs.get('allow_network'),
                     'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0','stderr_tail':''}}
         self.stack.enter_context(patch.object(vm,'run_backend_tests',side_effect=run))
+        self.stack.enter_context(patch.object(vm,'_grant_network',return_value=None))
 
     def test_flutter_evidence_expiration_identifies_changed_inputs(self):
         folder=self.folders['task-one-0001']
@@ -75,6 +78,35 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         self.assertEqual(stale[0]['reason'],'task_inputs_changed')
         self.assertEqual(stale[0]['changed_inputs'],['mobile/pubspec.yaml'])
 
+    def test_direct_backend_evidence_does_not_reuse_legacy_or_online_receipts(self):
+        first=self.folders['task-one-0001']
+        second=self.folders['task-two-0002']
+        digest=__import__('hashlib').sha256(self.src.read_bytes()).hexdigest()
+        params={'project':'backend','test_filter':'PricingServiceTest',
+                'workspace_fingerprint':digest,'environment_fingerprint':'jdk25-mvnw',
+                'network_allowed':True,'network_enforced':False}
+        audit.record(first,'backend',{'status':'pass','exit_code':0,'goal':'test',
+                     'network_allowed':True,'network_enforced':False},parameters=params)
+        result,source=vm._backend_evidence(second,'backend','PricingServiceTest')
+        self.assertEqual(result['status'],'pass')
+        self.assertEqual(source,'fresh_targeted_backend_tests')
+        self.assertEqual(len(self.calls),1)
+        row=audit.read(second)[-1]
+        self.assertIs(row['parameters']['network_enforced'],True)
+        self.assertIs(row['parameters']['network_allowed'],False)
+        result,source=vm._backend_evidence(second,'backend','PricingServiceTest')
+        self.assertEqual(source,'recorded_task_acceptance')
+        self.assertEqual(len(self.calls),1)
+
+    def test_direct_backend_evidence_rejects_same_task_legacy_pass(self):
+        folder=self.folders['task-one-0001']
+        audit.record(folder,'backend',{'status':'pass','exit_code':0,'goal':'test'},
+                     parameters={'project':'backend','test_filter':'PricingServiceTest'})
+        self.assertEqual(vm._backend_evidence(folder,'backend','PricingServiceTest',allow_run=False),(None,'missing'))
+        result,source=vm._backend_evidence(folder,'backend','PricingServiceTest')
+        self.assertEqual(source,'fresh_targeted_backend_tests')
+        self.assertEqual(len(self.calls),1)
+
     def test_cross_task_reuses_exact_verified_runner_once(self):
         a=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
         b=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
@@ -83,6 +115,35 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         records=audit.read(self.folders['task-two-0002'])
         self.assertEqual(records[-1]['reused_from']['task_id'],'task-one-0001')
         self.assertEqual(len(audit.current(self.folders['task-two-0002'])),1)
+
+    def test_old_dependency_flag_receipt_cannot_satisfy_offline_check(self):
+        first=self.folders['task-one-0001']
+        fingerprint=__import__('hashlib').sha256(self.src.read_bytes()).hexdigest()
+        audit.record(first,'backend',{'status':'pass','exit_code':0,'goal':'test',
+                     'runner':'mvnw','project':'backend','network_allowed':False,
+                     'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0'}},
+                     parameters={'project':'backend','test_filter':'PricingServiceTest',
+                                 'workspace_fingerprint':fingerprint,
+                                 'environment_fingerprint':'jdk25-mvnw','network_allowed':False})
+        result=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
+        self.assertEqual(len(self.calls),1)
+        self.assertNotIn('reused',result)
+
+    def test_online_receipt_and_approval_are_never_reused(self):
+        online=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest',
+                    allow_network=True,explicit_developer_approval=True,approval_quote='one approved run')
+        self.assertEqual(online['status'],'pass')
+        offline=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
+        self.assertEqual(len(self.calls),2)
+        self.assertNotIn('reused',offline)
+        parameters=audit.read(self.folders['task-two-0002'])[-1]['parameters']
+        self.assertFalse(parameters['network_allowed'])
+        self.assertTrue(parameters['network_enforced'])
+        self.assertNotIn('network_approval_quote',parameters)
+        again=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest',
+                    allow_network=True,explicit_developer_approval=True,approval_quote='another approved run')
+        self.assertEqual(len(self.calls),3)
+        self.assertNotIn('reused',again)
 
     def test_fresh_integrated_check_never_reuses_other_task(self):
         vm.run_task_acceptance_check('task-one-0001','backend','backend')
@@ -213,12 +274,11 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         self.assertEqual(expanded['status'],'ready')
 
     def test_runner_retains_complete_logs_securely(self):
-        maven=self.project/'mvnw'
-        maven.write_text('#!/bin/sh\nexit 0\n');maven.chmod(0o755)
         output='Tests run: 2, Failures: 0, Errors: 0, Skipped: 0\n'+'X'*20000
         with patch.object(backend_runner,'installed_jdks',return_value=[]), \
+             patch.object(backend_runner.shutil,'which',side_effect=lambda name:'/usr/bin/mvn' if name=='mvn' else None), \
              patch.object(backend_runner.subprocess,'run',return_value=subprocess.CompletedProcess(['mvn'],0,output,'')):
-            result=backend_runner.run(self.root,'backend',goal='test',offline=False,allow_network=False)
+            result=backend_runner._run(self.root,'backend',goal='test',offline=False,allow_network=False)
         self.assertEqual(result['status'],'pass')
         self.assertLess(len(result['evidence']['stdout_tail']),len(output))
         log_path=self.root/result['log_path']
@@ -242,5 +302,28 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         self.assertIn('backend',areas)
         areas,_=verification_planner.infer_path_areas(['website/src/app/index.html'])
         self.assertIn('web',areas)
+
+    def test_nested_web_check_logs_are_compacted_for_success_and_failure(self):
+        raw={
+            'status':'fail',
+            'project':'frontend',
+            'checks':{
+                'test':{'exit_code':1,'stdout':'x'*5000,'stderr':'specific failure '+('y'*4000)+' token=secretvalue',
+                        'log_path':'.agentic/local/verification-logs/test.log'},
+                'build':{'exit_code':0,'stdout':'z'*5000,'stderr':''},
+            },
+        }
+        compacted=vm.compact_tool_response('run_project_web_tests',raw,{})
+        test=compacted['checks']['test']
+        build=compacted['checks']['build']
+        self.assertNotIn('stdout',test)
+        self.assertLessEqual(len(test['stderr_excerpt']),efficient.MAX_TOOL_DIAGNOSTIC)
+        self.assertIn('[REDACTED]',test['stderr_excerpt'])
+        self.assertNotIn('secretvalue',test['stderr_excerpt'])
+        self.assertEqual(test['log_path'],'.agentic/local/verification-logs/test.log')
+        self.assertNotIn('stdout',build)
+        self.assertNotIn('stderr_excerpt',build)
+        self.assertLess(len(json.dumps(compacted)),len(json.dumps(raw))//3)
+
 
 if __name__=='__main__':unittest.main()
