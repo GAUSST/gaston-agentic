@@ -2327,7 +2327,7 @@ def main(argv: list[str] | None = None) -> None:
     """Preserve the five established commands; `dev update` is dispatched by the launcher."""
     parser=argparse.ArgumentParser(
         description='Gaston Agentic — dev opens the Engineering Lead; tools run through the agents.',
-        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update')
+        epilog='Commands: dev, dev init, dev sessions, dev models, dev recover, dev uninstall, dev update')
     sub=parser.add_subparsers(dest='command')
     init=sub.add_parser('init',help='Configure this workspace and its tools')
     init.add_argument('--non-interactive',action='store_true')
@@ -2336,10 +2336,26 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser('sessions',help='View enrolled sessions and recent activity')
     sub.add_parser('models',help='Interactively choose model, effort and Claude Advisor')
     sub.add_parser('uninstall',help='Remove Gaston Agentic from this workspace')
+    recover=sub.add_parser('recover',help='Diagnose or safely repair corrupted task state after restart')
+    recover.add_argument('task_id',nargs='?')
+    recover.add_argument('--confirm-restarted',action='store_true',help='Confirm host restart and all Gaston/provider/test processes closed')
     args=parser.parse_args(argv)
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
+        return
+    if args.command=='recover':
+        import runtime_recovery
+        try:
+            result = (runtime_recovery.repair_corrupted_records(ROOT, args.task_id,
+                        developer_confirmed=args.confirm_restarted) if args.task_id
+                      else runtime_recovery.corruption_status(ROOT))
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            if not args.task_id and (result['tasks'] or result['reservation'] == 'corrupt'):
+                print('Close all Gaston/provider/test sessions after restarting the host, then run:')
+                print('  dev recover TASK_ID --confirm-restarted')
+        except (ValueError, OSError, RuntimeError) as exc:
+            fail(str(exc))
         return
     if args.command=='uninstall':
         from uninstall import uninstall

@@ -14,7 +14,7 @@ import re
 import secrets
 import tempfile
 import time
-from task_runtime import read_record, RUNNING
+from task_runtime import read_record, RUNNING, critical_kind, critical_payload, critical_status
 from session_store import process_state
 from contextlib import contextmanager
 from threading import RLock, local
@@ -45,19 +45,60 @@ ROOT_PROTECTED={'dev','AGENTS.md','CLAUDE.md','.gitignore','README.md'}
 KEY_EXT={'.pem','.key','.p12','.pfx','.jks','.keystore'}
 
 
-def put(path, value):
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    fd,tmp=tempfile.mkstemp(prefix='.orchestration-',dir=path.parent)
+def sync_parent(path):
+    # On POSIX the rename/unlink directory entry must also reach stable storage.
+    if os.name != 'nt':
+        fd = os.open(Path(path).parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def publish_bytes(path, data, *, durable=False):
+    """Publish complete bytes, with durable file and critical metadata writes."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if durable and path.is_symlink():
+        raise ValueError('Refusing linked record: ' + str(path))
+    fd, tmp = tempfile.mkstemp(prefix='.orchestration-', dir=path.parent)
     try:
-        # Publish only after the complete temporary record has been flushed.
-        # Atomic replacement alone protects process interruption, not power loss.
-        with os.fdopen(fd,'w',encoding='utf8') as f:
-            json.dump(value,f,ensure_ascii=False,indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp,path)
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if durable and os.name == 'nt':
+            import ctypes
+            move = ctypes.WinDLL('kernel32', use_last_error=True).MoveFileExW
+            move.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+            move.restype = ctypes.c_int
+            # REPLACE_EXISTING | WRITE_THROUGH; no cross-volume copy fallback.
+            if not move(str(Path(tmp).absolute()), str(path.absolute()), 0x1 | 0x8):
+                raise ctypes.WinError(ctypes.get_last_error())
+        else:
+            os.replace(tmp, path)
+        if durable:
+            sync_parent(path)
     finally:
-        if os.path.exists(tmp):os.unlink(tmp)
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def put(path, value, *, repair_corrupt=False):
+    path = Path(path)
+    raw = json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8')
+    kind = critical_kind(path)
+    if kind:
+        if critical_payload(raw, kind) is None:
+            raise ValueError('Invalid ' + kind + ' publication: ' + str(path))
+        status, prior, _ = critical_status(path, kind)
+        if status == 'corrupt' and not repair_corrupt:
+            raise ValueError('Unreadable ' + kind + ': ' + str(path) + '. Run dev recover.')
+        if status == 'valid':
+            # A previous complete generation is forensic evidence, never an
+            # automatically replayed acceptance or process-ownership record.
+            publish_bytes(path.with_name('.' + path.name + '.last-good'), prior, durable=True)
+    publish_bytes(path, raw, durable=bool(kind))
 
 
 

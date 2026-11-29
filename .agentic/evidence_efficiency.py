@@ -130,10 +130,11 @@ def matching_backend_evidence(root:Path, target_folder:Path, project:str, select
     root=Path(root).resolve(); now=time.time(); runs=project_state(root)/'runs'
     if not runs.is_dir() or target_folder.parent != runs:return None
     task=read_record(target_folder/'task.json')
-    if task.get('checkpoint_acceptance'):return None
+    if task.get('checkpoint_acceptance') or (target_folder/'recovery-generation.json').exists():return None
     winner=None
     for folder in runs.iterdir():
-        if not folder.is_dir() or folder.is_symlink() or folder==target_folder:continue
+        if (not folder.is_dir() or folder.is_symlink() or folder==target_folder
+                or (folder/'recovery-generation.json').exists()):continue
         for entry in read(folder):
             if not isinstance(entry,dict) or entry.get('kind')!='backend' or entry.get('result')!='pass':continue
             recorded=entry.get('recorded_at')
