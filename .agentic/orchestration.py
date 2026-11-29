@@ -49,7 +49,12 @@ def put(path, value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix='.orchestration-',dir=path.parent)
     try:
-        with os.fdopen(fd,'w',encoding='utf8') as f:json.dump(value,f,ensure_ascii=False,indent=2)
+        # Publish only after the complete temporary record has been flushed.
+        # Atomic replacement alone protects process interruption, not power loss.
+        with os.fdopen(fd,'w',encoding='utf8') as f:
+            json.dump(value,f,ensure_ascii=False,indent=2)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp,path)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
