@@ -29,7 +29,7 @@ API_PORT=2375
 LABEL='io.gaston.offline-run'
 MAX_BODY=4*1024*1024
 MAX_RESPONSE=32*1024*1024
-MAX_PORTS=256
+MAX_PORTS=2048
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -173,7 +173,7 @@ def pipe(a,b):
             if not data:return
             (b if src is a else a).sendall(data)
 
-class UnixServer(socketserver.ThreadingUnixStreamServer):
+class UnixServer(getattr(socketserver,'ThreadingUnixStreamServer',socketserver.BaseServer)):
     daemon_threads=True
     block_on_close=False
 class TCPServer(socketserver.ThreadingTCPServer):
@@ -244,7 +244,7 @@ class Broker:
         return cid
     def create(self,data):
         with self.lock:
-            if self.closing or len(self.containers)>=64:raise Denied('Disposable container limit reached')
+            if self.closing or len(self.containers)>=1024:raise Denied('Disposable container limit reached')
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
             clean,ports=sanitized_create(data,self.network_id,image,self.token)
             if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')

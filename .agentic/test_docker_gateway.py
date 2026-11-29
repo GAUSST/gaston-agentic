@@ -164,6 +164,7 @@ JAVA_POM='''<project xmlns="http://maven.apache.org/POM/4.0.0">
 <dependencies>
 <dependency><groupId>org.testcontainers</groupId><artifactId>postgresql</artifactId><version>1.21.4</version><scope>test</scope></dependency>
 <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.7</version><scope>test</scope></dependency>
+<dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>1.7.36</version><scope>test</scope></dependency>
 <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
 </dependencies>
 <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
@@ -183,8 +184,12 @@ public class RealTestcontainersTest {
   @Test void postgresAndEmail() throws Exception {
     try (PostgreSQLContainer<?> pg=new PostgreSQLContainer<>("postgres:16-alpine");
          GenericContainer<?> mail=new GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.24.0"))
-            .withExposedPorts(1025).waitingFor(Wait.forListeningPort())) {
-      pg.start();mail.start();
+            .withExposedPorts(1025,8025).waitingFor(Wait.forHttp("/").forPort(8025))) {
+      pg.start();
+      var probe=pg.execInContainer("pg_isready", "-U", pg.getUsername());
+      assertEquals(0,probe.getExitCode(),probe.getStderr());
+      assertTrue(probe.getStdout().contains("accepting connections"),probe.getStdout());
+      mail.start();
       try (Connection c=DriverManager.getConnection(pg.getJdbcUrl(),pg.getUsername(),pg.getPassword());
            Statement s=c.createStatement()) {
         s.execute("create table events(id integer primary key)");

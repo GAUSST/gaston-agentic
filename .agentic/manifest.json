@@ -94,7 +94,7 @@
     "CLAUDE.md": "2f92d9a7e88aece5432fbfdef3bfc73da5e415dfd5a969fa4c682676983c80b8",
     "README.md": "3741abb6014b2f6b497c17f020fe2b1a012bdcebe51373ec5befde4fc6fadc71",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "c191aa0032f6e385f12d90206d75b0ff4642561c2f5838ecd226ddf49c1317e1",
+    "docs/BACKEND_VERIFICATION.md": "ce7756d4783f2dd452a19f564038bf31368b94bebfb3e14205b1bfdffd8e99bf",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "152c76137b82a35f3fee042305a76ffb0c13dd8f8fda72fc0fb8a2f2e6523cdd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "fefc8b16dfdc2d8d604b92962c9d184f306f781e2778b7fa6f6140a6dfe9362c",
@@ -141,8 +141,8 @@
     ".agentic/test_network_isolation.py": "5b388fd5ff38ba6060bf4a595b6553f9acab7e846087bb2c4d1039440d694d72",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "89525d80c879291b29956b1ca006d9748edfb9ae70ca1ad9857a58e5a8e8f4a4",
-    ".agentic/docker_gateway.py": "4407c9c31f0782be13f1799cb14bde10f06295c28cd98721ee79afedd97dcb70",
-    ".agentic/test_docker_gateway.py": "30b4a8b0ec7686a0a7ff4b2a4967b41c067c5f92fb31d3c8f7c8b3438c267d53"
+    ".agentic/docker_gateway.py": "9553b826d1a21c615ea06533d6a17095565e35dae11b5d63868c0633bcea992c",
+    ".agentic/test_docker_gateway.py": "2733fa087e313a032f60507ffcf1b1e40a6305ec1651367a05a560a7b09c0220"
   },
   "build": "1.8.0"
 }
