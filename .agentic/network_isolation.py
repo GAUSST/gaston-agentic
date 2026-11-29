@@ -105,9 +105,23 @@ def _enter(ip, setpriv, argv):
         raise IsolationUnavailable('Expected a loopback-only network namespace')
     subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
                    stdin=subprocess.DEVNULL, timeout=10)
+    drop = [setpriv, '--bounding-set=-all', '--inh-caps=-all',
+            '--ambient-caps=-all', '--no-new-privs', '--']
+    if '--worker' in argv:
+        request = json.loads(argv[argv.index('--worker')+2])
+        directory = request.get('docker_directory')
+        if directory:
+            helper = subprocess.Popen([*drop, sys.executable, '-I',
+                str(Path(__file__).with_name('docker_gateway.py')), '--relay', directory],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            deadline = __import__('time').monotonic()+10
+            while __import__('time').monotonic()<deadline and helper.poll() is None:
+                try:
+                    with socket.create_connection(('127.0.0.2',2375),timeout=.2):break
+                except OSError:__import__('time').sleep(.05)
+            else:raise IsolationUnavailable('Scoped Docker relay did not start')
     _restrict_sockets()
-    os.execv(setpriv, [setpriv, '--bounding-set=-all', '--inh-caps=-all',
-                         '--ambient-caps=-all', '--no-new-privs', '--', *argv])
+    os.execv(setpriv, [*drop, *argv])
 
 def blocked(reason, *, unknown=False):
     return {'status': 'blocked', 'reason_code': 'NETWORK_ISOLATION_UNAVAILABLE',
@@ -118,7 +132,7 @@ def blocked(reason, *, unknown=False):
             'network_scope': 'No verified isolated execution'}
 
 
-def run_worker(operation, root, relative_path, *, options, timeout):
+def run_worker(operation, root, relative_path, *, options, timeout, allow_docker=False):
     """Execute a complete engine-owned verification inside one namespace.
 
     All app/readiness/API processes share its private loopback. An isolated
@@ -133,6 +147,24 @@ def run_worker(operation, root, relative_path, *, options, timeout):
     except (OSError, TypeError, ValueError, AttributeError) as exc:
         return {**blocked('Invalid PostgreSQL fixture or project descriptor: '+str(exc)),
                 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
+    if allow_docker:
+        import docker_gateway
+        if database:
+            return {**blocked('Choose either the native PostgreSQL descriptor or scoped Docker for this check'),
+                    'reason_code':'DOCKER_FIXTURE_CONFLICT'}
+        if operation=='backend' and options.get('goal')=='test-compile':
+            return blocked('Compile-only checks do not require Docker')
+        try:
+            with docker_gateway.session() as broker:
+                result = _run_worker(operation, root, relative_path, options, timeout, None, None,
+                                     docker_directory=str(broker.directory))
+                images=sorted(broker.image_ids)
+            return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
+                    'docker_images':images,'docker_cleanup':'complete'}
+        except (docker_gateway.GatewayError,OSError,ValueError) as exc:
+            return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
+                    'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
+                    'docker_cleanup':'unconfirmed'}
     # Parent owns the data directory, so it can remove it even after a worker
     # timeout kills the private PID namespace. No existing DB is touched.
     try:
@@ -148,11 +180,12 @@ def _no_directory():
     return nullcontext(None)
 
 
-def _run_worker(operation, root, relative_path, options, timeout, database, directory):
+def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None):
     try:
         payload = json.dumps({'root': str(Path(root).resolve()),
                               'project': relative_path, 'options': options,
-                              'database': database, 'database_directory': directory})
+                              'database': database, 'database_directory': directory,
+                              'docker_directory': docker_directory})
         argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
                                  '--worker', operation, payload], preserve_uid=database is not None)
     except (IsolationUnavailable, OSError, TypeError, ValueError) as exc:
@@ -179,10 +212,12 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             raise ValueError('Invalid isolated worker response')
     except (ValueError, TypeError):
         return blocked('Could not verify isolated worker response', unknown=True)
+    scope = ('Linux private network/PID namespace; scoped cached Docker fixtures on an internal isolated bridge; '
+             'no host socket or image pulls; trusted local images, not a filesystem sandbox') if docker_directory else (
+             'Linux private network/PID namespace and socket restrictions; loopback only; not a filesystem sandbox')
     return {**record, 'network_allowed': False, 'network_policy': 'offline',
-            'network_enforced': True,
-            'network_scope': 'Linux private network/PID namespace and socket restrictions; '
-                             'loopback only; not a filesystem sandbox'}
+            'network_enforced': True, 'docker_allowed':bool(docker_directory),
+            'network_scope':scope}
 
 
 def _worker(operation, payload):
@@ -208,7 +243,8 @@ def _worker(operation, payload):
         if database != request.get('database'):
             raise offline_postgres.FixtureUnavailable('PostgreSQL descriptor changed during verification')
         with offline_postgres.fixture(database, request.get('database_directory')) as (database_env, evidence):
-            result = _execute_worker(operation, root, project, options, database_env)
+            result = _execute_worker(operation, root, project, options, database_env,
+                                     allow_docker=bool(request.get('docker_directory')))
         if evidence is not None:
             result['database_fixture'] = evidence
     except (offline_postgres.FixtureUnavailable, OSError, ValueError, TypeError) as exc:
@@ -218,13 +254,13 @@ def _worker(operation, payload):
     print(json.dumps(result, ensure_ascii=True))
 
 
-def _execute_worker(operation, root, project, options, database_env):
+def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False):
     if operation == 'backend':
         import backend_runner
-        result = backend_runner._run(root, project, **options, database_env=database_env)
+        result = backend_runner._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'api':
         import managed_backend
-        result = managed_backend._run(root, project, **options, database_env=database_env)
+        result = managed_backend._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'web_browser':
         import managed_backend
         import web_acceptance
@@ -239,7 +275,7 @@ def _execute_worker(operation, root, project, options, database_env):
                     result.pop('log_path', None)
             return result
         def managed_run(*args, **kwargs):
-            return managed_backend._run(*args, **kwargs, database_env=database_env)
+            return managed_backend._run(*args, **kwargs, database_env=database_env, scoped_docker=allow_docker)
         result = web_acceptance.run_browser(root, project, execute=execute,
                                             managed_run=managed_run, **options)
     else:

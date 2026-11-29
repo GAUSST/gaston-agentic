@@ -182,5 +182,6 @@ def docker_blocked(output):
 
 
 DOCKER_REMEDY = ('Offline isolation forbids access to the host Docker daemon. '
-                 'Use a reviewed gaston-postgres.json test fixture and adapt the project test launcher '
-                 'to GASTON_TEST_JDBC_URL; do not approve online access as a workaround.')
+                 'For existing Testcontainers tests, request allow_docker=true with fresh scoped Docker approval. '
+                 'The local gateway uses only cached disposable images and isolated test ports. '
+                 'Alternatively use the reviewed native PostgreSQL fixture. Do not approve Internet access as a workaround.')

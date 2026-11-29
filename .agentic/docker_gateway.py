@@ -1,0 +1,501 @@
+"""Opt-in scoped Docker gateway for cached disposable TCP test fixtures.
+
+No daemon socket is passed into the test worker. Only a narrow Docker API subset
+is available, with an internal isolated bridge and owned container cleanup.
+Trusted local images only; not a filesystem or malicious-code sandbox.
+"""
+from __future__ import annotations
+from contextlib import contextmanager
+import http.client
+import http.server
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import socket
+import socketserver
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import quote, unquote, urlsplit, urlencode, parse_qsl
+
+RELAY_IMAGE='python:3.12-alpine'
+HOST='127.0.0.2'
+API_PORT=2375
+LABEL='io.gaston.offline-run'
+MAX_BODY=4*1024*1024
+MAX_RESPONSE=32*1024*1024
+MAX_PORTS=2048
+GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
+ID_RE=re.compile(r'[a-f0-9]{64}\Z')
+ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
+     'TESTCONTAINERS_HOST_OVERRIDE':HOST,'TESTCONTAINERS_RYUK_DISABLED':'true',
+     'TESTCONTAINERS_CHECKS_DISABLE':'true','TESTCONTAINERS_REUSE_ENABLE':'false'}
+
+class GatewayError(RuntimeError):pass
+class Denied(GatewayError):pass
+
+def environment(env,enabled):
+    if enabled:
+        for key in tuple(env):
+            if key.startswith(('DOCKER_','TESTCONTAINERS_')):env.pop(key,None)
+        env.update(ENV)
+    return env
+
+def local_socket():
+    if sys.platform!='linux':raise GatewayError('Scoped offline Docker requires Linux')
+    default=Path('/var/run/docker.sock')
+    runtime=Path(os.environ.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
+    supplied=os.environ.get('DOCKER_HOST')
+    if supplied:
+        if not supplied.startswith('unix://'):raise GatewayError('Remote Docker hosts are not supported')
+        path=Path(supplied[7:])
+        if not path.is_absolute() or path.resolve() not in (default.resolve(),runtime.resolve()):
+            raise GatewayError('Only standard local or rootless Docker sockets are supported')
+    else:
+        if os.environ.get('DOCKER_CONTEXT') not in (None,'','default','rootless'):
+            raise GatewayError('Select a local Docker daemon, not a remote context')
+        path=runtime if runtime.is_socket() else default
+    if not path.is_socket():raise GatewayError('Local Docker socket unavailable')
+    return str(path.resolve())
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self,path,timeout=30):
+        super().__init__('localhost',timeout=timeout);self.path=str(path)
+    def connect(self):
+        self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout);self.sock.connect(self.path)
+
+def request(path,method,target,data=None,timeout=30):
+    conn=UnixHTTP(path,timeout)
+    try:
+        conn.request(method,target,body=None if data is None else json.dumps(data).encode(),
+                     headers={'Content-Type':'application/json'} if data is not None else {})
+        reply=conn.getresponse();raw=reply.read(MAX_RESPONSE+1)
+        if len(raw)>MAX_RESPONSE:raise GatewayError('Docker response exceeds bound')
+        return reply.status,dict(reply.getheaders()),raw
+    finally:conn.close()
+
+def parsed(raw):return json.loads(raw.decode('utf-8'))
+
+def empty(v):return v is None or v is False or v=='' or v==[] or v=={} or type(v) is int and v==0
+
+def sanitized_create(data,network,image,token):
+    if not isinstance(data,dict):raise Denied('Expected container configuration object')
+    allowed={'Image','Cmd','Entrypoint','Env','Labels','ExposedPorts','WorkingDir','User',
+             'Hostname','Domainname','Tty','AttachStdout','AttachStderr','AttachStdin',
+             'OpenStdin','StdinOnce','Healthcheck','StopSignal','StopTimeout','ArgsEscaped',
+             'Shell','HostConfig','NetworkingConfig'}
+    if any(k not in allowed and not empty(v) for k,v in data.items()):
+        raise Denied('Unsupported container configuration fields: '+', '.join(sorted(k for k,v in data.items() if k not in allowed and not empty(v))))
+    hc=data.get('HostConfig') or {}
+    if not isinstance(hc,dict):raise Denied('Invalid HostConfig')
+    safe={'PortBindings','NetworkMode','PublishAllPorts','AutoRemove','ShmSize','Memory',
+          'MemorySwap','NanoCpus','CpuShares','CpuPeriod','CpuQuota','PidsLimit','ReadonlyRootfs','Init'}
+    if any(k not in safe and not empty(v) for k,v in hc.items()):
+        raise Denied('Unsupported host configuration fields: '+', '.join(sorted(k for k,v in hc.items() if k not in safe and not empty(v))))
+    if hc.get('NetworkMode') not in (None,'','default','bridge') or hc.get('PublishAllPorts'):
+        raise Denied('Only explicit random TCP test ports on the private network are supported')
+    if data.get('NetworkingConfig') not in (None,{}, {'EndpointsConfig':{}},{'EndpointsConfig':None}):
+        raise Denied('Custom Docker networks are not supported')
+    ports=hc.get('PortBindings') or {}
+    if not isinstance(ports,dict) or len(ports)>32:raise Denied('Invalid test port mappings')
+    mappings=[]
+    for key,bindings in ports.items():
+        match=re.fullmatch(r'([1-9][0-9]{0,4})/tcp',key) if isinstance(key,str) else None
+        if not match or int(match[1])>65535:raise Denied('Only explicit TCP test ports supported')
+        if not isinstance(bindings,list) or len(bindings)!=1 or not isinstance(bindings[0],dict):
+            raise Denied('One binding per test TCP port required')
+        binding=bindings[0]
+        if set(binding)-{'HostIp','HostPort'} or binding.get('HostIp') not in (None,'','0.0.0.0','127.0.0.1','::'):
+            raise Denied('Non-local port binding forbidden')
+        if binding.get('HostPort') not in (None,'','0',0):raise Denied('Fixed host ports unsupported')
+        mappings.append((key,int(match[1])))
+    labels=data.get('Labels') or {}
+    if not isinstance(labels,dict):raise Denied('Invalid labels')
+    result={k:v for k,v in data.items() if k in allowed-{'HostConfig','NetworkingConfig','Image','Labels'} and v is not None}
+    result.update(Image=image,Labels={**labels,LABEL:token})
+    result['HostConfig']={k:v for k,v in hc.items() if k in safe-{'PortBindings','NetworkMode','PublishAllPorts','AutoRemove'} and not empty(v)}
+    result['HostConfig'].update(NetworkMode=network,AutoRemove=False,PublishAllPorts=False,
+        CapDrop=['NET_RAW','NET_ADMIN'],SecurityOpt=['no-new-privileges'],DNS=['127.0.0.1'])
+    return result,mappings
+
+def sanitized_exec(data,cid):
+    if not isinstance(data,dict):raise Denied('Expected exec configuration object')
+    allowed={'AttachStdin','AttachStdout','AttachStderr','Tty','Cmd','Env','User','WorkingDir','Privileged','DetachKeys'}
+    # docker-java serializes the path ID in its command object. Check it
+    # matches the already-authorized container, then discard it.
+    metadata={'containerId','ContainerId','ContainerID'}
+    if any(k in data and not empty(data[k]) and data[k]!=cid for k in metadata):
+        raise Denied('Exec container identity mismatch')
+    unknown=[k for k,v in data.items() if k not in allowed|metadata and not empty(v)]
+    if unknown:raise Denied('Unsupported exec configuration fields: '+', '.join(sorted(unknown)))
+    if data.get('Privileged') or data.get('AttachStdin') or data.get('Tty') or not isinstance(data.get('Cmd'),list):
+        raise Denied('Only nonprivileged noninteractive exec in an owned container is supported')
+    result={k:v for k,v in data.items() if k in allowed and k not in ('DetachKeys','Privileged')}
+    result['Privileged']=False
+    return result
+
+SIDECAR=r'''
+import socket,socketserver,select,os
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.sendall(b'GASTON-DOCKER-GATEWAY-1\n')
+        line=b''
+        while not line.endswith(b'\n') and len(line)<128:
+            b=self.request.recv(1)
+            if not b:return
+            line+=b
+        host,port=line.decode().strip().split()
+        try:
+            with socket.create_connection((host,int(port)),timeout=5) as remote:
+                remote.settimeout(None)
+                while True:
+                    ready,_,_=select.select([self.request,remote],[],[],120)
+                    if not ready:return
+                    for src in ready:
+                        data=src.recv(65536)
+                        if not data:return
+                        (remote if src is self.request else self.request).sendall(data)
+        except OSError:pass
+class Server(socketserver.ThreadingUnixStreamServer):
+    daemon_threads=True
+with Server('/relay/sidecar.sock',Handler) as server:
+    os.chmod('/relay/sidecar.sock',0o600)
+    server.serve_forever()
+'''
+
+def greeting(sock):
+    sock.settimeout(3)
+    received=b''
+    while len(received)<len(GREETING):
+        data=sock.recv(len(GREETING)-len(received))
+        if not data:raise GatewayError('Docker relay endpoint closed before greeting')
+        received+=data
+    if received!=GREETING:raise GatewayError('Unexpected Docker relay endpoint')
+
+
+def pipe(a,b):
+    a.settimeout(None);b.settimeout(None)
+    while True:
+        ready,_,_=select.select([a,b],[],[],120)
+        if not ready:return
+        for src in ready:
+            data=src.recv(65536)
+            if not data:return
+            (b if src is a else a).sendall(data)
+
+class UnixServer(getattr(socketserver,'ThreadingUnixStreamServer',socketserver.BaseServer)):
+    daemon_threads=True
+    block_on_close=False
+class TCPServer(socketserver.ThreadingTCPServer):
+    daemon_threads=True
+    block_on_close=False
+    allow_reuse_address=True
+def background(server):
+    threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True).start()
+    return server
+
+class Broker:
+    def __init__(self,docker,directory):
+        self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
+        self.network='gaston-offline-'+self.token;self.network_id=None
+        self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.execs={}
+        self.lock=threading.RLock();self.servers=[];self.next_port=30000
+        self.image_ids=set();self.closing=False
+    def call(self,method,path,body=None,*,ok=(200,201,204),timeout=30):
+        status,_,raw=request(self.docker,method,path,body,timeout)
+        if status not in ok:raise GatewayError(f'Local Docker {method} {path.split("?")[0].split("/")[1]} returned {status}')
+        return parsed(raw) if raw else None
+    def cached_image(self,name):
+        if not isinstance(name,str) or not name or len(name)>512 or any(c.isspace() for c in name):
+            raise Denied('Invalid local image reference')
+        status,_,raw=request(self.docker,'GET','/images/'+quote(name,safe='')+'/json')
+        if status==404:raise Denied('Required image is not cached; prepare separately with approval')
+        if status!=200:raise GatewayError('Could not inspect cached image')
+        data=parsed(raw);image=data.get('Id')
+        if not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image):
+            raise GatewayError('Unverifiable cached image identity')
+        return image
+    def start(self):
+        version=self.call('GET','/version')
+        match=re.match(r'(\d+)\.',str(version.get('Version','')))
+        if not match or int(match[1])<28 or version.get('Os')!='linux':
+            raise GatewayError('Offline Docker requires Linux Docker Engine 28+')
+        image=self.cached_image(RELAY_IMAGE)
+        options={'com.docker.network.bridge.gateway_mode_ipv4':'isolated'}
+        network=self.call('POST','/networks/create',{'Name':self.network,'Driver':'bridge',
+            'Internal':True,'EnableIPv6':False,'Options':options,'Labels':{LABEL:self.token}})
+        self.network_id=network['Id']
+        actual=self.call('GET','/networks/'+self.network_id)
+        if (actual.get('Internal') is not True or actual.get('Driver')!='bridge' or
+            actual.get('EnableIPv6') is not False or actual.get('Options',{}).get(
+            'com.docker.network.bridge.gateway_mode_ipv4')!='isolated'):
+            raise GatewayError('Docker did not establish required isolated internal bridge')
+        info=self.call('GET','/info')
+        rootless=any('rootless' in str(x) for x in info.get('SecurityOptions',[]))
+        user='0:0' if rootless else f'{os.getuid()}:{os.getgid()}'
+        relaydir=self.directory/'relay';relaydir.mkdir(mode=0o700)
+        sidecar=self.call('POST','/containers/create?name='+self.network+'-relay',
+            {'Image':image,'Cmd':['python','-u','-c',SIDECAR],'User':user,'Labels':{LABEL:self.token},
+             'HostConfig':{'NetworkMode':self.network_id,'Binds':[str(relaydir)+':/relay:rw'],
+                           'ReadonlyRootfs':True,'CapDrop':['ALL'],'SecurityOpt':['no-new-privileges'],
+                           'DNS':['127.0.0.1']}})
+        self.sidecar=sidecar['Id'];self.call('POST','/containers/'+self.sidecar+'/start')
+        deadline=time.monotonic()+20
+        while time.monotonic()<deadline:
+            if (relaydir/'sidecar.sock').is_socket():break
+            time.sleep(.1)
+        else:raise GatewayError('Disposable port relay did not start')
+        for path,handler in [('api.sock',APIHandler),('ports.sock',PortHandler)]:
+            server=UnixServer(str(self.directory/path),handler);server.broker=self
+            self.servers.append(background(server))
+    def owned(self,cid):
+        if not isinstance(cid,str) or not ID_RE.fullmatch(cid) or cid not in self.containers:
+            raise Denied('Only containers created by this verification are accessible')
+        return cid
+    def create(self,data):
+        with self.lock:
+            if self.closing or len(self.containers)>=1024:raise Denied('Disposable container limit reached')
+            image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
+            clean,ports=sanitized_create(data,self.network_id,image,self.token)
+            if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')
+            result=self.call('POST','/containers/create',clean);cid=result['Id']
+            if not ID_RE.fullmatch(cid):raise GatewayError('Unverifiable disposable container identity')
+            self.containers[cid]={};self.image_ids.add(image)
+            for key,port in ports:
+                virtual=self.next_port;self.next_port+=1
+                self.port_map[virtual]=(cid,port);self.containers[cid][key]=virtual
+            assigned=list(self.containers[cid].values())
+        deadline=time.monotonic()+10
+        while any(port not in self.ready for port in assigned):
+            if time.monotonic()>deadline:raise GatewayError('Could not establish isolated test port listeners')
+            time.sleep(.03)
+        return result
+    def inspect(self,cid):
+        data=self.call('GET','/containers/'+self.owned(cid)+'/json')
+        ns=data.get('NetworkSettings',{});networks=ns.get('Networks',{})
+        if data.get('State',{}).get('Running'):
+            if len(networks)!=1 or next(iter(networks.values())).get('NetworkID')!=self.network_id:
+                raise GatewayError('Disposable container not attached to required private network')
+        maps={key:[{'HostIp':HOST,'HostPort':str(port)}] for key,port in self.containers[cid].items()}
+        ns['Ports']=maps;data.setdefault('HostConfig',{})['PortBindings']=maps
+        return data
+    def target(self,virtual):
+        with self.lock:
+            cid,port=self.port_map.get(virtual,(None,None))
+            if cid not in self.containers:raise Denied('Unknown disposable test port')
+        data=self.inspect(cid)
+        if not data.get('State',{}).get('Running'):raise GatewayError('Container not running')
+        ip=next(iter(data['NetworkSettings']['Networks'].values())).get('IPAddress')
+        if not ip or not isinstance(ipaddress.ip_address(ip),ipaddress.IPv4Address):
+            raise GatewayError('No isolated IPv4 address')
+        return ip,port
+    def cleanup(self):
+        self.closing=True
+        for server in self.servers:server.shutdown();server.server_close()
+        if not self.network_id:return
+        # Include any container created immediately before a lost API response.
+        query=urlencode({'all':'1','filters':json.dumps({'label':[LABEL+'='+self.token]})})
+        with self.lock:
+            rows=self.call('GET','/containers/json?'+query)
+            for row in rows:
+                cid=row.get('Id')
+                if not ID_RE.fullmatch(cid or '') or row.get('Labels',{}).get(LABEL)!=self.token:
+                    raise GatewayError('Unverifiable disposable cleanup target')
+                self.call('DELETE','/containers/'+cid+'?force=1&v=1',ok=(204,404))
+            if self.call('GET','/containers/json?'+query):raise GatewayError('Disposable containers remain')
+            actual=self.call('GET','/networks/'+self.network_id)
+            if actual.get('Labels',{}).get(LABEL)!=self.token:raise GatewayError('Unverifiable network ownership')
+            self.call('DELETE','/networks/'+self.network_id,ok=(204,404))
+
+class APIHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.0'
+    def setup(self):
+        super().setup();self.request.sendall(GREETING)
+    def log_message(self,*args):pass
+    def address_string(self):return 'isolated-verifier'
+    def reply(self,status,data=None):
+        raw=b'' if data is None else json.dumps(data).encode()
+        self.send_response(status);self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close');self.end_headers()
+        if raw and self.command!='HEAD':self.wfile.write(raw)
+    def input(self):
+        if self.headers.get('Transfer-Encoding'):raise Denied('Chunked request bodies unsupported')
+        size=int(self.headers.get('Content-Length','0'))
+        if size<0 or size>MAX_BODY:raise Denied('Docker request exceeds bound')
+        return parsed(self.rfile.read(size)) if size else {}
+    def upstream(self,method,target,*,stream=False,data=None):
+        conn=UnixHTTP(self.server.broker.docker,timeout=120 if stream else 30)
+        try:
+            conn.request(method,target,body=None if data is None else json.dumps(data).encode(),headers={'Content-Type':'application/json'} if data is not None else {})
+            reply=conn.getresponse();self.send_response(reply.status)
+            for name,value in reply.getheaders():
+                if name.lower() in ('content-type','content-length','api-version','docker-experimental','ostype','swarm','builder-version'):
+                    self.send_header(name,value)
+            self.send_header('Connection','close');self.end_headers()
+            if method!='HEAD':
+                total=0
+                while True:
+                    data=reply.read1(65536)
+                    if not data:break
+                    total+=len(data)
+                    if total>MAX_RESPONSE and not stream:raise GatewayError('Docker response exceeds bound')
+                    self.wfile.write(data);self.wfile.flush()
+        finally:conn.close()
+    def dispatch(self):
+        b=self.server.broker;method=self.command;url=urlsplit(self.path)
+        if url.scheme or url.netloc:raise Denied('Absolute proxy requests forbidden')
+        path=unquote(re.sub(r'^/v[0-9]+\.[0-9]+(?=/)','',url.path))
+        if path=='/__gaston_ports' and method=='GET':
+            with b.lock:return self.reply(200,sorted(b.port_map))
+        if path=='/__gaston_ready' and method=='POST':
+            values=self.input()
+            if not isinstance(values,list) or any(type(x) is not int or x not in b.port_map for x in values):
+                raise Denied('Invalid relay readiness')
+            with b.lock:b.ready.update(values)
+            return self.reply(204)
+        if b.closing:raise Denied('Verification is closing')
+        if method in ('GET','HEAD') and path=='/_ping':return self.upstream(method,'/_ping')
+        if method=='GET' and path=='/version':return self.upstream('GET','/version')
+        if method=='GET' and path=='/info':
+            info=b.call('GET','/info')
+            fields=('ID','Name','ServerVersion','OperatingSystem','OSType','Architecture','NCPU','MemTotal','Driver','DockerRootDir','SecurityOptions','Labels')
+            return self.reply(200,{k:info[k] for k in fields if k in info})
+        if method=='GET' and path=='/images/json':return self.upstream('GET','/images/json')
+        match=re.fullmatch(r'/images/(.+)/json',path)
+        if method=='GET' and match:
+            status,_,raw=request(b.docker,'GET','/images/'+quote(match[1],safe='')+'/json')
+            return self.reply(status,parsed(raw))
+        if method=='GET' and path=='/containers/json':
+            query=urlencode({'all':'1','filters':json.dumps({'label':[LABEL+'='+b.token]})})
+            rows=b.call('GET','/containers/json?'+query)
+            return self.reply(200,[row for row in rows if row.get('Id') in b.containers])
+        if method=='POST' and path=='/containers/create':return self.reply(201,b.create(self.input()))
+        match=re.fullmatch(r'/containers/([a-f0-9]{64})/exec',path)
+        if method=='POST' and match:
+            cid=b.owned(match[1]);data=self.input()
+            data=sanitized_exec(data,cid)
+            result=b.call('POST','/containers/'+cid+'/exec',data)
+            eid=result.get('Id')
+            if not ID_RE.fullmatch(eid or ''):raise GatewayError('Unverifiable owned exec identity')
+            with b.lock:b.execs[eid]=cid
+            return self.reply(201,result)
+        match=re.fullmatch(r'/exec/([a-f0-9]{64})/(start|json)',path)
+        if match:
+            eid,action=match.groups()
+            b.owned(b.execs.get(eid))
+            if method=='GET' and action=='json':return self.upstream('GET','/exec/'+eid+'/json')
+            if method=='POST' and action=='start':
+                data=self.input()
+                if not isinstance(data,dict) or any(k not in ('Detach','Tty') and not empty(v) for k,v in data.items()) or data.get('Detach') or data.get('Tty'):
+                    raise Denied('Detached or interactive exec forbidden')
+                return self.upstream('POST','/exec/'+eid+'/start',stream=True,data={'Detach':False,'Tty':False})
+        match=re.fullmatch(r'/containers/([a-f0-9]{64})(?:/(json|start|stop|kill|logs|wait))?',path)
+        if match:
+            cid=b.owned(match[1]);action=match[2];target='/containers/'+cid
+            if method=='GET' and action=='json':return self.reply(200,b.inspect(cid))
+            if method=='POST' and action in ('start','stop','kill'):
+                b.call('POST',target+'/'+action+('?t=2' if action=='stop' else ''),ok=(204,304))
+                return self.reply(204)
+            if method=='POST' and action=='wait':return self.upstream('POST',target+'/wait',stream=True)
+            if method=='GET' and action=='logs':
+                flags=[(k,v) for k,v in parse_qsl(url.query) if k in ('stdout','stderr','follow','tail','timestamps','since','until')]
+                return self.upstream('GET',target+'/logs?'+urlencode(flags),stream=True)
+            if method=='DELETE' and action is None:
+                b.call('DELETE',target+'?force=1&v=1',ok=(204,404))
+                return self.reply(204)
+        raise Denied('Docker operation unsupported offline: pulls, mounts, host access and custom networks forbidden')
+    def handle_request(self):
+        try:self.dispatch()
+        except (BrokenPipeError,ConnectionResetError):pass
+        except (GatewayError,ValueError,TypeError,KeyError,OSError,http.client.HTTPException) as exc:
+            try:self.reply(403 if isinstance(exc,Denied) else 503,{'message':str(exc)[:500]})
+            except (BrokenPipeError,ConnectionResetError):pass
+    do_GET=do_HEAD=do_POST=do_DELETE=do_PUT=do_PATCH=handle_request
+
+class PortHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            self.request.sendall(GREETING)
+            line=b'';self.request.settimeout(5)
+            while not line.endswith(b'\n') and len(line)<16:
+                byte=self.request.recv(1)
+                if not byte:return
+                line+=byte
+            host,port=self.server.broker.target(int(line))
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
+                remote.settimeout(5);remote.connect(str(self.server.broker.directory/'relay/sidecar.sock'))
+                greeting(remote)
+                remote.sendall(f'{host} {port}\n'.encode());pipe(self.request,remote)
+        except (OSError,GatewayError,ValueError):return
+
+@contextmanager
+def session():
+    docker=local_socket()
+    with tempfile.TemporaryDirectory(prefix='gaston-dk-') as directory:
+        broker=Broker(docker,directory)
+        try:broker.start();yield broker
+        finally:broker.cleanup()
+
+def relay(directory):
+    directory=Path(directory)
+    if {name for _,name in socket.if_nameindex()}!={'lo'}:raise GatewayError('Relay requires private loopback')
+    # The trusted helper only connects to the broker endpoints. Verify their
+    # original socket identities before each connection (trusted-code boundary).
+    identities={p:(directory/p).lstat() for p in ('api.sock','ports.sock')}
+    def connect(name):
+        p=directory/name;st=p.lstat();old=identities[name]
+        if (st.st_dev,st.st_ino)!=(old.st_dev,old.st_ino) or p.is_symlink():
+            raise GatewayError('Docker relay endpoint changed')
+        sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        sock.connect(str(p))
+        greeting(sock)
+        st=p.lstat()
+        if (st.st_dev,st.st_ino)!=(old.st_dev,old.st_ino) or p.is_symlink():
+            sock.close();raise GatewayError('Docker relay endpoint changed')
+        return sock
+    def control(method,path,data=None):
+        conn=http.client.HTTPConnection('localhost',timeout=5)
+        conn.sock=connect('api.sock')
+        try:
+            conn.request(method,path,body=None if data is None else json.dumps(data).encode(),
+                         headers={'Content-Type':'application/json'} if data is not None else {})
+            reply=conn.getresponse();return reply.status,dict(reply.getheaders()),reply.read(MAX_RESPONSE+1)
+        finally:conn.close()
+    class API(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with connect('api.sock') as remote:pipe(self.request,remote)
+            except (OSError,GatewayError):pass
+    server=background(TCPServer((HOST,API_PORT),API));listeners={}
+    try:
+        while True:
+            status,_,raw=control('GET','/__gaston_ports')
+            if status!=200:raise GatewayError('Docker relay control failed')
+            ports=parsed(raw)
+            for port in ports:
+                if type(port) is not int or not 30000<=port<30000+MAX_PORTS:raise GatewayError('Invalid virtual port')
+                if port in listeners:continue
+                class Forward(socketserver.BaseRequestHandler):
+                    def handle(self):
+                        try:
+                            with connect('ports.sock') as remote:
+                                remote.sendall(f'{self.server.virtual_port}\n'.encode());pipe(self.request,remote)
+                        except (OSError,GatewayError):pass
+                target=TCPServer((HOST,port),Forward);target.virtual_port=port
+                listeners[port]=background(target)
+            if ports:
+                status,_,_=control('POST','/__gaston_ready',list(listeners))
+                if status!=204:raise GatewayError('Docker relay registration failed')
+            time.sleep(.05)
+    finally:
+        for item in [server,*listeners.values()]:item.shutdown();item.server_close()
+
+if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--relay':relay(sys.argv[2])
+    else:raise SystemExit('Not a standalone Docker command')

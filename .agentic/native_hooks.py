@@ -149,7 +149,33 @@ def block_native_builder_tool(event):
         print('Gaston Builder: '+str(exc)+'. Ask the Lead for a scope extension.',file=sys.stderr);raise SystemExit(2)
 
 
-def block_native_reviewer_tool(event: dict):
+def _claude_memory_target(value, event, provider):
+    """Allow the enrolled Claude project's native memory, not arbitrary hidden files."""
+    if provider != 'claude' or not isinstance(value,str) or not Path(value).is_absolute():
+        return False
+    try:
+        import token_intelligence as ti
+        sid=event.get('session_id')
+        transcript=ti._native_file('claude',sid)
+        base=Path(os.environ.get('CLAUDE_CONFIG_DIR',str(Path.home()/'.claude'))).resolve()/'projects'
+        if transcript is None:return False
+        transcript=Path(transcript)
+        if (transcript.resolve()!=transcript or transcript.parent.parent!=base
+                or transcript.name!=str(sid)+'.jsonl'):
+            return False
+        if not any(row.get('sessionId')==sid and isinstance(row.get('cwd'),str)
+                   and Path(row['cwd']).resolve()==ROOT.resolve() for row in ti._events(transcript)):
+            return False
+        memory=transcript.parent/'memory'
+        path=Path(value)
+        return (path.parent==memory and path.suffix.lower()=='.md' and not path.name.startswith('.')
+                and memory.is_dir() and memory.resolve()==memory and path.resolve()==path
+                and (not path.exists() or (path.is_file() and path.stat().st_nlink==1)))
+    except (OSError,ValueError,RuntimeError,TypeError):
+        return False
+
+
+def block_native_reviewer_tool(event: dict, provider=None):
     """Defer ordinary native/MCP capabilities to provider permission controls.
 
     Known direct file-edit tools may edit documentation only. Use the shared Lead scoped edit tool for source/test changes. The hook never
@@ -164,7 +190,9 @@ def block_native_reviewer_tool(event: dict):
             path = info.get('file_path', info.get('path')) if isinstance(info, dict) else None
             if _documentation_target(path, ROOT):
                 return
-        print('Gaston Lead: use lead_edit_files for test setup, scoped small implementation and mandatory correction takeover. Direct native edits are limited to docs/ to keep parallel work and verification evidence traceable.', file=sys.stderr)
+            if tool in ('Edit','Write','MultiEdit') and _claude_memory_target(path,event,provider):
+                return
+        print('Gaston Lead: use lead_edit_files for test setup, scoped small implementation and mandatory correction takeover. Direct native edits are limited to docs/ or verified native memory for the enrolled Claude project.', file=sys.stderr)
         raise SystemExit(2)
     # Unknown tools (including newly connected MCP servers), Bash, WebSearch,
     # WebFetch, etc. proceed to the provider's normal permission machinery.
@@ -317,7 +345,7 @@ def receive(provider: str, event: dict) -> str:
         if reason:
             print(reason, file=sys.stderr)
             raise SystemExit(2)
-        block_native_reviewer_tool(event)
+        block_native_reviewer_tool(event,provider)
         return 'allowed-tool'
     if kind == 'Stop' and role in ('builder', 'reviewer'):
         message = event.get('last_assistant_message')
