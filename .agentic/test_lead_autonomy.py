@@ -25,6 +25,32 @@ class NativeLeadTests(unittest.TestCase):
                         'git commit -am test', 'curl https://example.com', 'npm install', 'python3 script.py']:
                 self.assertIsNone(native_hooks.block_native_reviewer_tool({'tool_name':'Bash','tool_input':{'command':cmd}}))
 
+    def test_enrolled_claude_project_memory_is_allowed_but_other_hidden_files_are_not(self):
+        import os
+        import token_intelligence
+        sid='12345678-1234-1234-1234-123456789abc'
+        config=(self.root/'claude-config').resolve()
+        folder=config/'projects'/'native-project'
+        memory=folder/'memory';memory.mkdir(parents=True)
+        transcript=folder/(sid+'.jsonl')
+        transcript.write_text(json.dumps({'sessionId':sid,'cwd':str(self.root)})+'\n')
+        target=memory/'MEMORY.md';target.write_text('prior rule')
+        event={'session_id':sid,'tool_name':'Edit','tool_input':{'file_path':str(target)}}
+        with patch.object(native_hooks,'ROOT',self.root), \
+             patch.dict(os.environ,{'CLAUDE_CONFIG_DIR':str(config)}), \
+             patch.object(token_intelligence,'_native_file',return_value=transcript):
+            self.assertIsNone(native_hooks.block_native_reviewer_tool(event,'claude'))
+            with self.assertRaises(SystemExit):
+                native_hooks.block_native_reviewer_tool(event,'codex')
+            for other in (folder/'unrelated.md',memory/'settings.json',self.repo/'source.py'):
+                event['tool_input']['file_path']=str(other)
+                with self.assertRaises(SystemExit):
+                    native_hooks.block_native_reviewer_tool(event,'claude')
+            event['tool_input']['file_path']=str(target)
+            transcript.write_text(json.dumps({'sessionId':sid,'cwd':str(self.repo)})+'\n')
+            with self.assertRaises(SystemExit):
+                native_hooks.block_native_reviewer_tool(event,'claude')
+
     def test_git_mcp_detects_unborn_nested_repo(self):
         result=lead_git.inspect(self.root)
         self.assertEqual(result['status'],'ready')

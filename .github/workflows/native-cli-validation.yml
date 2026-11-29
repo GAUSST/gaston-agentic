@@ -109,6 +109,23 @@ jobs:
             sudo apt-get install -y postgresql-16
           fi
           GASTON_REAL_POSTGRES=1 GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_offline_postgres.py' -v
+      - name: Prepare cached Docker integration fixture images
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          docker version
+          docker pull python:3.12-alpine
+          docker pull postgres:16-alpine
+          docker pull axllent/mailpit:v1.24.0
+      - name: Real scoped Docker backend, API and Chromium fixture
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          GASTON_REAL_DOCKER=1 GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_docker_gateway.py' -v
+      - name: Scoped Docker policy regression
+        run: python -m unittest discover -s .agentic -p 'test_docker_gateway.py' -v
+        env:
+          PYTHONPATH: .agentic
       - name: Offline PostgreSQL descriptor and safety regression
         run: python -m unittest discover -s .agentic -p 'test_offline_postgres.py' -v
         env:
