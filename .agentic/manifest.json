@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "release": "v1.7.8",
+  "release": "v1.7.9",
   "files": {
     ".agentic/LAUNCHER.md": "b59e4b2414bc3d0bb9e12d75802c50c6805582b241305f513265e178323c1bd0",
     ".agentic/acceptance_audit.py": "25c2c0ef3a4b05a580c3be9cea944c0c38d6d3cdf5e112d5c5cac2e9657a7622",
     ".agentic/api_checks.py": "134beeb4537f3a3dc6544d4650d9893338a6871d3c3d66780d086672f242adba",
-    ".agentic/backend_runner.py": "4b7cfa483b44f404ba86ba342f851a46b609968053e30391ab89576dd815da24",
+    ".agentic/backend_runner.py": "225807c719af62f76ea46dafcfcf9e5cb168a2e174b05c0f59d5055cf10d7ae6",
     ".agentic/builder_compile.py": "a9a3ecd8fddca2cf719ad1d77bdec2c12e6be4c063b960defd66dd2e85748e3a",
     ".agentic/cli_bootstrap.py": "1ae060936ba9eb2100eb6ed0cbacd2aade143037d07153dea2a1802e263b6eab",
     ".agentic/code_quality.py": "a549ee995dfb45528f05e077ac0ab9a016fe5b3733671597d604ac20f73e3f86",
@@ -99,7 +99,7 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "fefc8b16dfdc2d8d604b92962c9d184f306f781e2778b7fa6f6140a6dfe9362c",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "1eb52d99a6a4e1fe04c48e9b0f7eefb5d6ae8ac9ef4edee5aa92c84821b4fc23",
+    "pyproject.toml": "868d274b1e808a9e95d291a6dbda68fd18a21e7ed6a5770bd32675214a3b3719",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "207f6e7852461c4f904fbf3b0bed3f6fff29620dd2313985e164324e454f021e",
@@ -133,12 +133,12 @@
     ".agentic/test_central_mcp_parallel.py": "a9c76cfc5c8f2b1d36b31e08afbbd464b9bf5529eef4860330ed05867021b66b",
     ".agentic/test_run_process_encoding.py": "137cb757c24bdf7970f2ad8c1b2e5556684a8d3865d64b7a8aadd1607d4034b2",
     ".agentic/test_verification_planner.py": "539e53c121f64c22268a537225e6c8146e18ecdbd7a6fc87a0bdbca0d8d3a9ca",
-    ".agentic/test_network_policy.py": "e5951ab2ef4ac741364e9016f372cf93f89b82427a7c624e9cf163778f1c1cb1",
+    ".agentic/test_network_policy.py": "4a960fa9f778f74b41b8023edad40368999fff439beeaf63f55602ed7375c1b6",
     ".agentic/test_documentation_review.py": "bdc92a427de521f87896353afb23aa1d6761ac2f30568b7b9a962dc124423e44",
     ".agentic/test_work_plan_supersession.py": "97170b367f44c0eb53b11f822df61d537e8be42a7559a6c94bc42c2bef8c7737",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
     ".agentic/network_isolation.py": "317f766445e643c159aca6cf82bc5a755e2c6d102fb9c94207bad2562846fe09",
-    ".agentic/test_network_isolation.py": "3e91a52068a262ed0ddd704e1285efbbc29b595bb0af7e9ac94026f5d02909b0"
+    ".agentic/test_network_isolation.py": "5b388fd5ff38ba6060bf4a595b6553f9acab7e846087bb2c4d1039440d694d72"
   },
-  "build": "1.7.8"
+  "build": "1.7.9"
 }
