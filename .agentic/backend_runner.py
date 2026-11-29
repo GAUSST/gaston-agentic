@@ -204,20 +204,23 @@ def dependency_network_usage(stdout: str, stderr: str, network_allowed: bool) ->
 
 
 def run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str | None = None,
-        timeout: int = 300, offline: bool = True, allow_network: bool = False) -> dict:
+        timeout: int = 300, offline: bool = True, allow_network: bool = False, allow_docker: bool = False) -> dict:
     """Public verification entry: default-deny outbound network access."""
     options = dict(goal=goal, test_filter=test_filter, timeout=timeout,
                    offline=offline, allow_network=allow_network)
+    if allow_network and allow_docker:
+        return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
     if allow_network and not offline:
         return _run(root, relative_path, **options)
     import network_isolation
     options.update(offline=True, allow_network=False)
     return network_isolation.run_worker('backend', root, relative_path, options=options,
-                                        timeout=2 * max(1, min(int(timeout), 1200)) + 60)
+                                        timeout=2 * max(1, min(int(timeout), 1200)) + 60,
+                                        **({'allow_docker':True} if allow_docker else {}))
 
 
 def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str | None = None,
-        timeout: int = 300, offline: bool = True, allow_network: bool = False, database_env=None) -> dict:
+        timeout: int = 300, offline: bool = True, allow_network: bool = False, database_env=None, scoped_docker=False) -> dict:
     """Execute a bounded Java test within the exact discovered project root.
 
     Maven/Gradle dependency resolution is offline by default. An online retry
@@ -248,6 +251,9 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
                 'reason':f'Project-local dependency cache is not writable: {exc}'}
     import offline_postgres
     env = offline_postgres.clean_environment(os.environ.copy(), database_env)
+    if scoped_docker:
+        import docker_gateway
+        docker_gateway.environment(env,True)
     if goal=='test-compile':
         for key in tuple(env):
             if key.startswith(('GASTON_LEAD_','GASTON_SESSION_','GASTON_READONLY_DATABASE','GASTON_DATABASE_ALLOW_','SPRING_DATASOURCE_','DATABASE_URL','PGPASSWORD','PGUSER','PGHOST','PGPORT','PGDATABASE')):env.pop(key,None)

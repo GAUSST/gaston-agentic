@@ -107,6 +107,33 @@ The runner selects an installed compatible JDK, runs Maven `test-compile spring-
 `task_acceptance_report` distinguishes planned gates from executed current-revision passes. Finalization refuses missing checks or documentation review. For complex checkpoints the Lead must demonstrate the actual business workflow, not just HTTP reachability. After upgrading, earlier test records remain historical; reopen security-sensitive checkpoints for the new checks if acceptance was incomplete. Do not retroactively fabricate evidence.
 
 
+## Existing Testcontainers fixtures in offline verification
+
+Linux Docker Engine 28+ supports the scoped Docker gateway for existing
+Testcontainers PostgreSQL, SMTP and other cached disposable TCP services.
+Request `allow_docker=true` on `run_backend_tests`, `run_project_web_tests`
+or task-linked backend, API or browser verification. The tool returns the
+exact one-time Docker approval message, separate from Internet approval.
+No generic or prior approval is reusable. Maven/Gradle stays offline.
+
+Use a local Docker Unix socket and already cached test images plus
+`python:3.12-alpine` (the trusted relay). Prepare missing images separately
+with approval. No image pulls or builds occur during verification. Tests
+receive private loopback Docker API and test ports, not the host socket.
+The gateway creates a unique internal isolated Docker bridge without host
+published ports or a host bridge address. It rejects host mounts, privileged
+containers, custom networks, host namespaces and unsupported daemon calls.
+The broker owns cleanup; Testcontainers Ryuk and startup probes are disabled
+only for this scoped run. Only random TCP ports are supported; exec, archive,
+custom networks and mounts remain unsupported and block. Use trusted cached
+images; not a general malicious-code or filesystem sandbox. Results record
+Docker permission, immutable image IDs and cleanup separately. Docker-backed
+results are not reused across tasks. Fresh runs require fresh grants.
+
+Do not combine this mode with `gaston-postgres.json` or online approval.
+Windows/macOS still fail closed when native isolation is unavailable.
+Ordinary unit tests and compile-only gates require no Docker grant.
+
 ## Disposable PostgreSQL inside offline verification
 
 For Linux backend, managed API and managed browser checks, a reviewed backend-root

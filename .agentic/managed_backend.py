@@ -83,22 +83,25 @@ def _stop(proc):
     stop_owned(proc, isolated_group=True, grace_seconds=10)
 
 def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote=''):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
     """Keep app, readiness requests and scenario driver in one boundary."""
     options = dict(startup_timeout=startup_timeout, suite_timeout=suite_timeout,
                    allow_network=allow_network, explicit_developer_approval=explicit_developer_approval,
                    approval_quote=approval_quote)
+    if allow_network and allow_docker:
+        return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
     if allow_network:
         return _run(root, relative_path, browser_check=browser_check, **options)
     import network_isolation
     if browser_check is not None:
         return network_isolation.blocked('Managed browser callback requires a shared isolated browser lifecycle')
     return network_isolation.run_worker('api', root, relative_path, options=options,
-                                        timeout=startup_timeout + suite_timeout + 660)
+                                        timeout=startup_timeout + suite_timeout + 660,
+                                        **({'allow_docker':True} if allow_docker else {}))
 
 
 def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
     if network_allowed and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
@@ -118,6 +121,9 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         import offline_postgres
         env,cache=_env(root,jdk,allow_docker=network_allowed)
         offline_postgres.clean_environment(env, database_env)
+        if scoped_docker:
+            import docker_gateway
+            docker_gateway.environment(env,True)
         wrapper=project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
         binary=str(wrapper) if wrapper.is_file() else shutil.which('mvn')
         if not binary:raise ValueError('Maven unavailable')
