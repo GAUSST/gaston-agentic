@@ -130,8 +130,10 @@ class PublicWorkerTests(unittest.TestCase):
         (project / 'pom.xml').write_text('<project/>')
         properties = project / '.mvn/wrapper/maven-wrapper.properties'
         properties.parent.mkdir(parents=True)
-        properties.write_text('distributionUrl=https://example.invalid/apache-maven-3.9.9-bin.zip')
-        cached = root / '.agentic/local/backend-dependencies/maven-user/wrapper/dists/apache-maven-3.9.9-bin/hash/apache-maven-3.9.9/bin/mvn'
+        # Reproduce the deployed Maven only-script wrapper cache exactly:
+        # backend, managed API and browser gates must all accept this layout.
+        properties.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip')
+        cached = root / '.agentic/local/backend-dependencies/maven-user/wrapper/dists/apache-maven-3.10.0/dae9a06d/bin/mvn'
         cached.parent.mkdir(parents=True)
         cached.write_text('cached fixture')
         jdk = root / 'jdk/bin'
