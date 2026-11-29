@@ -15,6 +15,45 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_json_record_is_fsynced_before_atomic_replacement(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'state.json'
+            orch.put(path, {'stage': 'implementing'})
+            events = []
+            original_sync, original_replace = os.fsync, os.replace
+
+            def sync(fd):
+                events.append('sync')
+                return original_sync(fd)
+
+            def replace(src, dst):
+                self.assertEqual(json.loads(Path(src).read_text(encoding='utf-8')),
+                                 {'stage': 'awaiting_lead_review'})
+                self.assertEqual(json.loads(Path(dst).read_text(encoding='utf-8')),
+                                 {'stage': 'implementing'})
+                events.append('replace')
+                return original_replace(src, dst)
+
+            with patch.object(os, 'fsync', side_effect=sync), patch.object(os, 'replace', side_effect=replace):
+                orch.put(path, {'stage': 'awaiting_lead_review'})
+            self.assertEqual(events, ['sync', 'replace'])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')),
+                             {'stage': 'awaiting_lead_review'})
+
+    def test_json_record_sync_failure_preserves_prior_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ('state.json', 'verification-reservation.json'):
+                with self.subTest(name=name):
+                    path = Path(td) / name
+                    orch.put(path, {'revision': 1})
+                    prior = path.read_bytes()
+                    with patch.object(os, 'fsync', side_effect=OSError('simulated disk sync failure')):
+                        with self.assertRaises(OSError):
+                            orch.put(path, {'revision': 2})
+                    self.assertEqual(path.read_bytes(), prior)
+                    self.assertEqual(list(Path(td).glob('.orchestration-*')), [])
+
     def test_gaston_runtime_state_is_excluded_from_application_scope(self):
         from project_layout import project_state
 
