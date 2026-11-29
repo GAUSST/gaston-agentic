@@ -69,13 +69,51 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
     def finish(self,notes=None,gaps=None):
         return vm.finalize_delegated_task(self.folder.name,reviewed=True,review_notes='Reviewed implementation and current assertions',documentation_reviews=notes,documentation_gaps=gaps)
 
+    def test_checkpoint_reuses_accepted_source_review_only_for_identical_content(self):
+        import code_quality
+        source_task={'goal':'Identity slice','code_review_policy':38,'work_plan_id':'plan-identity'}
+        write_json(self.folder/'task.json',source_task)
+        notes={self.source:{'clarity':'Identity name matches domain','difficult_logic':'No complex logic in fixture','maintainability':'No redundant code','correctness':'Inspected current source'}}
+        self.assertEqual(code_quality.record(self.folder,notes,[])['status'],'pass')
+        write_json(self.folder/'slice-review.json',{'reviewed_at':time.time()+1,'revision_fingerprint':audit.revision_fingerprint(self.folder)})
+        write_json(self.folder/'state.json',{'stage':'slice_reviewed'})
+        checkpoint=self.folder.parent/'checkpoint-reuse-0001';checkpoint.mkdir()
+        write_json(checkpoint/'task.json',{'goal':'Integrated identity','code_review_policy':38,'work_plan_id':'plan-identity','checkpoint_acceptance':True,'source_tasks':[self.folder.name]})
+        write_json(checkpoint/'build.json',{'status':'done','changed_files':[self.source,self.doc]})
+        report=code_quality.report(checkpoint)
+        self.assertEqual(report['status'],'pass',report)
+        self.assertEqual(report['reused_source_reviews'][self.source]['task_id'],self.folder.name)
+        self.assertEqual(audit.read(checkpoint),[])
+        (self.root/self.source).write_text('class IdentityController { int changed; }')
+        self.assertEqual(code_quality.report(checkpoint)['missing_files'],[self.source])
+
+    def test_declared_editorial_change_closes_without_claiming_application_tests(self):
+        prose='backend/docs/guide.md'
+        (self.root/prose).write_text('Corrected spelling only')
+        write_json(self.folder/'task.json',{'goal':'Fix spelling','write_scope':[prose]})
+        write_json(self.folder/'build.json',{'status':'done','changed_files':[prose]})
+        self.assertTrue(vm.task_verification_plan(self.folder.name)['selected_checks'])
+        declared=vm.orch.declare_review_only_documents(self.root,self.folder.name,[prose],'Inspected prose, no runtime input')
+        self.assertEqual(declared['status'],'ready')
+        self.assertEqual(vm.task_verification_plan(self.folder.name)['selected_checks'],[])
+        self.assertEqual(self.finish()['status'],'blocked')
+        notes={prose:'Confirmed spelling only','__integration__':'Confirmed no change in application behavior or requirements'}
+        with patch.object(vm,'run_backend_tests',side_effect=AssertionError('No application test needed')):
+            result=self.finish(notes,[])
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['verification_source'],'document_review_only')
+        self.assertEqual(result['acceptance']['coverage'],'documentation_only')
+        self.assertEqual(audit.read(self.folder),[])
+        (self.root/prose).write_text('Changed after review')
+        self.assertFalse(vm.delegation_status(self.folder.name)['all_passed'])
+
     def test_checkpoint_needs_actual_http_full_suite_and_documents(self):
         self.backend('IdentityTest');self.http(False)
         self.assertEqual(self.finish()['status'],'blocked')
         plan=vm.task_verification_plan(self.folder.name)
         self.assertIn('api_integration',plan['managed_api_gates'])
         self.assertIn('backend_verify',plan['full_backend_gates'])
-        result=self.finish({self.doc:'Read the contract and compared request/response'},[])
+        result=self.finish({self.doc:'Read the contract and compared request/response','__integration__':'Compared the identity implementation with the reviewed contract and its request/response behavior'},[])
         self.assertEqual(result['status'],'blocked',result)
         self.assertEqual(set(result['acceptance']['unverified_planned_gates']),{'backend_verify','api_integration'})
         self.backend();self.http()
@@ -88,7 +126,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
         task=task_runtime.read_record(self.folder/'task.json');task['code_review_policy']=38
         write_json(self.folder/'task.json',task)
         self.backend();self.http()
-        docnotes={self.doc:'Read the complete identity contract'}
+        docnotes={self.doc:'Read the complete identity contract','__integration__':'Compared the identity implementation with the complete reviewed contract'}
         blocked=self.finish(docnotes,[])
         self.assertEqual(blocked['status'],'blocked',blocked)
         self.assertEqual(blocked['code_review']['missing_files'],[self.source])
@@ -102,7 +140,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
 
     def test_document_findings_and_stale_review_cannot_finalize(self):
         self.backend();self.http()
-        notes={self.doc:'Read the full identity contract',self.spec:'Reviewed separate key requirement'}
+        notes={self.doc:'Read the full identity contract',self.spec:'Reviewed separate key requirement','__integration__':'Compared both documents with the identity implementation and found a material rotation gap'}
         result=self.finish(notes,['OTP key rotation invalidates staff MFA encryption'])
         self.assertEqual(result['status'],'blocked',result)
         self.assertEqual(docs.report(self.folder)['unresolved_gaps'],['OTP key rotation invalidates staff MFA encryption'])
@@ -111,7 +149,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
         self.assertEqual(docs.report(self.folder)['status'],'incomplete')
         self.assertEqual(self.finish({self.doc:'Updated contract reviewed'},[])['status'],'blocked')
         # Re-read both documents and verify the corrected revision instead.
-        result=self.finish({self.doc:'Confirmed separate key configuration',self.spec:'Confirmed independent rotation against requirement'},[])
+        result=self.finish({self.doc:'Confirmed separate key configuration',self.spec:'Confirmed independent rotation against requirement','__integration__':'Compared the corrected implementation with both identity contract and independent rotation requirement'},[])
         self.assertEqual(result['status'],'blocked')
         self.backend();self.http()
         self.assertEqual(self.finish()['status'],'pass')
@@ -177,12 +215,17 @@ class H(BaseHTTPRequestHandler):
 ThreadingHTTPServer(('127.0.0.1',base.port),H).serve_forever()
 '''
         launcher=self.project/'mvnw';launcher.write_text(script);launcher.chmod(0o755)
+        properties=self.project/'.mvn/wrapper/maven-wrapper.properties'
+        properties.parent.mkdir(parents=True)
+        properties.write_text('distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n')
+        cached=self.root/'.agentic/local/backend-dependencies/maven-user/wrapper/dists/apache-maven-3.9.9-bin/hash/apache-maven-3.9.9/bin/mvn'
+        cached.parent.mkdir(parents=True);cached.write_text('#!/bin/sh\nexit 0\n');cached.chmod(0o755)
         stack=contextlib.ExitStack();self.addCleanup(stack.close)
         stack.enter_context(patch.object(runtime.backend_runner,'installed_jdks',return_value=[{'home':'/usr','version':25}]))
         stack.enter_context(patch.dict(os.environ,{'JWT_SIGNING_JWK':'must-not-inherit','DOCKER_HOST':'unix:///var/run/docker.sock'}))
 
     def run_check(self):
-        return runtime.run(self.root,'backend',startup_timeout=4,suite_timeout=8)
+        return runtime._run(self.root,'backend',startup_timeout=4,suite_timeout=8)
 
     def test_live_curl_state_and_owned_cleanup(self):
         result=self.run_check();self.assertEqual(result['status'],'pass',result)

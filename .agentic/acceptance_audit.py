@@ -60,6 +60,19 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
     paths=list(set(paths)|lead_paths(folder))
     prose=declared_review_documents(folder) if review_only else frozenset()
     sha=hashlib.sha256(b'gaston-runtime-revision-v1\0' if review_only else b'')
+    generation_path = folder/'recovery-generation.json'
+    if generation_path.exists() or generation_path.is_symlink():
+        import re
+        if generation_path.is_symlink():
+            return None
+        try:
+            generation = json.loads(generation_path.read_text(encoding='utf-8'))['generation']
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+        if not isinstance(generation, str) or not re.fullmatch(r'[0-9a-f]{32}', generation):
+            return None
+        # Recovery never reuses the old acceptance or integrated-review generation.
+        sha.update(b'gaston-recovered\0' + generation.encode('ascii') + b'\0')
     if review_only:
         # Changes in classification never retroactively make old evidence reusable.
         sha.update(json.dumps(sorted(prose)).encode()+b'\0')
@@ -192,9 +205,10 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
     failed=sorted(name for name,status in latest.items() if status=='fail')
     blocked=sorted(name for name,status in latest.items() if status=='blocked')
     gaps=sorted(missing)
-    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or not planned)
+    document_only=plan.get('document_review_only') is True and not planned and not gaps
+    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or (not planned and not document_only))
             else 'pass')
-    return {'status':status,'coverage':'complete' if status=='pass' else 'partial',
+    return {'status':status,'coverage':('documentation_only' if document_only else 'complete') if status=='pass' else 'partial',
             'planned_gates':sorted(planned),'observed_gates':latest,
             'unverified_planned_gates':unexecuted,'missing_configured_gates':gaps,
             'failed_gates':failed,'blocked_gates':blocked,'advisory_unconfigured_gates':plan.get('advisory_gaps',[]),'full_backend_gates':plan.get('full_backend_gates',[]),

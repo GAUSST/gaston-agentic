@@ -51,6 +51,52 @@ def _boundary(folder):
                 if isinstance(v, (int, float))), default=0)
 
 
+def _checkpoint_reviews(folder, paths, current_inputs):
+    """Reuse only accepted slice attestations on byte-identical source paths.
+
+    Integration review and current checkpoint tests remain independent. Old
+    slice records without per-path hashes are reusable only if their entire
+    accepted revision can still be independently reconstructed.
+    """
+    task=task_runtime.read_record(folder/'task.json')
+    if not task.get('checkpoint_acceptance') or not task.get('work_plan_id'):
+        return {},{}
+    notes={};sources={}
+    for tid in task.get('source_tasks',[]):
+        if not isinstance(tid,str) or not re.fullmatch(r'[a-z0-9-]{8,120}',tid) or tid==folder.name:
+            continue
+        source=folder.parent/tid
+        if source.is_symlink():continue
+        st=task_runtime.read_record(source/'state.json')
+        source_task=task_runtime.read_record(source/'task.json')
+        reviewed=task_runtime.read_record(source/'slice-review.json')
+        prior=task_runtime.read_record(source/RECORD)
+        if (st.get('stage')!='slice_reviewed' or source_task.get('work_plan_id')!=task['work_plan_id']
+                or prior.get('findings') or task_runtime.read_record(source/'build.json').get('scope_review_required')):
+            continue
+        stamp=prior.get('reviewed_at')
+        accepted=reviewed.get('reviewed_at')
+        revision=reviewed.get('revision_fingerprint')
+        if (not isinstance(revision,str) or not revision or prior.get('revision_fingerprint')!=revision
+                or not isinstance(stamp,(int,float)) or not isinstance(accepted,(int,float))
+                or not _boundary(source)<=stamp<=accepted):
+            continue
+        hashes=prior.get('revision_inputs')
+        if not isinstance(hashes,dict):
+            hashes={}
+            if acceptance_audit.revision_fingerprint(source,input_hashes=hashes)!=revision:continue
+        prior_notes=prior.get('files',{})
+        if not isinstance(prior_notes,dict):continue
+        for name in paths:
+            if not current_inputs.get(name) or current_inputs[name]!=hashes.get(name):continue
+            entry=prior_notes.get(name)
+            try:validate_reviews({name:entry},[name])
+            except ValueError:continue
+            notes[name]=entry
+            sources[name]={'task_id':tid,'reviewed_at':stamp,'revision_fingerprint':revision}
+    return notes,sources
+
+
 def report(folder):
     paths = source_paths(folder)
     prior = task_runtime.read_record(folder / RECORD)
@@ -66,10 +112,18 @@ def report(folder):
     notes = prior.get('files', {})
     if not isinstance(notes, dict):
         notes = {}
-    missing = [p for p in paths if not fresh or p not in notes or not isinstance(notes[p], dict)
-               or set(notes[p]) != set(DIMENSIONS) or not all(isinstance(v, str) and v.strip() for v in notes[p].values())]
+    inputs={}
+    full=acceptance_audit.revision_fingerprint(folder,input_hashes=inputs)
+    reused,provenance=_checkpoint_reviews(folder,paths,inputs) if full is not None else ({},{})
+    if fresh:
+        # Explicit current checkpoint reviews take precedence.
+        for name in notes:provenance.pop(name,None)
+    effective={**reused,**(notes if fresh else {})}
+    missing = [p for p in paths if p not in effective or not isinstance(effective[p], dict)
+               or set(effective[p]) != set(DIMENSIONS) or not all(isinstance(v, str) and v.strip() for v in effective[p].values())]
     return {'status': 'pass' if not missing and not gaps else 'incomplete',
             'required_files': paths, 'missing_files': missing, 'open_findings': gaps,
+            'reused_source_reviews': provenance,
             'note': 'Lead review attestation, not automated proof of semantic quality. No mandatory comment count or complexity score.'}
 
 
@@ -90,7 +144,11 @@ def record(folder, reviews, findings, resolution=''):
     if ((previous.get('runtime_revision_fingerprint') == fingerprint if 'runtime_revision_fingerprint' in previous else previous.get('revision_fingerprint') == acceptance_audit.revision_fingerprint(folder)) and
             isinstance(previous.get('reviewed_at'), (int, float)) and previous['reviewed_at'] >= _boundary(folder)):
         prior_notes = {p: n for p, n in previous.get('files', {}).items() if p in paths}
-    orchestration.put(folder / RECORD, {'revision_fingerprint': acceptance_audit.revision_fingerprint(folder), 'runtime_revision_fingerprint': fingerprint,
+    inputs={}
+    full=acceptance_audit.revision_fingerprint(folder,input_hashes=inputs)
+    if full is None:raise ValueError('Cannot bind source review to current file hashes')
+    orchestration.put(folder / RECORD, {'revision_fingerprint': full, 'runtime_revision_fingerprint': fingerprint,
+                       'revision_inputs': inputs,
                        'reviewed_at': time.time(), 'files': {**prior_notes, **reviews},
                        'findings': findings, 'resolution': resolution,
                        'had_findings': bool(findings or previous.get('had_findings') or previous.get('findings'))})

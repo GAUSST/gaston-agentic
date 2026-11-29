@@ -197,7 +197,7 @@ class CoordinationTests(unittest.TestCase):
         orch.put(f/'preexisting-changes.json',{'files':eng.workspace_git.existing_changes(self.root,{})})
         self.write(self.source,'class IdentityService { int x=1; }');self.write(self.source2,'class OtherService { int independent=1; }')
         self.assertEqual(worker.changed_paths(self.root,f,{}),[self.source]);self.assertEqual(orch.read_record(f/'concurrent-observed-paths.json')['outside_builder_scope'],[self.source2])
-        outcome={'status':'pass','project':'backend','evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0'}}
+        outcome={'status':'pass','project':'backend','network_enforced':True,'network_allowed':False,'evidence':{'stdout_tail':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0'}}
         with patch.object(vm,'run_backend_tests',return_value=outcome) as run:
             a=self.call('run_task_acceptance_check',task_id=tid,kind='backend',project='backend',test_filter='IdentityTest')
             b=self.call('run_task_acceptance_check',task_id=tid,kind='backend',project='backend',test_filter='IdentityTest')

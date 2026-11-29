@@ -7,7 +7,7 @@ import workspace_checks
 from documentation_review import required_paths
 
 
-def produce(root: Path, task: dict, build: dict, cfg: dict) -> dict:
+def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=()) -> dict:
     root=Path(root).resolve()
     refreshed,_=workspace_checks.refresh(root,cfg)
     changes=build.get('changed_files',[])
@@ -15,9 +15,27 @@ def produce(root: Path, task: dict, build: dict, cfg: dict) -> dict:
     paths=list(dict.fromkeys(value.replace('\\','/') for value in changes
               if isinstance(value,str) and not Path(value).is_absolute() and '..' not in Path(value.replace('\\','/')).parts))
     projects=refreshed.get('project',{}).get('discovered_roots',{})
-    selected=verification_planner.select_checks(task,refreshed.get('checks',[]),paths,projects)
     explicit=set(task.get('scope',[]))|set(task.get('verification_areas',[]))
     explicit_checks=set(task.get('required_checks',[]))
+    # Only explicitly attested ordinary prose can remove runtime obligations.
+    # Never infer that a file is harmless just because it is under docs/.
+    from acceptance_audit import review_only_document
+    declared={x for x in review_only_documents if review_only_document(x)
+              and (root/x).is_file() and not (root/x).is_symlink()
+              and (root/x).resolve().is_relative_to(root)}
+    runtime_paths=[x for x in paths if x not in declared]
+    if (paths and not runtime_paths and not explicit and not explicit_checks
+            and not any(c.get('always') for c in refreshed.get('checks',[]))):
+        return {'status':'ready','policy_version':35,'document_review_only':True,
+                'changed_paths':paths,'required_documentation_review':required_paths(paths),
+                'areas':[],'selected_checks':[],'missing_gates':[],'managed_api_gates':[],
+                'full_backend_gates':[],'advisory_gaps':[],'cross_component_checks':[],
+                'notes':['Attested editorial prose only. Independent current document and integration review required; no application test is claimed.'],
+                'project_roots':projects,'task_goal':str(task.get('goal',''))[:280]}
+    # With explicit obligations and no material paths, keep the original path
+    # context so an explicit test request cannot silently disappear.
+    material_paths=runtime_paths or paths
+    selected=verification_planner.select_checks(task,refreshed.get('checks',[]),material_paths,projects)
     checks=[];missing=set();advisory=set();managed=[];full_backend=[];areas=set(selected['areas'])
     def add(name,cwd,command=None):
         if not any(c['name']==name for c in checks):checks.append({'name':name,'cwd':cwd,'command':command or []})
@@ -28,7 +46,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict) -> dict:
     # application HTTP checks, not a MockMvc or a generic smoke fixture.
     java=projects.get('java',[])
     for i,rel in enumerate(java):
-        local=[local_path(p,rel) for p in paths if in_project(p,rel)]
+        local=[local_path(p,rel) for p in material_paths if in_project(p,rel)]
         relevant=bool(local) or (len(java)==1 and bool(explicit&{'backend','api','database','security'}))
         if not relevant:continue
         suffix='' if i==0 else f'__{i}'
@@ -54,8 +72,8 @@ def produce(root: Path, task: dict, build: dict, cfg: dict) -> dict:
     all_roots=set(rel for group in projects.values() for rel in group)
     def owns(path,rel):
         return in_project(path,rel) and not any(other!=rel and in_project(other,rel) and in_project(path,other) for other in all_roots)
-    affected_web={rel for rel in web_roots if any(owns(p,rel) for p in paths)}
-    affected_java=any(any(owns(p,rel) for p in paths) for rel in java)
+    affected_web={rel for rel in web_roots if any(owns(p,rel) for p in material_paths)}
+    affected_java=any(any(owns(p,rel) for p in material_paths) for rel in java)
     direct_web=affected_web or (set(web_roots) if 'web' in explicit and not paths else set())
     browser_required=set(explicit_checks)
     # Real client changes demand actual client checks. Backend changes alone
@@ -83,7 +101,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict) -> dict:
     # Require real client gates even if the project has not authored tests yet.
     for kind,gate in (('flutter','flutter_tests'),):
         for i,rel in enumerate(projects.get(kind,[])):
-            if not any(in_project(p,rel) for p in paths) and not (len(projects[kind])==1 and (kind=='web' and 'web' in explicit or kind=='flutter' and 'mobile' in explicit)):continue
+            if not any(in_project(p,rel) for p in material_paths) and not (len(projects[kind])==1 and (kind=='web' and 'web' in explicit or kind=='flutter' and 'mobile' in explicit)):continue
             name=gate+('' if i==0 else f'__{i}')
             if not any(c['name']==name for c in checks):missing.add(name)
     names={c['name'] for c in checks}

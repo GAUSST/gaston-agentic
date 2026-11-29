@@ -15,6 +15,192 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_json_record_is_fsynced_before_atomic_replacement(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'state.json'
+            orch.put(path, {'stage': 'implementing'})
+            events = []
+            original_sync, original_replace = os.fsync, os.replace
+
+            def sync(fd):
+                events.append('sync')
+                return original_sync(fd)
+
+            def replace(src, dst):
+                self.assertEqual(json.loads(Path(src).read_text(encoding='utf-8')),
+                                 {'stage': 'awaiting_lead_review'})
+                self.assertEqual(json.loads(Path(dst).read_text(encoding='utf-8')),
+                                 {'stage': 'implementing'})
+                events.append('replace')
+                return original_replace(src, dst)
+
+            with patch.object(os, 'fsync', side_effect=sync), patch.object(os, 'replace', side_effect=replace):
+                orch.put(path, {'stage': 'awaiting_lead_review'})
+            self.assertEqual(events, ['sync', 'replace'])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')),
+                             {'stage': 'awaiting_lead_review'})
+
+    def test_json_record_sync_failure_preserves_prior_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ('state.json', 'verification-reservation.json'):
+                with self.subTest(name=name):
+                    path = Path(td) / name
+                    orch.put(path, {'revision': 1})
+                    prior = path.read_bytes()
+                    with patch.object(os, 'fsync', side_effect=OSError('simulated disk sync failure')):
+                        with self.assertRaises(OSError):
+                            orch.put(path, {'revision': 2})
+                    self.assertEqual(path.read_bytes(), prior)
+                    self.assertEqual(list(Path(td).glob('.orchestration-*')), [])
+
+    def _crash_fixture(self, root, *, finished=True):
+        import time
+        from project_layout import project_state
+        folder = project_state(root)/'runs'/'power-loss-task'
+        state = folder/'state.json'
+        reservation = project_state(root)/'local/verification-reservation.json'
+        source = root/'app.dart'
+        source.write_text('void main() {}', encoding='utf-8')
+        attempt = 'a'*32
+        owner = {'pid': 999999, 'host': 'fixture'}
+        orch.put(folder/'task.json', {'id':folder.name,'goal':'Preserve Flutter work','owner':'builder'})
+        orch.put(folder/'build.json', {'status':'done','changed_files':['app.dart'],'questions':[]})
+        orch.put(folder/'revision-request.json', {'number':2,'feedback':'prior correction'})
+        orch.put(folder/'worker.json', {**owner,'attempt':attempt,'started_at':time.time()-100})
+        orch.put(folder/'worker-launch.json', {'attempt':attempt,'launcher':owner})
+        if finished:
+            receipt = {'stage':'awaiting_lead_review','revision':2,'finished_at':time.time()-50}
+            orch.put(folder/'worker-finished.json', receipt)
+            orch.put(folder/'worker-attempts'/f'{attempt}-finished.json', receipt)
+        orch.put(state, {'stage':'awaiting_acceptance','revision':2,'lead_verified':False})
+        return folder, state, reservation, source
+
+    def test_power_loss_recovery_preserves_existing_task_and_invalidates_evidence(self):
+        import acceptance_audit
+        import runtime_recovery as recovery
+        import verification_coordination
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            folder, state, reservation, source = self._crash_fixture(root)
+            prior = acceptance_audit.record(folder, 'flutter_tests', {'status':'pass','count':52})
+            self.assertEqual(acceptance_audit.current(folder), [prior])
+            # Simulate v1.7.7 records: no backups available.
+            original = source.read_bytes()
+            state.write_bytes(b'\x00'*48)
+            reservation.parent.mkdir(parents=True, exist_ok=True)
+            reservation.write_bytes(b'{"token":')
+            self.assertEqual(recovery.corruption_status(root)['tasks'],
+                             [{'task_id':folder.name,'status':'corrupt'}])
+            with self.assertRaisesRegex(ValueError, 'dev recover'):
+                orch.read_record(state)
+            with self.assertRaises(ValueError):
+                verification_coordination.active(root)
+            with patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value='dead'):
+                with self.assertRaises(ValueError):
+                    recovery.repair_corrupted_records(root, folder.name)
+                result = recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+                repeat = recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+            self.assertTrue(result['recovered'])
+            self.assertFalse(repeat['recovered'])
+            self.assertEqual(orch.read_record(state)['stage'], 'awaiting_lead_review')
+            self.assertEqual(orch.read_record(state)['revision'], 2)
+            self.assertFalse(orch.read_record(state)['lead_verified'])
+            self.assertEqual(orch.read_record(folder/'task.json')['id'], folder.name)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual((root/result['archive']/'state.json.original').read_bytes(), b'\x00'*48)
+            self.assertEqual((root/result['archive']/'verification-reservation.json.original').read_bytes(), b'{"token":')
+            self.assertIsNone(verification_coordination.active(root))
+            self.assertEqual(acceptance_audit.current(folder), [])
+            self.assertEqual(acceptance_audit.read(folder), [prior])
+            new = acceptance_audit.record(folder, 'flutter_tests', {'status':'pass','count':52})
+            self.assertEqual(acceptance_audit.current(folder), [new])
+
+    def test_corrupted_state_without_completion_cannot_replay_done_build(self):
+        import runtime_recovery as recovery
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            folder, state, reservation, _ = self._crash_fixture(root, finished=False)
+            state.write_bytes(b'')
+            with patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value='dead'):
+                result = recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+            self.assertEqual(result['task_stage'], 'blocked')
+            self.assertTrue(orch.read_record(state)['resumable'])
+            self.assertTrue(orch.read_record(folder/'build.json')['interrupted'])
+            self.assertEqual(orch.read_record(folder/'build.json')['status'], 'blocked')
+
+    def test_corrupt_recovery_refuses_live_or_unknown_owners(self):
+        import runtime_recovery as recovery
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            folder, state, reservation, _ = self._crash_fixture(root)
+            state.write_bytes(b'[')
+            for owner in ('live', 'unknown'):
+                with self.subTest(owner=owner), patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value=owner):
+                    with self.assertRaisesRegex(ValueError, 'runtime owner'):
+                        recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+                    self.assertEqual(state.read_bytes(), b'[')
+                    self.assertFalse((folder/'crash-recovery').exists())
+
+    def test_critical_backup_never_overwritten_by_corrupt_primary(self):
+        import json
+        from project_layout import project_state
+        with tempfile.TemporaryDirectory() as td:
+            state = project_state(Path(td))/'runs'/'existing-task'/'state.json'
+            orch.put(state, {'stage':'implementing','revision':1})
+            orch.put(state, {'stage':'awaiting_lead_review','revision':1})
+            backup = state.with_name('.state.json.last-good')
+            prior = backup.read_bytes()
+            self.assertEqual(json.loads(prior)['stage'], 'implementing')
+            state.unlink()
+            with self.assertRaises(ValueError):
+                orch.put(state, {'stage':'awaiting_lead_review','revision':1})
+            self.assertFalse(state.exists())
+            self.assertEqual(backup.read_bytes(), prior)
+            for raw in (b'', b'[]', b'{}', b'{"stage":', b'\x00'*8):
+                with self.subTest(raw=raw):
+                    state.write_bytes(raw)
+                    with self.assertRaises(ValueError):
+                        orch.put(state, {'stage':'awaiting_lead_review','revision':1})
+                    self.assertEqual(state.read_bytes(), raw)
+                    self.assertEqual(backup.read_bytes(), prior)
+
+    def test_recovery_never_restores_stale_accepted_backup(self):
+        import runtime_recovery as recovery
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            folder, state, reservation, _ = self._crash_fixture(root)
+            orch.put(state, {'stage':'ready_for_human_release_review','revision':2,'lead_verified':True})
+            orch.put(state, {'stage':'awaiting_acceptance','revision':2,'lead_verified':False})
+            backup = state.with_name('.state.json.last-good')
+            self.assertTrue(orch.read_record(backup)['lead_verified'])
+            state.write_bytes(b'bad json')
+            with patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value='dead'):
+                result = recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+            self.assertEqual(result['task_stage'], 'awaiting_lead_review')
+            self.assertFalse(orch.read_record(state)['lead_verified'])
+
+    def test_corrupt_reservation_with_valid_accepted_state_requires_fresh_acceptance(self):
+        import acceptance_audit
+        import runtime_recovery as recovery
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            folder, state, reservation, _ = self._crash_fixture(root)
+            orch.put(state, {'stage':'ready_for_human_release_review','revision':2,
+                             'lead_verified':True,'acceptance':{'status':'pass'}})
+            prior = acceptance_audit.record(folder, 'flutter_tests', {'status':'pass'})
+            reservation.parent.mkdir(parents=True, exist_ok=True)
+            reservation.write_bytes(b'\x00'*16)
+            with patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value='dead'):
+                result = recovery.repair_corrupted_records(root, folder.name, developer_confirmed=True)
+            self.assertEqual(result['task_stage'], 'awaiting_lead_review')
+            restored = orch.read_record(state)
+            self.assertFalse(restored['lead_verified'])
+            self.assertNotIn('acceptance', restored)
+            self.assertEqual(acceptance_audit.current(folder), [])
+            self.assertEqual(acceptance_audit.read(folder), [prior])
+            self.assertFalse(reservation.exists())
+
     def test_gaston_runtime_state_is_excluded_from_application_scope(self):
         from project_layout import project_state
 

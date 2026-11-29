@@ -54,6 +54,39 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_verification_planner.py' -v
         env:
           PYTHONPATH: .agentic
+      - name: Offline backend network policy regression
+        run: python -m unittest discover -s .agentic -p 'test_network_policy.py' -v
+        env:
+          PYTHONPATH: .agentic
+      - name: Prepare disposable hosted Linux namespace fixture
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          # Ubuntu 24.04's AppArmor user-namespace restriction can reject uid_map.
+          # This is a disposable hosted CI VM only, never an installer or host change.
+          if ! unshare --user --map-root-user --net --pid --fork --kill-child -- true; then
+            key=kernel.apparmor_restrict_unprivileged_userns
+            original="$(sysctl -n "$key")"
+            printf '%s\n' "$original" > "$RUNNER_TEMP/gaston-userns-original"
+            sudo sysctl -w "$key=0"
+          fi
+          unshare --user --map-root-user --net --pid --fork --kill-child -- true
+      - name: Real subprocess network isolation regression
+        run: python -m unittest discover -s .agentic -p 'test_network_isolation.py' -v
+        env:
+          PYTHONPATH: .agentic
+      - name: Per-document review reuse regression
+        run: python -m unittest discover -s .agentic -p 'test_documentation_review.py' -v
+        env:
+          PYTHONPATH: .agentic
+      - name: Auditable work-plan supersession regression
+        run: python -m unittest discover -s .agentic -p 'test_work_plan_supersession.py' -v
+        env:
+          PYTHONPATH: .agentic
+      - name: Private verification log persistence regression
+        run: python -m unittest discover -s .agentic -p 'test_verification_logs.py' -v
+        env:
+          PYTHONPATH: .agentic
       - name: Engineering quality contract regression
         run: python -m unittest discover -s .agentic -p 'test_engineering_quality_contract.py' -v
         env:
@@ -74,3 +107,11 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_*.py' -q
         env:
           PYTHONPATH: .agentic
+      - name: Restore disposable Linux namespace fixture policy
+        if: always() && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/gaston-userns-original" ]; then
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$(cat "$RUNNER_TEMP/gaston-userns-original")"
+            rm -f "$RUNNER_TEMP/gaston-userns-original"
+          fi

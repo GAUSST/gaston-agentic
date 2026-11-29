@@ -100,7 +100,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None):
     root = Path(root).resolve()
     try:
         folder = _project(root, project)
@@ -146,7 +146,8 @@ def run_browser(root, project, *, execute, external_url=None, visible=False):
         return {**result,'lifecycle':'playwright_webServer'}
     if backend is not None:
         import managed_backend
-        result = managed_backend.run(root,backend,browser_check=run)
+        launcher = managed_backend.run if managed_run is None else managed_run
+        result = launcher(root,backend,browser_check=run)
         return {**result,'project':project,'backend_project':backend,'lifecycle':'managed_backend_and_playwright_webServer' if split else 'managed_backend'}
     if external_url:
         try:
@@ -160,7 +161,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False):
             'reason':'No isolated startup contract: configure Playwright webServer or gaston-web-e2e.json with backend_project. Do not restart Lead or export variables to repair this.'}
 
 
-def execute_owned(argv, *, cwd, env, timeout):
+def execute_owned(argv, *, cwd, env, timeout, log_dir=None):
     """Playwright webServer and browser processes belong to this invocation."""
     from platform_compat import popen_kwargs, stop_owned
     proc=None
@@ -168,8 +169,15 @@ def execute_owned(argv, *, cwd, env, timeout):
     try:
         proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,**popen_kwargs())
         out,err=proc.communicate(timeout=timeout)
+        from platform_compat import persist_verification_log
+        log_path=persist_verification_log(log_dir,out,err)
         result.update(exit_code=proc.returncode,stdout=out[-9000:],stderr=err[-9000:])
+        if log_path:result['log_path']=log_path
     except (OSError,subprocess.TimeoutExpired) as exc:
+        if isinstance(exc,subprocess.TimeoutExpired):
+            from platform_compat import persist_verification_log
+            log_path=persist_verification_log(log_dir,exc.stdout or '',exc.stderr or '')
+            if log_path:result['log_path']=log_path
         result['reason']=type(exc).__name__
     finally:
         if proc:

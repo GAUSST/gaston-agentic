@@ -1,0 +1,218 @@
+"""Offline-by-default regression coverage for managed backend verification."""
+from __future__ import annotations
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import backend_runner
+import managed_backend
+import network_isolation
+import verification_mcp as vm
+
+
+class BackendRunnerOfflinePolicyTests(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
+        self.root=Path(td.name).resolve()
+        self.project=self.root/'backend';self.project.mkdir()
+        (self.project/'pom.xml').write_text('<project/>')
+        self.calls=[]
+        def run(argv,**kwargs):
+            self.calls.append((argv,kwargs))
+            return subprocess.CompletedProcess(argv,0,stdout='Tests run: 1, Failures: 0, Errors: 0, Skipped: 0',stderr='')
+        self.stack=patch.object(backend_runner,'project_state',side_effect=lambda root:Path(root)/'.agentic')
+        self.stack.start();self.addCleanup(self.stack.stop)
+        self.jdks=patch.object(backend_runner,'installed_jdks',return_value=[])
+        self.jdks.start();self.addCleanup(self.jdks.stop)
+        import platform_compat
+        self.subproc=patch.object(platform_compat,'prepare_subprocess',side_effect=lambda argv,env:(argv,env,{}))
+        self.subproc.start();self.addCleanup(self.subproc.stop)
+        self.run=patch.object(backend_runner.subprocess,'run',side_effect=run)
+        self.run.start();self.addCleanup(self.run.stop)
+        self.maven=patch.object(backend_runner.shutil,'which',side_effect=lambda name:'/usr/bin/mvn' if name=='mvn' else None)
+        self.maven.start();self.addCleanup(self.maven.stop)
+        self.run_env=patch.dict(os.environ,{'HTTP_PROXY':'http://proxy.invalid:8080','HTTPS_PROXY':'http://proxy.invalid:8080','NO_PROXY':'*'})
+        self.run_env.start();self.addCleanup(self.run_env.stop)
+
+    def test_backend_runner_defaults_to_offline_and_strips_proxy_environment(self):
+        result=backend_runner._run(self.root,'backend')
+        self.assertEqual(result['status'],'pass',result)
+        argv,kwargs=self.calls[-1]
+        self.assertIn('-o',argv)
+        self.assertFalse(result['network_allowed'])
+        self.assertEqual(result['network_policy'],'offline')
+        self.assertEqual(result['network_usage'],'unknown')
+        self.assertIsNone(result['network_attempted'])
+        self.assertNotIn('HTTP_PROXY',kwargs['env'])
+        self.assertNotIn('HTTPS_PROXY',kwargs['env'])
+        self.assertNotIn('NO_PROXY',kwargs['env'])
+
+    def test_dependency_activity_is_reported_separately_from_permission(self):
+        self.assertEqual(backend_runner.dependency_network_usage('Downloaded from central','',True),'download_observed')
+        self.assertEqual(backend_runner.dependency_network_usage('Downloading from central','',True),'request_observed')
+        self.assertEqual(backend_runner.dependency_network_usage('Could not transfer artifact: status code: 401','',True),'request_observed')
+        self.assertEqual(backend_runner.dependency_network_usage('BUILD SUCCESS','',True),'unknown')
+        self.assertEqual(backend_runner.dependency_network_usage('BUILD SUCCESS','',False),'unknown')
+        self.assertIsNone(backend_runner.dependency_network_attempted('unknown'))
+        self.assertTrue(backend_runner.dependency_network_attempted('request_observed'))
+        self.assertFalse(backend_runner.dependency_network_attempted('not_used_by_build_tool'))
+
+
+class ExplicitApprovalTests(unittest.TestCase):
+    def test_online_backend_run_requires_verbatim_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(vm,'ROOT',root),patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(backend_runner,'run') as run,patch.object(vm,'_grant_network',return_value=None):
+                denied=vm.run_backend_tests('backend',allow_network=True)
+                self.assertEqual(denied['status'],'blocked')
+                run.assert_not_called()
+                run.return_value={'status':'pass','network_usage':'download_observed'}
+                approved=vm.run_backend_tests('backend',allow_network=True,explicit_developer_approval=True,
+                                              approval_quote='I approve dependency access for this check')
+                self.assertEqual(approved['status'],'pass')
+                self.assertTrue(approved['network_allowed'])
+                self.assertEqual(approved['network_policy'],'approved_online')
+                self.assertEqual(approved['network_usage'],'download_observed')
+                self.assertFalse(run.call_args.kwargs['offline'])
+                self.assertTrue(run.call_args.kwargs['allow_network'])
+
+    def test_real_provider_event_exact_scope_and_atomic_replay(self):
+        from session_store import Store
+        import token_intelligence as ti
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            transcript=root/'native.jsonl'
+            sid='12345678-1234-1234-1234-123456789abc'
+            quote=vm._network_approval_prompt('backend_test','backend',goal='test',test_filter='ExampleTest')
+            event={'type':'event_msg','timestamp':'2026-11-28T22:00:00Z',
+                   'payload':{'type':'user_message','message':quote}}
+            transcript.write_text(json.dumps(event)+'\n',encoding='utf-8')
+            with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True),\
+                 patch.object(vm,'_authorized_delegate',return_value=True),\
+                 patch.object(Store,'get',return_value={'id':sid}),\
+                 patch.object(ti,'_native_file',return_value=transcript),\
+                 patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex'}):
+                self.assertEqual(vm._grant_network('backend_test','other',quote,goal='test',test_filter='ExampleTest')['status'],'blocked')
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='verify',test_filter='ExampleTest')['status'],'blocked')
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='OtherTest')['status'],'blocked')
+                self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
+                self.assertEqual(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest')['status'],'blocked')
+                event['timestamp']='2026-11-28T22:01:00Z'
+                with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
+                self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
+
+    def test_fabricated_quote_does_not_start_online_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(vm,'ROOT',root),patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(backend_runner,'run') as run:
+                quote=vm._network_approval_prompt('backend_test','backend',goal='test')
+                result=vm.run_backend_tests('backend',allow_network=True,explicit_developer_approval=True,approval_quote=quote)
+                self.assertEqual(result['status'],'blocked')
+                self.assertEqual(result['approval_prompt'],quote)
+                run.assert_not_called()
+
+    def test_task_acceptance_rejects_unapproved_online_run_before_execution(self):
+        with patch.object(vm,'_authorized_delegate',return_value=True),patch.object(vm,'_task_folder',return_value=Path('/unused')):
+            result=vm.run_task_acceptance_check('task-12345678','backend',allow_network=True)
+        self.assertEqual(result['status'],'blocked')
+        self.assertFalse(result['network_allowed'])
+        self.assertFalse(result['network_attempted'])
+
+
+class ManagedApiOfflinePolicyTests(unittest.TestCase):
+    def _project(self,root):
+        project=root/'backend';project.mkdir()
+        (project/'pom.xml').write_text('<project/>')
+        (project/'gaston-e2e.json').write_text(json.dumps({
+            'main_class':'com.example.TestApp','suite':'src/test/e2e/suite.json',
+            'readiness_path':'/health','readiness_status':200,
+        }))
+        java=project/'src/test/java/com/example/TestApp.java'
+        java.parent.mkdir(parents=True);java.write_text('package com.example; public class TestApp { public static void main(String[] args) {} }')
+        suite=project/'src/test/e2e/suite.json'
+        suite.parent.mkdir(parents=True);suite.write_text(json.dumps({'cases':[{'name':'health','path':'/health','expected_status':200,'expect_json':{'status':'UP'}}]}))
+        return project
+
+    def test_managed_api_launches_maven_offline_and_persists_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();self._project(root)
+            state=root/'.agentic'
+            env={'PATH':os.environ.get('PATH',''),'MAVEN_USER_HOME':str(state/'local/backend-dependencies/maven-user')}
+            cache=state/'local/backend-dependencies'
+            calls=[]
+            class Proc:
+                def poll(self):return None
+            def popen(argv,**kwargs):
+                calls.append(argv);return Proc()
+            results=[
+                subprocess.CompletedProcess(['curl'],0,stdout='200',stderr=''),
+                subprocess.CompletedProcess(['api_checks.py'],0,stdout='API assertions passed',stderr=''),
+            ]
+            with patch.object(managed_backend,'project_state',side_effect=lambda root:state),\
+                 patch.object(managed_backend,'_env',return_value=(env,cache)),\
+                 patch.object(managed_backend.shutil,'which',side_effect=lambda name:{'curl':'/usr/bin/curl','mvn':'/usr/bin/mvn'}.get(name)),\
+                 patch.object(backend_runner,'select_jdk',return_value={'home':'/fake-jdk'}),\
+                 patch.object(backend_runner,'required_java_release',return_value=None),\
+                 patch.object(backend_runner,'installed_jdks',return_value=[]),\
+                 patch.object(managed_backend.subprocess,'Popen',side_effect=popen),\
+                 patch.object(managed_backend.subprocess,'run',side_effect=results),\
+                 patch.object(managed_backend,'_stop',return_value=None):
+                result=managed_backend._run(root,'backend')
+            self.assertEqual(result['status'],'pass',result)
+            self.assertIn('-o',calls[0])
+            self.assertFalse(result['network_allowed'])
+            self.assertEqual(result['network_policy'],'offline')
+            self.assertEqual(result['network_usage'],'unknown')
+            self.assertIsNone(result['network_attempted'])
+            self.assertIn('not OS-network-isolated',result['network_scope'])
+            self.assertTrue(result['log_path'])
+            log=root/result['log_path']
+            self.assertTrue(log.is_file())
+            self.assertIn('API assertions passed',log.read_text(encoding='utf8'))
+
+    def test_managed_api_online_run_requires_explicit_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(managed_backend.subprocess,'Popen') as popen:
+                result=managed_backend.run(root,'backend',allow_network=True)
+            self.assertEqual(result['status'],'blocked')
+            self.assertFalse(result['network_allowed'])
+            popen.assert_not_called()
+
+
+class PublicIsolationBoundaryTests(unittest.TestCase):
+    def test_unavailable_isolation_blocks_backend_and_api_before_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(network_isolation, 'isolated_command',
+                              side_effect=network_isolation.IsolationUnavailable('unavailable')), \
+                 patch.object(backend_runner, '_run') as backend, \
+                 patch.object(managed_backend, '_run') as api:
+                for result in (backend_runner.run(root, 'backend'),
+                               managed_backend.run(root, 'backend')):
+                    self.assertEqual(result['status'], 'blocked')
+                    self.assertEqual(result['reason_code'], 'NETWORK_ISOLATION_UNAVAILABLE')
+                    self.assertFalse(result['network_allowed'])
+                    self.assertFalse(result['network_enforced'])
+                    self.assertFalse(result['network_attempted'])
+                backend.assert_not_called()
+                api.assert_not_called()
+
+    def test_worker_launch_failure_never_retries_without_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
+                 patch.object(network_isolation.subprocess, 'run',
+                              return_value=subprocess.CompletedProcess(['isolator'], 1, '', 'setup failed')) as launch, \
+                 patch.object(backend_runner, '_run') as backend:
+                result = backend_runner.run(Path(tmp), 'backend')
+                self.assertEqual(result['status'], 'blocked')
+                self.assertIsNone(result['network_enforced'])
+                launch.assert_called_once()
+                backend.assert_not_called()
+
+
+if __name__=='__main__':unittest.main()
