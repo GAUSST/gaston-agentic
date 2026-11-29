@@ -92,12 +92,14 @@ def put(path, value, *, repair_corrupt=False):
         if critical_payload(raw, kind) is None:
             raise ValueError('Invalid ' + kind + ' publication: ' + str(path))
         status, prior, _ = critical_status(path, kind)
-        if status == 'corrupt' and not repair_corrupt:
+        backup = path.with_name('.' + path.name + '.last-good')
+        lost_primary = status == 'missing' and kind == 'task state' and (backup.exists() or backup.is_symlink())
+        if (status == 'corrupt' or lost_primary) and not repair_corrupt:
             raise ValueError('Unreadable ' + kind + ': ' + str(path) + '. Run dev recover.')
         if status == 'valid':
             # A previous complete generation is forensic evidence, never an
             # automatically replayed acceptance or process-ownership record.
-            publish_bytes(path.with_name('.' + path.name + '.last-good'), prior, durable=True)
+            publish_bytes(backup, prior, durable=True)
     publish_bytes(path, raw, durable=bool(kind))
 
 

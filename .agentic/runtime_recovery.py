@@ -67,8 +67,9 @@ def recover(root):
 
 def _safe_recovery_path(path, state_root):
     path = Path(path)
-    if not path.is_relative_to(state_root):
-        raise ValueError('Recovery path outside project state')
+    if (not path.is_relative_to(state_root) or state_root.resolve() != state_root
+            or not path.resolve().is_relative_to(state_root)):
+        raise ValueError('Recovery path outside project state or linked state root')
     for part in (path, *path.parents):
         if part.is_symlink() or (getattr(part, 'is_junction', lambda: False)()):
             raise ValueError('Linked recovery path: ' + str(part))
@@ -99,16 +100,20 @@ def corruption_status(root):
     from task_runtime import critical_status
     state_root = project_state(Path(root).resolve())
     rows = []
+    active_candidates = []
     for folder in sorted((state_root/'runs').glob('*')):
         if not folder.is_dir() or folder.is_symlink() or not (folder/'task.json').is_file():
             continue
         path = _safe_recovery_path(folder/'state.json', state_root)
-        status, _, _ = critical_status(path)
+        status, _, row = critical_status(path)
         if status != 'valid':
             rows.append({'task_id': folder.name, 'status': status})
+        elif row.get('stage') not in ('abandoned', 'superseded', 'ready_for_human_release_review', 'slice_reviewed'):
+            active_candidates.append({'task_id': folder.name, 'stage': row.get('stage')})
     reservation = _safe_recovery_path(state_root/'local/verification-reservation.json', state_root)
     status, _, _ = critical_status(reservation)
-    return {'tasks': rows, 'reservation': status}
+    return {'tasks': rows, 'reservation': status,
+            'reservation_task_candidates': active_candidates if status == 'corrupt' else []}
 
 
 def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
@@ -122,7 +127,7 @@ def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
     if not isinstance(task_id, str) or not re.fullmatch(r'[a-z0-9-]{8,120}', task_id):
         raise ValueError('Specify the exact existing task ID shown by dev recover.')
     import orchestration as orch
-    from task_runtime import critical_status, critical_payload, RUNNING
+    from task_runtime import critical_status, RUNNING
     root = Path(root).resolve()
     state_root = project_state(root)
     folder = _safe_recovery_path(state_root/'runs'/task_id, state_root)
@@ -151,10 +156,13 @@ def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
                 for identity in (worker, launch.get('launcher')):
                     if identity and process_state(identity) != 'dead':
                         raise ValueError('Live or uncertain runtime owner in task ' + run.name)
-                if run != folder:
-                    other_status, _, other = critical_status(_safe_recovery_path(run/'state.json', state_root))
-                    if other_status == 'valid' and other.get('stage') in RUNNING and not worker and not launch:
-                        raise ValueError('Unresolved implementation ownership in task ' + run.name)
+                other_status, _, other = critical_status(_safe_recovery_path(run/'state.json', state_root))
+                if other_status == 'valid' and other.get('stage') == 'queued_for_builder':
+                    queued = other.get('queued_launcher')
+                    if queued and process_state(queued) != 'dead':
+                        raise ValueError('Live or uncertain queued launcher in task ' + run.name)
+                if run != folder and other_status == 'valid' and other.get('stage') in RUNNING and not worker and not launch:
+                    raise ValueError('Unresolved implementation ownership in task ' + run.name)
             if res_status == 'valid' and process_state(res.get('owner')) != 'dead':
                 raise ValueError('Verification owner is live or uncertain; preserve reservation.')
 
@@ -186,8 +194,8 @@ def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
                     number = row.get('revision', 0)
                     if type(number) is not int or number < 0 or number > revision:
                         raise ValueError('Correction history is incomplete; cannot infer a revision.')
-                if previous.get('stage') == 'abandoned':
-                    raise ValueError('Last known task was deliberately abandoned; never reopen automatically.')
+                if previous.get('stage') in ('abandoned', 'superseded'):
+                    raise ValueError('Last known task was deliberately retired; never reopen automatically.')
                 if not build and not worker and not launch and task.get('owner') != 'lead':
                     raise ValueError('No independent implementation or launch evidence for this task.')
                 questions = build.get('questions') or []
@@ -227,18 +235,40 @@ def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
                                              'changed_files': changed, 'questions': questions}
                         rebuilt.update(stage='blocked', blocker='worker_interrupted', resumable=True)
 
+            elif res_status == 'corrupt':
+                # An affected task with readable state still needs a fresh
+                # acceptance generation. Do not leave its accepted flag set
+                # while invalidating the corresponding evidence.
+                if state.get('stage') in ('abandoned', 'superseded'):
+                    raise ValueError('Choose the affected active task, not a retired task.')
+                if state.get('lead_verified') or state.get('stage') in (
+                        'ready_for_human_release_review', 'slice_reviewed', 'awaiting_acceptance'):
+                    build, _ = _recovery_record(folder/'build.json', state_root, required=True)
+                    if (build.get('status') != 'done' or build.get('questions')
+                            or build.get('interrupted') or build.get('scope_review_required')):
+                        raise ValueError('Cannot reconcile acceptance state with implementation evidence.')
+                    rebuilt = {**state, 'stage': 'awaiting_lead_review', 'lead_verified': False,
+                               'recovered_at': time.time(),
+                               'reason': 'Interrupted verification; rerun current review and gates.'}
+                    for field in ('acceptance', 'acceptance_policy', 'verification', 'reviewer'):
+                        rebuilt.pop(field, None)
+
             if state_status == 'missing' and state_raw is None and rebuilt is None:
                 raise ValueError('No recoverable task state.')
             generation = secrets.token_hex(16)
             archive = _safe_recovery_path(folder/'crash-recovery'/generation, state_root)
             archive.mkdir(parents=True, exist_ok=False)
+            # Persist newly created archive directories before replacing or
+            # unlinking any original record. File publication syncs archive itself.
+            orch.sync_parent(archive)
+            orch.sync_parent(archive.parent)
             records = {}
             def preserve(name, raw):
                 if raw is None:
                     return
                 orch.publish_bytes(archive/name, raw, durable=True)
                 records[name] = hashlib.sha256(raw).hexdigest()
-            if state_status != 'valid':
+            if rebuilt is not None:
                 preserve('state.json.original', state_raw)
             if res_status == 'corrupt':
                 preserve('verification-reservation.json.original', res_raw)
