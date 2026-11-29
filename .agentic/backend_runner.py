@@ -217,7 +217,7 @@ def run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str 
 
 
 def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str | None = None,
-        timeout: int = 300, offline: bool = True, allow_network: bool = False) -> dict:
+        timeout: int = 300, offline: bool = True, allow_network: bool = False, database_env=None) -> dict:
     """Execute a bounded Java test within the exact discovered project root.
 
     Maven/Gradle dependency resolution is offline by default. An online retry
@@ -246,7 +246,8 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
     except OSError as exc:
         return {'status':'blocked','reason_code':'CACHE_UNAVAILABLE',
                 'reason':f'Project-local dependency cache is not writable: {exc}'}
-    env = os.environ.copy()
+    import offline_postgres
+    env = offline_postgres.clean_environment(os.environ.copy(), database_env)
     if goal=='test-compile':
         for key in tuple(env):
             if key.startswith(('GASTON_LEAD_','GASTON_SESSION_','GASTON_READONLY_DATABASE','GASTON_DATABASE_ALLOW_','SPRING_DATASOURCE_','DATABASE_URL','PGPASSWORD','PGUSER','PGHOST','PGPORT','PGDATABASE')):env.pop(key,None)
@@ -380,6 +381,8 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
     reason_code=('CACHE_UNAVAILABLE' if cache_failure else
                  'DEPENDENCY_RESOLUTION_UNAVAILABLE' if dependency_failure else None)
     network_allowed = bool(allow_network and not offline)
+    if code != 0 and not network_allowed and offline_postgres.docker_blocked((p.stdout or '')+'\n'+(p.stderr or '')):
+        status, reason_code = 'blocked', 'LOCAL_DOCKER_UNAVAILABLE_OFFLINE'
     network_usage=dependency_network_usage(p.stdout or '',p.stderr or '',network_allowed)
     return {'status':status,'reason_code':reason_code,'project':rel,'build_system':build,'goal':goal,
             'test_filter':test_filter,'exit_code':code,'runner':Path(binary).name,
@@ -393,4 +396,4 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             'network_scope':'Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated',
             'required_java':required,'selected_jdk':selected,'installed_jdks':available,
             'evidence':{'stdout_tail':stdout[-6000:],'stderr_tail':stderr[-4000:]},
-            **({'reason':'Dependency cache is not writable; build did not execute' if reason_code=='CACHE_UNAVAILABLE' else 'Dependency resolution unavailable; build did not complete' } if status=='blocked' else {})}
+            **({'reason':offline_postgres.DOCKER_REMEDY if reason_code=='LOCAL_DOCKER_UNAVAILABLE_OFFLINE' else 'Dependency cache is not writable; build did not execute' if reason_code=='CACHE_UNAVAILABLE' else 'Dependency resolution unavailable; build did not complete' } if status=='blocked' else {})}
