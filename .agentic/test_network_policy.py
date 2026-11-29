@@ -62,6 +62,50 @@ class BackendRunnerOfflinePolicyTests(unittest.TestCase):
         self.assertFalse(backend_runner.dependency_network_attempted('not_used_by_build_tool'))
 
 
+
+class WrapperCacheCompatibilityTests(unittest.TestCase):
+    def _check(self, relative, *, executable='maven', expected=True, binary=None):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            properties = root/'wrapper.properties'
+            version = 'apache-maven-3.10.0' if executable == 'maven' else 'gradle-8.8'
+            properties.write_text('distributionUrl=https://example.invalid/'+version+'-bin.zip', encoding='utf-8')
+            home = root/'user-home'
+            dists = home/'wrapper/dists'
+            dists.mkdir(parents=True)
+            if relative:
+                path = dists/relative/(binary or ('mvn' if executable == 'maven' else 'gradle'))
+                path.parent.mkdir(parents=True)
+                path.write_text('cached fixture', encoding='utf-8')
+            self.assertIs(backend_runner._wrapper_distribution_cached(properties, home, executable), expected)
+
+    def test_only_script_maven_cache_matches_reported_linux_layout(self):
+        self._check('apache-maven-3.10.0/dae9a06d/bin')
+
+    def test_traditional_maven_cache_remains_supported(self):
+        self._check('apache-maven-3.10.0-bin/hash/apache-maven-3.10.0/bin')
+        self._check('apache-maven-3.10.0/bin')
+
+    def test_gradle_nested_cache_remains_supported(self):
+        self._check('gradle-8.8-bin/hash/gradle-8.8/bin', executable='gradle')
+        self._check('gradle-8.8/dae9a06d/bin', executable='gradle', expected=False)
+
+    def test_wrong_pin_missing_binary_and_unrelated_paths_remain_blocked(self):
+        for layout in ('apache-maven-3.9.9/dae9a06d/bin',
+                       'apache-maven-3.10.00/dae9a06d/bin',
+                       'unrelated/apache-maven-3.10.0/dae9a06d/bin',
+                       'apache-maven-3.10.0/not-a-url-hash/bin',
+                       'apache-maven-3.10.0/dae9a06d/lib',
+                       'apache-maven-3.10.0/lib', None):
+            with self.subTest(layout=layout):
+                self._check(layout, expected=False)
+        self._check('apache-maven-3.10.0/dae9a06d/bin', binary='mvnDebug', expected=False)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows wrapper command names')
+    def test_windows_only_script_cache_accepts_cmd(self):
+        self._check('apache-maven-3.10.0/dae9a06d/bin', binary='mvn.cmd')
+
+
 class ExplicitApprovalTests(unittest.TestCase):
     def test_online_backend_run_requires_verbatim_approval(self):
         with tempfile.TemporaryDirectory() as tmp:

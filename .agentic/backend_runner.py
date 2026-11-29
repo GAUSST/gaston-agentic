@@ -167,10 +167,24 @@ def _wrapper_distribution_cached(properties: Path, user_home: Path, executable: 
     binary='mvn' if executable=='maven' else 'gradle'
     names={binary,binary+'.cmd',binary+'.bat'} if os.name=='nt' else {binary}
     try:
-        return any(path.name in names and path.parent.parent.name==name
-                   for path in distributions.rglob(binary+'*') if path.is_file())
+        for path in distributions.rglob(binary+'*'):
+            if path.name not in names or path.parent.name != 'bin' or not path.is_file():
+                continue
+            # Traditional wrapper distributions contain the extracted version
+            # directory (e.g. <archive>/<hash>/apache-maven-3.9.9/bin/mvn).
+            if path.parent.parent.name == name:
+                return True
+            # Maven's only-script wrapper instead moves the extracted contents
+            # directly into <distribution>/<URL hash>/, without a second
+            # version directory. The pinned name must be the exact top-level
+            # cache entry, not a substring or an arbitrary ancestor.
+            parts = path.relative_to(distributions).parts
+            if (executable == 'maven' and len(parts) == 4 and parts[0] == name
+                    and re.fullmatch(r'[0-9a-fA-F]+', parts[1])):
+                return True
     except OSError:
         return False
+    return False
 
 
 def dependency_network_usage(stdout: str, stderr: str, network_allowed: bool) -> str:
