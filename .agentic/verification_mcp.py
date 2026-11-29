@@ -174,16 +174,22 @@ _schema('evolution_status','Show local improvement candidates, actual test outco
 _schema('queue_evolution','Queue one validated candidate or rollback of latest applied candidate for an idle ./dev startup. Ordinary helper fixes activate after validation; runtime/policy changes require actual developer confirmation at startup. No live writes, no Git changes.',{'candidate_id':_str,'rollback':{'type':'boolean'}},['candidate_id'])
 _schema('cancel_evolution','Cancel pending activation or rollback without changing installed toolkit.',{},[])
 _schema('export_toolkit','On developer request export the exact manifest-owned installed toolkit to a local root-layout ZIP. Never include private task/learning state; review source for project-specific content before sharing. No publication.',{},[])
+_schema('request_docker_approval','Prepare ONE immutable batch of exact offline Docker checks; no test runs yet. Present approval_prompt verbatim to the developer and wait for a normal yes or approve all. After approval call the listed checks with allow_docker=true; no approval quote needed. Never add checks to an existing batch. Internet access is not included.',
+        {'checks':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','additionalProperties':False,
+            'properties':{'operation':{'type':'string','enum':['backend_test','browser_test','task_backend','task_api','task_web']},
+                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','browser']},
+                          'test_filter':{'type':['string','null']}},
+            'required':['operation','project','goal']}}},['checks'])
 for _tool in TOOLS:
     if _tool['name']=='delegate_to_builder':
         _tool['description']='Delegate ONE narrow implementation slice after Lead preflight; use plan_id/item_id for substantial work or exact paths and criteria for a single small Builder task. Lead owns investigations, test setup, small changes and review. Do not hand off a whole multi-part checkpoint. Continue independent Lead work concurrently.'
         _tool['inputSchema']['properties'].update(plan_id=_str,item_id=_str,paths=_strings,preflight={'type':'string','description':'Specific Lead-inspected files, decisions, constraints and existing test/runner contracts; identify independent work to retain'})
         _tool['inputSchema']['required']=['goal','preflight']
     if _tool['name'] in ('run_backend_tests','run_task_acceptance_check','run_project_web_tests'):
-        _tool['description'] += ' For Docker-dependent tests, allow_docker=true requires a fresh separate exact scoped Docker approval message, returned as approval_prompt. Only cached disposable containers via the isolated local gateway; no internet, host socket or image pulls.'
+        _tool['description'] += ' For Docker-dependent checks, first use request_docker_approval for the entire proposed batch, show its approval_prompt verbatim and get a normal yes or approve all. Then run each listed check with allow_docker=true. Only cached disposable containers; no internet, host socket or image pulls.'
         _tool['inputSchema']['properties'].update(
             allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
-            docker_approval_quote={'type':'string','description':'Verbatim fresh developer Docker approval message; never infer or fabricate'})
+            docker_approval_quote={'type':'string','description':'Optional legacy exact approval quote; omit after a human-readable batch approval. Never fabricate'})
     if _tool['name']=='run_task_acceptance_check':
         _tool['inputSchema']['properties']['force']={'type':'boolean','description':'Intentional rerun instead of reusing a matching actual backend pass on an unchanged Git workspace'}
     if _tool['name']=='request_builder_revision':
@@ -370,31 +376,48 @@ def _network_approval_prompt(operation, project, *, task_id=None, goal=None, tes
          'goal':goal,'test_filter':test_filter},sort_keys=True,separators=(',',':'),ensure_ascii=True)
 
 
-def _latest_native_approval(provider, sid):
-    """Read the last genuine provider user event, not a tool/model assertion."""
+def _native_approval_context(provider,sid):
+    """Last two genuine user events and visible assistant text between them."""
     import token_intelligence as ti
-    last=None
-    text=None
+    last=None;previous=None;latest_text=None;between=[];shown=[]
+    def digest(event):
+        return hashlib.sha256(json.dumps(event,sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
     for event in ti._events(ti._native_file(provider,sid)):
+        if not isinstance(event,dict):continue
+        user=False;text=None;assistant=None
         if provider=='codex':
             payload=event.get('payload')
-            if event.get('type')=='event_msg' and isinstance(payload,dict) and payload.get('type')=='user_message':
-                last=event
-                text=payload.get('message')
-        elif provider=='claude' and event.get('type')=='user' and not any(
-                event.get(key) for key in ('isSidechain','isMeta','isCompactSummary','isSynthetic')):
+            if event.get('type')=='event_msg' and isinstance(payload,dict):
+                if payload.get('type')=='user_message':
+                    user=True;text=payload.get('message')
+                elif payload.get('type')=='agent_message':
+                    assistant=payload.get('message')
+            elif event.get('type')=='response_item' and isinstance(payload,dict) and payload.get('type')=='message' and payload.get('role')=='assistant':
+                content=payload.get('content')
+                if isinstance(content,list):
+                    assistant='\n'.join(x['text'] for x in content if isinstance(x,dict) and x.get('type')=='output_text' and isinstance(x.get('text'),str))
+        elif provider=='claude' and not any(event.get(key) for key in ('isSidechain','isMeta','isCompactSummary','isSynthetic')):
             message=event.get('message')
             if not isinstance(message,dict):continue
             content=message.get('content')
-            if isinstance(content,str):
-                last=event;text=content
-            elif isinstance(content,list) and not any(
-                    isinstance(block,dict) and block.get('type')=='tool_result' for block in content):
-                last=event
-                text=(content[0].get('text') if len(content)==1 and isinstance(content[0],dict)
-                      and content[0].get('type')=='text' else None)
-    if last is None or not isinstance(text,str):return None,None
-    digest=hashlib.sha256(json.dumps(last,sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
+            if event.get('type')=='user':
+                if isinstance(content,str):user=True;text=content
+                elif isinstance(content,list) and not any(isinstance(x,dict) and x.get('type')=='tool_result' for x in content):
+                    user=True
+                    text=content[0].get('text') if len(content)==1 and isinstance(content[0],dict) and content[0].get('type')=='text' else None
+            elif event.get('type')=='assistant' and isinstance(content,list):
+                assistant='\n'.join(x['text'] for x in content if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str))
+        if user:
+            previous=last;last=digest(event);latest_text=text if isinstance(text,str) else None
+            shown=between;between=[]
+        elif isinstance(assistant,str) and last:
+            between.append(assistant)
+    return latest_text,last,previous,shown
+
+
+def _latest_native_approval(provider,sid):
+    """Read the last genuine provider user event, not a tool/model assertion."""
+    text,digest,_,_=_native_approval_context(provider,sid)
     return text,digest
 
 
@@ -403,8 +426,162 @@ def _docker_approval_prompt(operation,project,*,task_id=None,goal=None,test_filt
         'Approve Gaston network once: ','Approve Gaston isolated Docker once: ',1)
 
 
+_DOCKER_BATCH_TTL=3600
+_DOCKER_AFFIRMATIVE={'yes','y','approve','approve all','approved','aprove all','oui','oui pour tout','tout approuver'}
+
+
+def _plain_approval(text):
+    return isinstance(text,str) and ' '.join(text.strip().casefold().rstrip('.!').split()) in _DOCKER_AFFIRMATIVE
+
+
+def _approval_session():
+    from session_store import Store
+    if not LIVE_SERVER or not _authorized_delegate():raise ValueError('Live enrolled Lead authorization required')
+    provider=os.environ.get('GASTON_LEAD_PROVIDER')
+    if provider not in ('codex','claude'):raise ValueError('Unknown Lead provider')
+    entry=Store(ROOT).get(provider,'reviewer')
+    if not entry or not isinstance(entry.get('id'),str):raise ValueError('No enrolled Lead session')
+    return provider,entry['id']
+
+
+def _docker_batch_directory():
+    from platform_compat import protect_private_path
+    local=project_state(ROOT)/'local'
+    directory=local/'docker-approval-batches'
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if directory.is_symlink() or not directory.resolve().is_relative_to(local.resolve()):
+        raise ValueError('Unsafe approval directory')
+    protect_private_path(directory)
+    return directory
+
+
+def _batch_key(provider,sid,event):
+    return hashlib.sha256((provider+':'+sid+':'+event).encode('utf-8')).hexdigest()
+
+
+def _docker_scope(operation,project,task_id,goal,test_filter):
+    return {'operation':operation,'project':project,'task_id':task_id,'goal':goal,'test_filter':test_filter}
+
+
+def _validate_docker_batch(checks):
+    import backend_runner,workspace_checks
+    if not isinstance(checks,list) or not 1<=len(checks)<=16:
+        raise ValueError('Select one to sixteen exact checks')
+    java={x['path'] for x in backend_runner.discover(ROOT)}
+    web=set(workspace_checks.web_projects(ROOT))
+    labels={'backend_test':('test','verify'),'task_backend':('test',),
+            'task_api':('managed_api',),'browser_test':('browser',),'task_web':('browser',)}
+    result=[]
+    for check in checks:
+        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter'}:
+            raise ValueError('Invalid check scope')
+        scope=_docker_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
+        op,project,task,goal,selector=(scope[k] for k in ('operation','project','task_id','goal','test_filter'))
+        if not isinstance(op,str) or op not in labels or goal not in labels[op]:
+            raise ValueError('Unsupported verification operation or goal')
+        if not isinstance(project,str) or project not in (web if goal=='browser' else java):
+            raise ValueError('Select an exact discovered verification project')
+        if any(ord(ch)<32 or ord(ch)==127 for ch in project):raise ValueError('Unsafe project label')
+        if op.startswith('task_'):
+            if not isinstance(task,str) or not _task_folder(task):
+                raise ValueError('Select an existing task')
+            if any(ord(ch)<32 or ord(ch)==127 for ch in task):raise ValueError('Unsafe task label')
+        elif task is not None:raise ValueError('Standalone checks cannot have a task ID')
+        if selector is not None and (goal not in ('test','verify') or not isinstance(selector,str)
+                or not selector or len(selector)>1000 or any(ord(ch)<32 or ord(ch)==127 for ch in selector)):
+            raise ValueError('Invalid test selector')
+        if scope in result:raise ValueError('Duplicate check scope')
+        result.append(scope)
+    return result
+
+
+def _batch_prompt(scopes):
+    labels={'backend_test':'Backend','task_backend':'Backend acceptance',
+            'task_api':'API acceptance','browser_test':'Browser','task_web':'Browser acceptance'}
+    lines=['Approve these isolated Docker checks (once each, Internet access OFF)?']
+    for i,s in enumerate(scopes,1):
+        detail=labels[s['operation']]+' — '+s['project']
+        if s['goal'] in ('test','verify'):
+            detail+=' — '+s['goal']+': '+(s['test_filter'] or 'full suite')
+        if s['task_id']:detail+=' — task '+s['task_id']
+        lines.append(str(i)+'. '+detail)
+    lines.append('Reply yes or approve all, or no to decline.')
+    return '\n'.join(lines)
+
+
+def _write_exclusive_approval(path,value):
+    from platform_compat import protect_private_path
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'w',encoding='utf-8') as out:
+        json.dump(value,out,ensure_ascii=True,sort_keys=True);out.flush();os.fsync(out.fileno())
+    protect_private_path(path)
+
+
+def _read_approval(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>65536:
+        raise ValueError('Invalid approval record')
+    result=json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(result,dict):raise ValueError('Invalid approval record')
+    return result
+
+
+def request_docker_approval(checks):
+    """Prepare a user-visible immutable batch before the next native user reply."""
+    try:
+        provider,sid=_approval_session()
+        actual,event,_,_=_native_approval_context(provider,sid)
+        if not event or _plain_approval(actual):
+            raise ValueError('A batch must be registered before the developer approves it')
+        scopes=_validate_docker_batch(checks)
+        directory=_docker_batch_directory()
+        key=_batch_key(provider,sid,event);path=directory/(key+'.json')
+        prompt=_batch_prompt(scopes)
+        payload={'provider':provider,'session':sid,'request_event':event,'scopes':scopes,
+                 'prompt':prompt,'created':time.time()}
+        try:_write_exclusive_approval(path,payload)
+        except FileExistsError:
+            old=_read_approval(path)
+            if old.get('scopes')!=scopes or old.get('prompt')!=prompt or old.get('request_event')!=event:
+                raise ValueError('A different batch was already registered for this turn; obtain a new developer request')
+            if not 0<=time.time()-old['created']<=_DOCKER_BATCH_TTL:raise ValueError('Approval request expired')
+        return response('approval_required',batch_id=key,checks=scopes,approval_prompt=prompt,
+                        instruction='Present approval_prompt verbatim as visible assistant text, then wait for the next user reply. After yes, call each exact check once with allow_docker=true and omit docker_approval_quote.',
+                        network_allowed=False,docker_allowed=False,expires_in_seconds=_DOCKER_BATCH_TTL)
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError) as exc:
+        return response('blocked',reason=str(exc),network_allowed=False,docker_allowed=False)
+
+
+def _consume_docker_batch(scope):
+    """A genuine immediate yes after a displayed immutable batch grants only its members."""
+    try:
+        provider,sid=_approval_session()
+        actual,event,previous,shown=_native_approval_context(provider,sid)
+        if not _plain_approval(actual) or not event or not previous:return False
+        directory=_docker_batch_directory()
+        key=_batch_key(provider,sid,previous)
+        record=_read_approval(directory/(key+'.json'))
+        if (record.get('provider')!=provider or record.get('session')!=sid or record.get('request_event')!=previous
+            or not 0<=time.time()-record['created']<=_DOCKER_BATCH_TTL or scope not in record['scopes']):
+            return False
+        prompt=_batch_prompt(record['scopes'])
+        if record.get('prompt')!=prompt:return False
+        # A tool return or an assistant claim is not consent. Require the
+        # actual visible prompt between the preceding and approving user turns.
+        normalize=lambda text:' '.join(text.split())
+        if normalize(prompt) not in normalize('\n'.join(shown)):return False
+        scope_key=hashlib.sha256(json.dumps(scope,sort_keys=True,separators=(',',':')).encode('utf-8')).hexdigest()
+        _write_exclusive_approval(directory/(key+'-'+scope_key+'.used.json'),
+            {'batch_id':key,'approval_event':event,'scope':scope,'consumed_at':time.time()})
+        return True
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError):return False
+
+
 def _grant_docker(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
-    return _grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter,docker=True)
+    if _consume_docker_batch(_docker_scope(operation,project,task_id,goal,test_filter)):return None
+    denied=_grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter,docker=True)
+    if denied is not None:
+        denied['instruction']='Use request_docker_approval with all exact intended Docker checks, display its approval_prompt and wait for a plain yes or approve all. The legacy exact quote is still supported.'
+    return denied
 
 
 def _grant_network(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
@@ -2167,6 +2344,7 @@ CALLS={
        'git_inspect':lambda args:git_inspect(args.get('repository'),args.get('diff',False),args.get('task_id')),
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
+       'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote','')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
