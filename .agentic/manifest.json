@@ -25,7 +25,7 @@
     ".agentic/live_builder_worker.py": "cf7ca059ba38e1be947629a0e31a78377a545b9a309bcee178293ed74c75c36c",
     ".agentic/managed_backend.py": "528087a3a33fdfc778e93aaa91ab7ed9b467a9299e10b8e75255cf911c422c83",
     ".agentic/model_menu.py": "aad6134c8390e6429e3aabd678a74c80a1c558ec9da7fe673732fe0ca0648a18",
-    ".agentic/native_hooks.py": "a73afe29103938dda40de9a4742a4e66b6e6e0de1dcd250a1272317ced728a7b",
+    ".agentic/native_hooks.py": "54a7281e307bf2b369dce2a96ab9cc26b601702362b76b1415cbd2e4dec7f3a8",
     ".agentic/orchestration.py": "44d3f1be7d0f234ae1edb410e59ed0dfc9cd3577ea9a01f331a2247b3850bbc7",
     ".agentic/pipeline_worker.py": "81f55abdd01abde237c5d0f29bb20cb4e0ad2ac21ae14b89c1c64c91da1f8337",
     ".agentic/platform_compat.py": "8fb0716e317967c2a6d468d10a3adac5214c49186e4a472c68c11c2742a8baa3",

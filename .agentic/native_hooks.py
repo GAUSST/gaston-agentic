@@ -192,7 +192,7 @@ def block_native_reviewer_tool(event: dict, provider=None):
                 return
             if tool in ('Edit','Write','MultiEdit') and _claude_memory_target(path,event,provider):
                 return
-        print('Gaston Lead: use lead_edit_files for test setup, scoped small implementation and mandatory correction takeover. Direct native edits are limited to docs/ or the enrolled Claude project's verified native memory.', file=sys.stderr)
+        print('Gaston Lead: use lead_edit_files for test setup, scoped small implementation and mandatory correction takeover. Direct native edits are limited to docs/ or verified native memory for the enrolled Claude project.', file=sys.stderr)
         raise SystemExit(2)
     # Unknown tools (including newly connected MCP servers), Bash, WebSearch,
     # WebFetch, etc. proceed to the provider's normal permission machinery.
