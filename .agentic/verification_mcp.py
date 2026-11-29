@@ -1150,7 +1150,7 @@ def _backend_evidence(folder,project,test_filter,*,allow_run=True):
         last=candidates[-1]
         # Full-suite evidence covers a requested subset, not the reverse.
         selector=(last.get('parameters') or {}).get('test_filter')
-        if last.get('result')=='pass' and (selector is None or selector==test_filter):
+        if last.get('result')=='pass' and (selector is None or selector==test_filter) and _reusable_offline_backend(last):
             return last['evidence'],'recorded_task_acceptance'
     if not allow_run:return None,'missing'
     before=acceptance_audit.revision_fingerprint(folder)
@@ -1162,17 +1162,27 @@ def _backend_evidence(folder,project,test_filter,*,allow_run=True):
     except (OSError,ValueError,SystemExit):pass
     if before and workspace_before and env_digest:
         previous=evidence_efficiency.matching_backend_evidence(ROOT,folder,project,test_filter,workspace_before,env_digest)
-        if previous:
+        if previous and _reusable_offline_backend(previous[1]):
             source,entry=previous
+            original=entry.get('parameters') or {}
             acceptance_audit.record(folder,'backend',entry['evidence'],
                 parameters={'project':project,'test_filter':test_filter,'workspace_fingerprint':workspace_before,
-                            'environment_fingerprint':env_digest},
+                            'environment_fingerprint':env_digest, 'network_allowed':False,
+                            'network_enforced':True, 'network_policy':'offline',
+                            'network_usage':original.get('network_usage','unknown'),
+                            'network_attempted':original.get('network_attempted'),
+                            'network_scope':original.get('network_scope','unknown')},
                 reused_from={'task_id':source.name,'check_id':entry['id']})
             return entry['evidence'],'reused_verified_backend_evidence'
     result=_executed_backend(run_backend_tests(project=project,goal='test',test_filter=test_filter))
     if not before or acceptance_audit.revision_fingerprint(folder)!=before:
         result={**result,'status':'blocked','reason':'Cannot bind the test to unchanged task files; re-check current revision'}
-    params={'project':project or result.get('project'),'test_filter':test_filter}
+    params={'project':project or result.get('project'),'test_filter':test_filter,
+            'network_allowed':result.get('network_allowed',False),
+            'network_enforced':result.get('network_enforced'),
+            'network_policy':'offline','network_usage':result.get('network_usage','unknown'),
+            'network_attempted':result.get('network_attempted'),
+            'network_scope':result.get('network_scope','unknown')}
     if env_digest:params['environment_fingerprint']=env_digest
     if workspace_before:
         try:

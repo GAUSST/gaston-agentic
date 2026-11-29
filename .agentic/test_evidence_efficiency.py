@@ -78,6 +78,35 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         self.assertEqual(stale[0]['reason'],'task_inputs_changed')
         self.assertEqual(stale[0]['changed_inputs'],['mobile/pubspec.yaml'])
 
+    def test_direct_backend_evidence_does_not_reuse_legacy_or_online_receipts(self):
+        first=self.folders['task-one-0001']
+        second=self.folders['task-two-0002']
+        digest=__import__('hashlib').sha256(self.src.read_bytes()).hexdigest()
+        params={'project':'backend','test_filter':'PricingServiceTest',
+                'workspace_fingerprint':digest,'environment_fingerprint':'jdk25-mvnw',
+                'network_allowed':True,'network_enforced':False}
+        audit.record(first,'backend',{'status':'pass','exit_code':0,'goal':'test',
+                     'network_allowed':True,'network_enforced':False},parameters=params)
+        result,source=vm._backend_evidence(second,'backend','PricingServiceTest')
+        self.assertEqual(result['status'],'pass')
+        self.assertEqual(source,'fresh_targeted_backend_tests')
+        self.assertEqual(len(self.calls),1)
+        row=audit.read(second)[-1]
+        self.assertIs(row['parameters']['network_enforced'],True)
+        self.assertIs(row['parameters']['network_allowed'],False)
+        result,source=vm._backend_evidence(second,'backend','PricingServiceTest')
+        self.assertEqual(source,'recorded_task_acceptance')
+        self.assertEqual(len(self.calls),1)
+
+    def test_direct_backend_evidence_rejects_same_task_legacy_pass(self):
+        folder=self.folders['task-one-0001']
+        audit.record(folder,'backend',{'status':'pass','exit_code':0,'goal':'test'},
+                     parameters={'project':'backend','test_filter':'PricingServiceTest'})
+        self.assertEqual(vm._backend_evidence(folder,'backend','PricingServiceTest',allow_run=False),(None,'missing'))
+        result,source=vm._backend_evidence(folder,'backend','PricingServiceTest')
+        self.assertEqual(source,'fresh_targeted_backend_tests')
+        self.assertEqual(len(self.calls),1)
+
     def test_cross_task_reuses_exact_verified_runner_once(self):
         a=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
         b=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
