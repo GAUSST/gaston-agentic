@@ -115,6 +115,15 @@ class RealDockerTests(unittest.TestCase):
             wrapper=backend/'mvnw'
             wrapper.write_text('#!'+sys.executable+'\n'+'''
 import http.client,json,os,socket,smtplib,subprocess,sys,time,stat
+with socket.socket(socket.AF_UNIX) as docker_socket:
+    docker_socket.connect('/var/run/docker.sock')
+    docker_socket.sendall(b'GET /_ping HTTP/1.1\\r\\nHost: docker\\r\\nConnection: close\\r\\n\\r\\n')
+    docker_reply=b''
+    while True:
+        chunk=docker_socket.recv(4096)
+        if not chunk:break
+        docker_reply+=chunk
+    assert b'200 OK' in docker_reply and b'OK' in docker_reply
 from urllib.parse import urlparse
 from http.server import BaseHTTPRequestHandler,HTTPServer
 assert '-o' in sys.argv

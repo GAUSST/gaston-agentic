@@ -226,6 +226,20 @@ def _enter(ip, setpriv, argv):
                 with socket.create_connection(('127.0.0.2',2375),timeout=.2):break
             except OSError:__import__('time').sleep(.05)
         else:raise IsolationUnavailable('Scoped Docker relay did not start')
+        proxy_path='/var/run/docker.sock'
+        proxy=subprocess.Popen([*drop,sys.executable,'-I',
+            str(Path(__file__).with_name('docker_gateway.py')),'--unix-proxy',proxy_path],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        deadline=__import__('time').monotonic()+10
+        while __import__('time').monotonic()<deadline and proxy.poll() is None:
+            if Path(proxy_path).is_socket():
+                try:
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        probe.connect(proxy_path)
+                    break
+                except OSError:pass
+            __import__('time').sleep(.05)
+        else:raise IsolationUnavailable('Scoped Docker Unix socket proxy did not start')
     _restrict_sockets()
     os.execv(setpriv, [*drop, *argv])
 

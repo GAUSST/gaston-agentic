@@ -449,6 +449,27 @@ def session(directory_parent=None):
         try:broker.start();yield broker
         finally:broker.cleanup()
 
+def unix_proxy(path):
+    """Expose only the scoped gateway at the conventional in-namespace Docker socket path."""
+    path=Path(path)
+    if os.path.lexists(path):
+        raise GatewayError('Private Docker socket path already exists')
+    path.parent.mkdir(parents=True,exist_ok=True)
+    class Proxy(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with socket.create_connection((HOST,API_PORT),timeout=10) as remote:
+                    pipe(self.request,remote)
+            except OSError:
+                pass
+    server=UnixServer(str(path),Proxy)
+    os.chmod(path,0o600)
+    try:
+        server.serve_forever(poll_interval=.05)
+    finally:
+        server.server_close()
+
+
 def relay(directory):
     directory=Path(directory)
     if {name for _,name in socket.if_nameindex()}!={'lo'}:raise GatewayError('Relay requires private loopback')
@@ -505,4 +526,5 @@ def relay(directory):
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--relay':relay(sys.argv[2])
+    elif len(sys.argv)==3 and sys.argv[1]=='--unix-proxy':unix_proxy(sys.argv[2])
     else:raise SystemExit('Not a standalone Docker command')
