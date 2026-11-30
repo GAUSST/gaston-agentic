@@ -47,77 +47,35 @@ class GatewayPolicyTests(unittest.TestCase):
             self.assertIn('Approve Gaston isolated Docker once:',result['approval_prompt'])
             result=vm.run_backend_tests('backend',allow_docker=True,docker_approval_quote=vm._network_approval_prompt('backend_test','backend',goal='test'))
             self.assertEqual(result['reason_code'],'DOCKER_APPROVAL_REQUIRED');run.assert_not_called()
-    def test_human_batch_approval_is_exact_visible_once_per_member(self):
-        from session_store import Store
-        import token_intelligence as ti
-        import workspace_checks
-        sid='12345678-1234-1234-1234-123456789abc'
-        checks=[{'operation':'backend_test','project':'backend','goal':'test'},
-                {'operation':'task_api','project':'backend','goal':'managed_api','task_id':'task-1'},
-                {'operation':'browser_test','project':'admin','goal':'browser'}]
-        for provider in ('claude','codex'):
-            with self.subTest(provider=provider),tempfile.TemporaryDirectory() as tmp:
-                root=Path(tmp);transcript=root/'native.jsonl'
-                def user(value,n):
-                    if provider=='codex':return {'type':'event_msg','timestamp':str(n),'payload':{'type':'user_message','message':value}}
-                    return {'type':'user','uuid':str(n),'message':{'content':[{'type':'text','text':value}]}}
-                def assistant(value):
-                    if provider=='codex':return {'type':'event_msg','payload':{'type':'agent_message','message':value}}
-                    return {'type':'assistant','message':{'content':[{'type':'text','text':value}]}}
-                def append(event):
-                    with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
-                append(user('Run the three checks',1))
-                with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True), \
-                     patch.object(vm,'_authorized_delegate',return_value=True),patch.object(Store,'get',return_value={'id':sid}), \
-                     patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':provider,'GASTON_ENGINE_MODE':'legacy'}), \
-                     patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]), \
-                     patch.object(workspace_checks,'web_projects',return_value=['admin']),patch.object(vm,'_task_folder',return_value=root):
-                    pending=vm.request_docker_approval(checks)
-                    self.assertEqual(pending['status'],'approval_required',pending)
-                    self.assertIn('Internet access OFF',pending['approval_prompt'])
-                    self.assertFalse(pending['network_allowed'])
-                    self.assertEqual(vm.request_docker_approval(checks)['batch_id'],pending['batch_id'])
-                    self.assertEqual(vm.request_docker_approval(checks[:1])['status'],'blocked')
-                    self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test'))
-                    append(assistant(pending['approval_prompt']))
-                    append(user('approve all',2))
-                    self.assertEqual(vm.request_docker_approval(checks)['status'],'blocked')
-                    self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='verify'))
-                    self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test',test_filter='OtherTest'))
-                    self.assertIsNotNone(vm._grant_network('backend_test','backend','approve all',goal='test'))
-                    self.assertIsNone(vm._grant_docker('backend_test','backend','',goal='test'))
-                    self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test'))
-                    self.assertIsNotNone(vm._grant_docker('task_api','backend','',goal='managed_api',task_id='different'))
-                    self.assertIsNone(vm._grant_docker('task_api','backend','',goal='managed_api',task_id='task-1'))
-                    self.assertIsNone(vm._grant_docker('browser_test','admin','',goal='browser'))
-                    append(user('approve all',3))
-                    self.assertIsNotNone(vm._grant_docker('browser_test','admin','',goal='browser'))
-
-    def test_batch_cannot_be_approved_without_visible_prompt_or_after_refusal(self):
+    def test_enrolled_lead_can_run_and_retry_local_docker_without_text_approval(self):
         from session_store import Store
         import token_intelligence as ti
         import workspace_checks
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);transcript=root/'native.jsonl';sid='12345678-1234-1234-1234-123456789abc'
-            def user(value,n):return {'type':'event_msg','timestamp':str(n),'payload':{'type':'user_message','message':value}}
-            def append(event):
-                with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
-            checks=[{'operation':'backend_test','project':'backend','goal':'test'}]
+            root=Path(tmp);transcript=root/'native.jsonl'
+            transcript.write_text(json.dumps({'type':'event_msg','payload':{'type':'user_message','message':'Please test the implementation'}})+'\n')
+            checks=[{'operation':'backend_test','project':'backend','goal':'test'},
+                    {'operation':'browser_test','project':'admin','goal':'browser'}]
             with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True), \
-                 patch.object(vm,'_authorized_delegate',return_value=True),patch.object(Store,'get',return_value={'id':sid}), \
+                 patch.object(vm,'_authorized_delegate',return_value=True),patch.object(Store,'get',return_value={'id':'12345678-1234-1234-1234-123456789abc'}), \
                  patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex','GASTON_ENGINE_MODE':'legacy'}), \
-                 patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]),patch.object(workspace_checks,'web_projects',return_value=[]):
-                append(user('Run backend',1))
-                self.assertEqual(vm.request_docker_approval(checks)['status'],'approval_required')
-                append(user('yes',2))
-                self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test'))
-                append(user('Request again',3))
-                prompt=vm.request_docker_approval(checks)['approval_prompt']
-                append({'type':'event_msg','payload':{'type':'agent_message','message':prompt}})
-                append(user('no',4))
-                self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test'))
-                append(user('yes',5))
-                self.assertIsNotNone(vm._grant_docker('backend_test','backend','',goal='test'))
+                 patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]), \
+                 patch.object(workspace_checks,'web_projects',return_value=['admin']),patch.object(backend_runner,'run',return_value={'status':'pass','network_enforced':True,'network_allowed':False}) as run:
+                batch=vm.request_docker_approval(checks)
+                self.assertEqual(batch['status'],'ready',batch)
+                self.assertFalse(batch['network_allowed'])
+                for attempt in range(2):
+                    result=vm.run_backend_tests('backend',allow_docker=True,timeout_seconds=1000)
+                    self.assertEqual(result['status'],'pass')
+                    self.assertFalse(result['network_allowed'])
+                    self.assertTrue(run.call_args.kwargs['allow_docker'])
+                    self.assertEqual(run.call_args.kwargs['timeout'],1000)
+                self.assertIsNone(vm._grant_docker('browser_test','admin','i approve',goal='browser'))
+                self.assertIsNone(vm._grant_docker('task_api','backend','',goal='managed_api',task_id='task-1'))
+                denied=vm.run_backend_tests('backend',allow_network=True,allow_docker=True)
+                self.assertEqual(denied['status'],'blocked')
+                self.assertEqual(run.call_count,2)
+                self.assertIsNotNone(vm._grant_network('backend_test','backend','fabricated Internet consent',goal='test'))
 
     def test_scoped_environment_never_inherits_host_socket_or_remote_settings(self):
         env={'DOCKER_HOST':'unix:///var/run/docker.sock','DOCKER_CONTEXT':'remote','TESTCONTAINERS_HOST_OVERRIDE':'external','PATH':'normal'}

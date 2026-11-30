@@ -157,6 +157,22 @@ class ExplicitApprovalTests(unittest.TestCase):
                 with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
                 self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
 
+    def test_natural_language_explicit_consent_uses_genuine_user_event_once(self):
+        from session_store import Store
+        import token_intelligence as ti
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);transcript=root/'native.jsonl'
+            quote='You have my permission to download the missing Maven dependencies for backend.'
+            event={'type':'event_msg','timestamp':'2026-11-30T10:00:00Z','payload':{'type':'user_message','message':quote}}
+            transcript.write_text(json.dumps(event)+'\n',encoding='utf-8')
+            with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True), \
+                 patch.object(vm,'_authorized_delegate',return_value=True), \
+                 patch.object(Store,'get',return_value={'id':'12345678-1234-1234-1234-123456789abc'}), \
+                 patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex'}):
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','invented quote',goal='test-compile'))
+                self.assertIsNone(vm._grant_network('prepare_dependencies','backend',quote,goal='test-compile'))
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend',quote,goal='test-compile'))
+
     def test_fabricated_quote_does_not_start_online_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
