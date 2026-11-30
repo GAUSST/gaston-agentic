@@ -63,6 +63,13 @@ jobs:
             sudo sysctl -w "$key=0"
           fi
           unshare --user --map-root-user --net --pid --fork --kill-child -- true
+      - name: Install JDK for JVM Attach API isolation regression
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify JDK for JVM Attach API isolation regression
+        run: java -version && javac -version
       - name: Run all toolkit unit tests
         timeout-minutes: 25
         run: python -m unittest discover -s .agentic -p 'test_*.py' -q
