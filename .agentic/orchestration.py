@@ -433,6 +433,84 @@ def lead_paths(folder):
     return set(value.get('files',{}))
 
 
+def guard_native_lead_edits(root,names):
+    """Check actual resource conflicts and remember pre-edit hashes, not edits.
+
+    A pre-tool intent is not evidence of a successful write. Capture only
+    observable byte changes later; a matching task and independent review
+    remain necessary for acceptance.
+    """
+    from verification_coordination import assert_write_allowed
+    assert_write_allowed(root,names)
+    for worker in active_builders(root):
+        if not worker.get('scope') or overlaps(names,worker['scope']):
+            raise ValueError('Native edit overlaps active Builder '+worker['task_id'])
+    folders=[]
+    for folder in (project_state(root)/'runs').glob('*'):
+        if not folder.is_dir() or folder.is_symlink():continue
+        state=read_record(folder/'state.json')
+        if state.get('stage') not in ('lead_implementing','lead_takeover_required'):continue
+        task=read_record(folder/'task.json')
+        scope=task.get('write_scope') or []
+        selected=[name for name in names if within(name,scope)]
+        if selected:folders.append((folder,selected))
+    # A move may have two paths, but no file may belong to two active Lead tasks.
+    for name in names:
+        if sum(name in selected for _,selected in folders)>1:
+            raise ValueError('Native edit overlaps multiple active Lead tasks: '+name)
+    for folder,selected in folders:
+        record=read_record(folder/'native-edit-intents.json')
+        files=record.setdefault('files',{})
+        for name in selected:
+            target=path_for(root,name,scope=True)
+            if target.is_dir():continue
+            if name not in files:files[name]={'before_sha256':digest(target),'recorded_at':time.time()}
+        put(folder/'native-edit-intents.json',record)
+
+
+def snapshot_native_lead_scope(root,folder):
+    """Remember already-dirty files before native shell/agent edits."""
+    import workspace_git
+    try:before=workspace_git.existing_changes(root)
+    except (OSError,ValueError,RuntimeError):return
+    scope=read_record(folder/'task.json').get('write_scope') or []
+    put(folder/'native-lead-baseline.json',{'files':{p:v for p,v in before.items() if within(p,scope)},'recorded_at':time.time()})
+
+
+def capture_native_lead_edits(root,folder):
+    """Import actual changed bytes within a Lead-owned task, without edit syntax."""
+    folder=Path(folder);task=read_record(folder/'task.json');scope=task.get('write_scope') or []
+    intents=read_record(folder/'native-edit-intents.json').get('files',{})
+    baseline=read_record(folder/'native-lead-baseline.json')
+    candidates={}
+    for name,entry in intents.items():
+        if isinstance(entry,dict) and within(name,scope):
+            candidates[name]=entry.get('before_sha256')
+    if isinstance(baseline.get('files'),dict):
+        import workspace_git
+        try:after=workspace_git.existing_changes(root)
+        except (OSError,ValueError,RuntimeError):after=None
+        if after is not None:
+            before=baseline['files']
+            for name in set(before)|set(after):
+                if within(name,scope) and before.get(name)!=after.get(name):
+                    # A clean tracked file may lack a baseline digest. Do not
+                    # invent its prior bytes; Git proves it changed since start.
+                    candidates.setdefault(name,before.get(name))
+    ledger=read_record(folder/'lead-edits.json');files=ledger.setdefault('files',{})
+    changed=[]
+    for name,before in candidates.items():
+        target=path_for(root,name)
+        after=digest(target)
+        if name in intents and before==after:continue
+        if name in files and files[name].get('after_sha256')==after:continue
+        files[name]={'before_sha256':files.get(name,{}).get('before_sha256',before),
+                     'after_sha256':after,'purpose':'native_implementation','edited_at':time.time()}
+        changed.append(name)
+    if changed:put(folder/'lead-edits.json',ledger)
+    return changed
+
+
 def apply_edits(root, folder, edits, purpose):
     """CAS-protected full-text or non-overlapping exact replacements per file.
 

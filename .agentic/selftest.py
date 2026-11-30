@@ -2074,7 +2074,7 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
         self.assertNotIn("eng.save_state(rd,'repairing'",code)
         self.assertEqual(code.count('eng.provider_structured('),1)
         prompt=eng.build_prompt({'goal':'Add version endpoint'}, {'steps':[]})
-        self.assertIn('Do not run test or acceptance commands',prompt)
+        self.assertIn('Run appropriate offline self-tests',prompt)
         self.assertIn('The Engineering Lead owns',prompt)
         self.assertIn('Never stage, commit, stash',prompt)
 
@@ -2102,7 +2102,7 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
                 live_builder_worker.process('test-task')
             self.assertEqual(states,['implementing','awaiting_lead_review'])
             self.assertEqual(len(calls),1)
-            self.assertIn('Do not run test or acceptance commands',calls[0][1])
+            self.assertIn('Run appropriate offline self-tests',calls[0][1])
 
     def test_lead_can_request_correction_same_task(self):
         import verification_mcp as vm

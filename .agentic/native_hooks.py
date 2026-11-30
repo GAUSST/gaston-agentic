@@ -175,28 +175,47 @@ def _claude_memory_target(value, event, provider):
         return False
 
 
-def block_native_reviewer_tool(event: dict, provider=None):
-    """Defer ordinary native/MCP capabilities to provider permission controls.
+def _native_edit_paths(tool, info):
+    """Extract paths from known provider editing tools, not arbitrary shell."""
+    if tool in ('apply_patch','ApplyPatch'):
+        patch=info if isinstance(info,str) else None
+        if isinstance(info,dict):
+            values=[info[k] for k in ('command','patch','input') if k in info]
+            if values and all(isinstance(v,str) and v==values[0] for v in values):
+                patch=values[0]
+        return re.findall(r'^\*\*\* (?:Add File:|Update File:|Delete File:|Move to:) (.+)$',
+                          patch.strip().replace('\r\n','\n'),re.M) if isinstance(patch,str) else []
+    if not isinstance(info,dict):return []
+    if tool=='mcp__filesystem__move_file':return [info.get('source'),info.get('destination')]
+    return [info.get('file_path') or info.get('path') or info.get('notebook_path')]
 
-    Known direct file-edit tools may edit documentation only. Use the shared Lead scoped edit tool for source/test changes. The hook never
-    emits an allow decision or grants permissions to an external connector.
-    Shell, plugins and subagents must follow the Lead role contract; this is
-    not an OS-level source-write sandbox.
+
+def block_native_reviewer_tool(event: dict, provider=None):
+    """Coordinate known native writes; leave ordinary permissions to the provider.
+
+    Native editors no longer require a Gaston text replacement API. Record the
+    pre-edit hash for a matching Lead task so actual resulting changes can be
+    captured at review. No grant of external, secret or production access.
     """
-    tool = str(event.get('tool_name', ''))
-    info = event.get('tool_input')
-    if tool in _NATIVE_FILE_EDITS or tool in _LOCAL_FILESYSTEM_WRITES:
-        if tool in ('Edit', 'Write', 'MultiEdit', 'mcp__filesystem__write_file', 'mcp__filesystem__edit_file'):
-            path = info.get('file_path', info.get('path')) if isinstance(info, dict) else None
-            if _documentation_target(path, ROOT):
-                return
-            if tool in ('Edit','Write','MultiEdit') and _claude_memory_target(path,event,provider):
-                return
-        print('Gaston Lead: use lead_edit_files for test setup, scoped small implementation and mandatory correction takeover. Direct native edits are limited to docs/ or verified native memory for the enrolled Claude project.', file=sys.stderr)
+    tool=str(event.get('tool_name',''))
+    if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
+    import orchestration as orch
+    try:
+        paths=_native_edit_paths(tool,event.get('tool_input'))
+        if not paths or any(not isinstance(p,str) for p in paths):
+            raise ValueError('Unrecognized direct edit input')
+        names=[]
+        for value in paths:
+            if tool in ('Edit','Write','MultiEdit') and _claude_memory_target(value,event,provider):
+                continue
+            target=orch.path_for(ROOT,value,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file'))
+            names.append(target.relative_to(ROOT.resolve()).as_posix())
+        if names:
+            with orch.mutation_guard(ROOT):
+                orch.guard_native_lead_edits(ROOT,names)
+    except (OSError,ValueError,RuntimeError,TypeError) as exc:
+        print('Gaston Lead: '+str(exc),file=sys.stderr)
         raise SystemExit(2)
-    # Unknown tools (including newly connected MCP servers), Bash, WebSearch,
-    # WebFetch, etc. proceed to the provider's normal permission machinery.
-    return
 
 
 def claude_write_guard_configured(root: Path) -> bool:

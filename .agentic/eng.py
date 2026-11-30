@@ -569,18 +569,14 @@ def lead_safe_mcp_permission_rules() -> list[str]:
 
 
 def claude_lead_permission_args() -> list[str]:
-    """Use native tool discovery and permissions, with a file-edit fallback.
+    """Use native tool discovery and permissions without a Gaston edit-tool ban.
 
     No --tools list or strict MCP config: retain Claude's native tools,
     connectors, skills and user/project settings. In interactive default mode
     unapproved actions can ask the developer instead of being denied by Gaston.
     A noninteractive call must report any unavailable authorization honestly.
     """
-    from native_hooks import claude_write_guard_configured
-    args = ['--permission-mode', 'default', '--allowedTools', *lead_safe_mcp_permission_rules()]
-    if not claude_write_guard_configured(ROOT):
-        args += ['--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']
-    return args
+    return ['--permission-mode', 'default', '--allowedTools', *lead_safe_mcp_permission_rules()]
 
 
 def claude_prompt_refresh_args() -> list[str]:
@@ -618,22 +614,13 @@ def lead_runtime_brief() -> str:
     else:
         repair_guidance='Use stage_evolution with incident_id and verify the candidate. '
         evolution_guidance='Stage, review, validate and queue reproducible toolkit fixes for idle startup. '
-    return ('Gaston Lead runtime capabilities: mcp__gaston_verify__git_inspect and '
-            'workspace_overview are available through the project-scoped MCP. '
-            'Native shell (Bash in Claude), research, planning, plugins and connected MCP tools use provider-native permissions; '
-            'no Gaston allowlist blocks unfamiliar capabilities. Use them directly for non-coding work. '
-            'Use the scoped Git commit tool only on explicit user request; obtain specific authorization before sensitive actions. '
-            'Lead owns investigation, test setup and test code, routine local operations and small implementation fixes. Use plan_work for the entire currently authorized deliverable: narrow monitored slices, explicit dependencies and independent inspections. Do not add unrequested future milestones; extend the plan for newly authorized work. A successful plan mutation binds that plan to the current developer turn. Never delegate a whole checkpoint or analysis the Lead can perform. Use inspect_workspace_files for batched evidence and native Read/Grep for interpretation. Delegate one substantial implementation slice with concrete preflight, paths and criteria. While Builder works, complete independent Lead investigations and test setup; use lead_edit_files with current file hash and task scope (both providers), start_lead_implementation for small code changes. Do not edit overlapping Builder scope or bypass the recorded edit path via shell, plugins or subagents. After two unsuccessful correction rounds Lead must fix directly; quota/interruption is not a code failure. Record root cause and reproduction, send focused correction deltas only. Use review_work_slice for real targeted evidence, then prepare_checkpoint_acceptance for full integrated gates; do not repeat unchanged tests. '
-            'Plan integrated or unknown-scope acceptance with requires_idle_workspace=true. Standalone backend/API and web_verify gates may run alongside disjoint repositories; inspect actual read scopes and blocker results. Do not serialize independent work merely because a Builder is active. Use inspect_web_application for actual Vite UI launch and responsive screenshots even before browser specs exist; for split apps configure a project-owned gaston-web-e2e.json backend relationship and API URL contract. Visual capture does not replace formal E2E specs. Use executable, not ready, from work_plan_status. If a pending Lead item cannot run while Builder edits, defer_work_item records its blocker without completing it. After each delegation, resume or correction, finish executable independent work and directly call mcp__gaston_verify__wait_for_builder with the task ID; the wait is never refused because of other plan items. Never substitute Bash, background shell, sleep or PID polling; native MCP client background execution is different. Collect the outcome before ending the turn; if the tool errors report its actual error. Short timeout overrides are ignored; a cancelled client wait is not completion. '
-            'Use specification_files for existing large requirement documents; send full requirements without artificial truncation. Before planning or after compaction call project_roadmap_status, read developer-approved context documents at their actual project paths, and inspect recorded decisions. Project workflows and filenames are developer-defined. If context is not registered, inspect existing docs/history and ask which sources are approved; use register_project_context_sources to record them. The structured record_project_roadmap tool is optional. Never invent future work. For a fresh Lead inspect the active project state local/lead-checkpoint.json (if present), PROJECT_CONTEXT.md and outstanding task/plan records; never replay raw transcripts. '
-            'For semantic symbol discovery, dependency or cross-file reference tracing, prefer Gaston Serena when available before broad file reads; use native tools for small reads, edits or fallback. Never use Serena for edits. Batch review findings; handle editorial fixes directly. At natural checkpoint boundaries call lead_context_budget; when high preserve current intent with checkpoint_lead_context, then immediately continue the authorized plan using provider-native automatic compaction. Do not end the turn at a milestone or ask for a wake-up message. Stop only when the authorized deliverable is fully accepted, the developer explicitly pauses, or a concrete blocker cannot be safely resolved. Record an actual pause/blocker with continue_work=false and specific stop_reason; not context size. If a provider hard limit prevents compaction, report the exact limitation. Eligible rollover occurs only on next idle launch after completed or explicitly stopped work, not mid-chat. Never initiate work beyond the current developer authorization. On provider quota ask whether to schedule one-time automatic recovery; quota_recovery_decision records explicit consent and schedules a Builder-only local wakeup. Never use CronCreate or fork a Lead for recovery. Never guess a timezone or schedule without consent. '
-            'Before the FIRST Java Builder delegation in a project or after a build dependency change, use the Lead-only prepare_builder_dependencies tool on trusted Lead-visible source to check the isolated cache (offline first). If dependencies are missing, ask for explicit, project-specific developer approval before an online retry; do not delegate into an unprepared cache and rely on Lead takeover. The preflight is not acceptance and Builder must recompile its final changes. Only the Lead may call prepare_builder_dependencies again with explicit_developer_approval and the verbatim approval_quote. The Builder CLI python .agentic/builder_compile.py <project> is offline-only; never tell Builder to use --allow-network. Never infer network consent from earlier tasks. '
-            'For service-level changes, the Lead writes or configures a project-owned gaston-e2e.json and isolated test launcher with real HTTP contracts; delegate only complex implementation-dependent fixtures if genuinely necessary. Run task-linked backend and managed application API checks; finalize only when required gates pass for the current revision. Never substitute smoke fixtures or JUnit for live API evidence. Read every changed and relevant document in full, including API contracts, decision records and UML deviations, and compare with the implementation and original requirements. Resolve material code or documentation gaps in this same task before acceptance; record genuine non-blocking deferrals with reasons, owner and checkpoint; obtain approval before accepting material residual risk. Re-read corrections and record exact-path reviews with current evidence. Reuse recorded current passes. Never ask the developer for manual Git output '
-            'without attempting available tools. '
-            'Engineering quality first: prefer a robust, well-reasoned system architecture over the shortest or quickest implementation. For substantial changes, inspect module boundaries, domain models, data flow, contracts, dependencies, failure modes and integration points; compare viable approaches and document consequential tradeoffs. Respect existing project architecture and choose only complexity justified by real requirements, not decorative abstraction. Explain why and invariants near cryptography, concurrency, transactions, finance, retries and difficult algorithms; avoid comments that restate code. Before slice or final acceptance use task_code_review and record_code_review for each changed source/test, including deletion effects. Fix material findings and reread changed code; no comment-count or complexity quotas. Use code_health advisory hints when useful, no extra model or full scan by default. '
-            'Runtime recovery: native stale lock and abandoned task reconciliation run automatically; call resume_builder for an interrupted resumable task, preserving its task ID, revision and correction count. If a tool reports repair_incident, investigate it directly before blind retries, ' + repair_guidance + 'Do not delete guard files or edit task state manually; preserve unknown or active owners. ' 
-            'Continuous improvement: inspect learning_report after significant failures and acceptance; record verified reusable lessons; use code_health for concrete candidates, never automatic deletion. ' + evolution_guidance + 'Never edit live toolkit, protected recovery controller or baseline tests through shell or other tools. Keep private project context local; do not start speculative improvement jobs or extra model calls during active implementation. ' + state + '.')
-
+    return ('Gaston Lead runtime capabilities: use native Codex/Claude tools (including Bash, editors, planning, plugins and subagents) under native permissions. Gaston adds coordination, evidence and continuity, not a replacement for native tools. '
+            'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder, use native edits for small changes, tests and necessary takeover. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate overlapping paths and active verification; do not bypass provider permissions. '
+            'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While Builder runs, do independent work, then wait_for_builder; use native diagnostics when a tool fails. '
+            'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
+            'Run relevant real project tests, including service/API/DB and client effects where justified. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Use offline project dependencies; prepare_builder_dependencies when needed. Never infer network consent. Obtain explicit developer approval before external network, installs, production operations, destructive changes, commits or publication. '
+            'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '.')
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -642,17 +629,10 @@ def lead_safe_mcp_permissions() -> str:
 
 def builder_runtime_brief() -> str:
     """Both providers retain native implementation capabilities, not Lead authority."""
-    return ('You are the Gaston Builder, not the Engineering Lead. Use native tools, skills, '
-            'research, official documentation, connected MCP servers, read-only Git inspection, '
-            'dependency inspection and necessary implementation commands (such as code generation) '
-            'within the delegated task and provider-native permissions. Stay within the declared write scope, self-review actual diff, wiring, dependencies and interface/test contracts before returning. Optimize for production-quality design, correctness and maintainability, not minimum code or superficial simplicity. Examine architecture boundaries, domain models, data flow, failure handling and contractual compatibility; implement justified abstractions and explicitly report design tradeoffs. Explain non-obvious why and invariants near difficult logic, not obvious mechanics. Remove proven obsolete code in scope. For Java changes run python .agentic/builder_compile.py <project> from workspace root (offline-only, isolated shared dependency cache, compile-only). If blocked specifically by missing dependencies, report the exact blocker and wait for the Lead. Do not attempt an online fallback or pass --allow-network; only the Lead-only prepare_builder_dependencies tool can perform a one-time online dependency fetch after explicit developer approval. Do not retry cache-permission or source compilation failures. Do not run tests, '
-            'acceptance checks or autonomous repair cycles; the Lead runs tests and decides corrections. '
-            'Do not invoke other agents or the private Lead verifier to bypass this division. '
-            'Do not alter Gaston session records, hooks, credentials or permission settings. '
-            'Preserve unrelated changes; explicitly authorized Git writes and sensitive actions only. '
-            'If Gaston Serena is available, use symbol overview, exact symbol and reference retrieval for complex code; prefer native tools for simple reads and edits. Avoid repeated unchanged reads and broad outputs. '
-            'If a required operation is unavailable or needs approval, report the actual blocker to the Lead.')
-
+    return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, local commands and scoped tests under provider-native permissions. '
+            'Use the declared write scope, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
+            'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; the Lead can use prepare_builder_dependencies with explicit developer approval before any online access. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
+            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization.')
 
 def claude_builder_mcp_args():
     semantic=serena_tools.config(ROOT,'claude')
@@ -686,13 +666,13 @@ def codex_builder_env() -> dict:
 
 
 def codex_lead_permission_args(*, interactive: bool) -> list[str]:
-    """Keep direct application files read-only without filtering native tools.
+    """Interactive Lead uses native workspace writes; structured review stays read-only.
 
     Interactive Codex retains its configured native approval policy. Scripted
     reviews cannot solicit permission and must report blocked operations.
     Scoped verifier operations remain available in both modes.
     """
-    args = ['--sandbox', 'read-only']
+    args = ['--sandbox', 'workspace-write' if interactive else 'read-only']
     if not interactive:
         args += ['-c', 'approval_policy="never"']
     return args
@@ -1134,12 +1114,10 @@ def planning_prompt(task: dict) -> str:
 def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
     return (
       'You are the Builder: implement one requested scoped implementation slice. The Lead normally writes tests and sets up fixtures; only edit test files explicitly included in your write scope. '
-      'Use native tools, skills, documentation research, connected MCP servers and necessary non-test implementation commands. '
-      'The Engineering Lead owns the task outcome, review, execution of all tests, '
-      'verification, and decisions about additional corrections. '
-      'For Java changes use python .agentic/builder_compile.py <project> (offline-only compile-only). If missing dependencies block compilation, report the blocker and wait for the Lead; only the Lead may call prepare_builder_dependencies after explicit developer approval. Never pass --allow-network. Do not run test or acceptance commands (Maven tests, Playwright tests, Maestro flows, or application API checks). '
-      'Do not autonomously repair failures or invoke another agent. '
-      'When the Lead asks for a correction, implement only that specific correction delta and return. Self-review the actual diff, API/fixture formats, dependency injection and integration contracts before returning; never claim a test pass. '
+      'Use native tools, skills, documentation research, connected MCP servers, local implementation commands and focused self-tests. '
+      'The Engineering Lead owns independent review, acceptance and task outcome. '
+      'Run appropriate offline self-tests and correct implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compilation; report missing dependencies to the Lead for authorized preparation. Never enable Internet access without explicit developer approval. '
+      'For a correction, keep the original task requirements and focus on the requested defect. Report actual test results, not unexecuted checks or final acceptance. Self-review the diff, API/fixture formats, dependency injection and integration contracts before returning. '
       'Read AGENTS.md and relevant scoped docs before editing. Deliver production-quality, architecturally coherent '
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '

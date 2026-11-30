@@ -137,7 +137,7 @@ _schema('record_lead_inspection','Record independent Lead evidence (exact files,
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
 _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str},'required':['path','before_sha256'],'additionalProperties':False}
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
-_schema('lead_edit_files','Lead writes actual local test code/fixtures directly, including while Builder edits disjoint code. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production or secret writes. Changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
+_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production or secret writes. Changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
@@ -607,16 +607,11 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
     """
     prompt=_docker_approval_prompt if docker else _network_approval_prompt
     expected=prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter)
-    denied=response('blocked',reason='Explicit developer consent in ordinary language in the enrolled Lead session is required for Internet access; a fabricated quote is not authorization.',
+    denied=response('blocked',reason='A fresh scoped developer message in the enrolled Lead session is required for Internet access; a tool-supplied quote is not authorization.',
                     reason_code='DOCKER_APPROVAL_REQUIRED' if docker else 'NETWORK_APPROVAL_REQUIRED',approval_prompt=expected,
                     network_allowed=False,network_enforced=None,network_usage='not_executed',
                     network_attempted=False,**({'docker_allowed':False} if docker else {}))
-    if not isinstance(quote,str) or not quote.strip() or not LIVE_SERVER or not _authorized_delegate():
-        return denied
-    # Legacy machine scopes remain bound exactly. For natural language the
-    # enrolled Lead is responsible for interpreting explicit developer consent
-    # to this particular external action, not treating arbitrary text as consent.
-    if quote.startswith(('Approve Gaston network once:', 'Approve Gaston isolated Docker once:')) and quote!=expected:
+    if quote!=expected or not LIVE_SERVER or not _authorized_delegate():
         return denied
     try:
         from session_store import Store
@@ -625,7 +620,7 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
         if not enrolled:return denied
         sid=enrolled['id']
         actual,digest=_latest_native_approval(provider,sid)
-        if actual!=quote or not digest:return denied
+        if actual!=expected or not digest:return denied
         local=project_state(ROOT)/'local'
         grants=local/('docker-grants' if docker else 'network-grants')
         grants.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -657,7 +652,7 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:return response('blocked',reason='Backend timeout must be between 1 and 1200 seconds')
     if goal not in ('test','verify'):return response('blocked',reason='Lead test verification requires test or verify, not compile-only')
     if allow_network and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
-        return response('blocked',reason='Online dependency access requires explicit developer approval; natural language is sufficient',
+        return response('blocked',reason='Online dependency access requires explicit developer approval for this run',
                         network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
                         network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
     import backend_runner
@@ -2106,8 +2101,9 @@ def start_lead_implementation(args):
         tid=eng.new_task(item['goal'],accept=item['acceptance_criteria']);folder=eng.run_dir(tid)
         task=eng.load_json(folder/'task.json');task.update(owner='lead',work_plan_id=pid,work_item_id=iid,write_scope=item['paths']);eng.write_json(folder/'task.json',task)
         orch.put(folder/'build.json',{'status':'in_progress','changed_files':[],'questions':[],'implementation_owner':'lead'})
+        orch.snapshot_native_lead_scope(ROOT,folder)
         eng.save_state(folder,'lead_implementing',verification_owner='reviewer');orch.bind(ROOT,plan,item,tid)
-    return response('ready',task_id=tid,plan_id=pid,next_step='Lead implements the scoped files directly with lead_edit_files; then complete_lead_implementation and run verification')
+    return response('ready',task_id=tid,plan_id=pid,next_step='Use native editors or lead_edit_files in the scoped project; then complete_lead_implementation captures actual changes and run independent verification')
 
 
 def take_over_builder_task(args):
@@ -2124,10 +2120,11 @@ def take_over_builder_task(args):
     paths=orch.normalize_scope(ROOT,args.get('paths'))
     prior_scope=task.get('write_scope') or build.get('changed_files',[])
     orch.extend_task_scope(ROOT,folder.name,sorted(set(prior_scope)|set(paths)),reason)
+    orch.snapshot_native_lead_scope(ROOT,folder)
     old=orch.read_record(folder/'takeover.json')
     orch.put(folder/'takeover.json',{**old,'reason':old.get('reason') or reason,'lead_fix_reason':reason,'approved_local_fix_paths':paths,'created_at':old.get('created_at',time.time())})
     with redirect_stdout(sys.stderr):eng.save_state(folder,'lead_takeover_required',revision=state.get('revision',0),verification_owner='reviewer',reason=reason)
-    return response('ready',task_id=folder.name,next_step='Lead repairs the reported bug directly with lead_edit_files; complete and independently verify. Do not launch another Builder correction.')
+    return response('ready',task_id=folder.name,next_step='Lead repairs with native edits or lead_edit_files, then completes and independently verifies.')
 
 
 def lead_edit_files(args):
@@ -2149,15 +2146,16 @@ def complete_lead_implementation(args):
     folder=_task_folder(args.get('task_id'))
     if not folder:raise ValueError('Unknown task')
     task=orch.read_record(folder/'task.json');state=orch.read_record(folder/'state.json')
-    if state.get('stage')!='lead_implementing' or not (task.get('owner')=='lead' or state.get('takeover')):raise ValueError('Not a Lead-owned implementation or takeover')
-    if not orch.lead_paths(folder):raise ValueError('No recorded Lead edits; inspect and correct actual files first')
+    if state.get('stage') not in ('lead_implementing','lead_takeover_required') or not (task.get('owner')=='lead' or state.get('takeover') or state.get('stage')=='lead_takeover_required'):raise ValueError('Not a Lead-owned implementation or takeover')
+    orch.capture_native_lead_edits(ROOT,folder)
+    if not orch.lead_paths(folder):raise ValueError('No observed Lead edits; inspect actual scoped changes first')
     if not isinstance(args.get('summary'),str) or not args['summary'].strip():raise ValueError('Describe completed implementation and self-review')
     if any(x['task_id']==folder.name for x in orch.active_builders(ROOT)):raise ValueError('Builder still active')
     prior=orch.read_record(folder/'build.json')
     if prior.get('scope_review_required'):raise ValueError('Reconcile pending scope observations before completing implementation')
-    built=orch.merge_lead_paths(folder,{**prior,'status':'done','questions':[],'interrupted':False,'implementation_owner':'lead','summary':args['summary'],'takeover':bool(state.get('takeover'))})
+    built=orch.merge_lead_paths(folder,{**prior,'status':'done','questions':[],'interrupted':False,'implementation_owner':'lead','summary':args['summary'],'takeover':bool(state.get('takeover') or state.get('stage')=='lead_takeover_required')})
     orch.put(folder/'build.json',built)
-    with redirect_stdout(sys.stderr):eng.save_state(folder,'awaiting_lead_review',verification_owner='reviewer',revision=state.get('revision',0),takeover=bool(state.get('takeover')))
+    with redirect_stdout(sys.stderr):eng.save_state(folder,'awaiting_lead_review',verification_owner='reviewer',revision=state.get('revision',0),takeover=bool(built.get('takeover')))
     return response('ready',task_id=folder.name,next_step='Review actual changes, run required current task checks, reconcile documents and finalize; no acceptance inferred from edits')
 
 
