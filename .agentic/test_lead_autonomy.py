@@ -42,14 +42,42 @@ class NativeLeadTests(unittest.TestCase):
             self.assertIsNone(native_hooks.block_native_reviewer_tool(event,'claude'))
             with self.assertRaises(SystemExit):
                 native_hooks.block_native_reviewer_tool(event,'codex')
-            for other in (folder/'unrelated.md',memory/'settings.json',self.repo/'source.py'):
+            for other in (folder/'unrelated.md',memory/'settings.json'):
                 event['tool_input']['file_path']=str(other)
                 with self.assertRaises(SystemExit):
                     native_hooks.block_native_reviewer_tool(event,'claude')
+            event['tool_input']['file_path']=str(self.repo/'source.py')
+            self.assertIsNone(native_hooks.block_native_reviewer_tool(event,'claude'))
             event['tool_input']['file_path']=str(target)
             transcript.write_text(json.dumps({'sessionId':sid,'cwd':str(self.repo)})+'\n')
             with self.assertRaises(SystemExit):
                 native_hooks.block_native_reviewer_tool(event,'claude')
+
+    def test_native_edit_uses_provider_permission_and_tracks_actual_task_bytes(self):
+        import orchestration as orch
+        root=self.root.resolve()
+        folder=root/'.agentic/runs/lead-native-task';folder.mkdir(parents=True)
+        target=self.repo/'source.py';target.write_text('before')
+        rel=target.relative_to(self.root).as_posix()
+        orch.put(folder/'task.json',{'owner':'lead','write_scope':[rel]})
+        orch.put(folder/'state.json',{'stage':'lead_implementing'})
+        event={'tool_name':'Edit','tool_input':{'file_path':str(target)}}
+        with patch.object(native_hooks,'ROOT',root),patch.object(orch,'project_state',return_value=root/'.agentic'):
+            self.assertIsNone(native_hooks.block_native_reviewer_tool(event,'claude'))
+            self.assertEqual(orch.capture_native_lead_edits(root,folder),[])
+            target.write_text('after')
+            self.assertEqual(orch.capture_native_lead_edits(root,folder),[rel])
+            self.assertEqual(orch.lead_paths(folder),{rel})
+            self.assertEqual(orch.capture_native_lead_edits(root,folder),[])
+            with patch.object(orch,'active_builders',return_value=[{'task_id':'active-builder','scope':[rel]}]):
+                with self.assertRaises(SystemExit):native_hooks.block_native_reviewer_tool(event,'claude')
+            self.assertIsNone(native_hooks.block_native_reviewer_tool({'tool_name':'apply_patch','tool_input':{'command':'*** Begin Patch\n*** Add File: '+str(self.repo/'other.py')+'\n+x\n*** End Patch'}},'codex'))
+            with self.assertRaises(SystemExit):
+                native_hooks.block_native_reviewer_tool({'tool_name':'Edit','tool_input':{'file_path':str(root/'.agentic/config.json')}},'claude')
+
+    def test_interactive_codex_has_native_writes_but_review_is_read_only(self):
+        self.assertEqual(eng.codex_lead_permission_args(interactive=True)[:2],['--sandbox','workspace-write'])
+        self.assertEqual(eng.codex_lead_permission_args(interactive=False)[:2],['--sandbox','read-only'])
 
     def test_git_mcp_detects_unborn_nested_repo(self):
         result=lead_git.inspect(self.root)
@@ -108,8 +136,8 @@ class LauncherContractTests(unittest.TestCase):
             self.assertIn('mcp__gaston_verify__git_inspect',argv)
             self.assertNotIn('Bash(git status *)',argv)
             self.assertIn('sample-backend',argv[argv.index('--append-system-prompt')+1])
-            self.assertNotIn('Bash',argv[argv.index('--disallowedTools')+1:argv.index('--append-system-prompt')])
-            self.assertNotIn('mcp__gaston_verify__git_commit',argv[argv.index('--allowedTools')+1:argv.index('--disallowedTools')])
+            self.assertNotIn('--disallowedTools',argv)
+            self.assertNotIn('mcp__gaston_verify__git_commit',argv[argv.index('--allowedTools')+1:argv.index('--append-system-prompt')])
 
 class PromptResumeCompatibilityTests(unittest.TestCase):
     def test_supported_claude_version_refreshes_resumed_prompt(self):

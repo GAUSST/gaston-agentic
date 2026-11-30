@@ -100,9 +100,13 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600):
     root = Path(root).resolve()
     try:
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:raise ValueError('Invalid browser timeout')
+        for label,value in (('test filter',test_filter),('Playwright project',browser_project)):
+            if value is not None and (not isinstance(value,str) or not value.strip() or len(value)>1000 or value.startswith('-') or any(ord(c)<32 for c in value)):
+                raise ValueError('Invalid '+label)
         folder = _project(root, project)
         configs = [folder/name for name in workspace_checks.CONFIGS if (folder/name).is_file()]
         runner = folder/'node_modules/@playwright/test/cli.js'
@@ -136,7 +140,9 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             else:env['PLAYWRIGHT_BASE_URL']=url
         argv=[node,str(runner),'test','--config',str(config)]
         if visible:argv.append('--headed')
-        result = execute(argv,cwd=folder,env=env,timeout=600)
+        if browser_project is not None:argv.extend(['--project',browser_project])
+        if test_filter is not None:argv.append(test_filter)
+        result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
         return {'status':'pass' if result.get('exit_code')==0 else 'blocked' if result.get('exit_code') is None else 'fail',
                 'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url}
     # Prefer Playwright's own lifecycle for a self-contained test config.

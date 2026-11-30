@@ -122,7 +122,7 @@ def process(task_id):
                      + 'Task ID: '+task_id+'\nOriginal complete task: '+str((rd/'task.json').relative_to(eng.ROOT))
                      + '\nPrior structured implementation result: '+str((rd/'build.json').relative_to(eng.ROOT))
                      + '\nRead the task/specification snapshots when needed to preserve all original requirements. '
-                       'Only make the edits requested by the Lead. For Java changes run the compile-only helper; do not run tests or start additional repair work. '
+                       'Stay within the requested task and write scope. Run appropriate offline self-tests and fix discovered implementation defects before handoff. Independent acceptance belongs to the Lead. '
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
                      + '\nPreviously changed paths: '+json.dumps(prior_paths,ensure_ascii=False)
@@ -168,14 +168,10 @@ def process(task_id):
             built['compile_preflight']=checks
             blockers=builder_compile.blocking_receipts(checks)
             if blockers:
-                by_project={item['project']:item for item in checks}
-                detail=', '.join(
-                    f"{x['project']} ({x['status']}; "
-                    f"reason={by_project.get(x['project'],{}).get('reason_code') or by_project.get(x['project'],{}).get('reason') or 'not_run'})"
-                    for x in blockers)
-                built.update(status='blocked',questions=[
-                    'Compile preflight requires a fresh pass; blocked receipts: '+detail+'. '
-                    'Inspect compile_preflight diagnostics. A later Lead test does not retroactively change the Builder receipt.'])
+                # Optional compile helper receipts are diagnostic, not the only
+                # valid proof of compilation. The independent Lead must still
+                # execute real current tests before accepting the implementation.
+                built['compile_preflight_advisory']=blockers
     observation=orch.scope_observation(eng.ROOT,rd,prior_files,after,scope,outside)
     if observation['pending_paths']:
         prior_questions=list(built.get('questions') or [])

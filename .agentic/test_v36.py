@@ -73,6 +73,29 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(orch.read_record(f/'state.json')['stage'],'slice_reviewed');self.assertFalse(review['release_verified'])
         self.assertEqual(self.delegate(pid,'later')['status'],'queued')
 
+    def test_native_backend_evidence_links_current_task_without_fake_full_coverage(self):
+        import network_isolation
+        tid=self.delegate()['task_id'];folder=self.finish_worker(tid)
+        evidence={'status':'pass','project':'backend','native_tests':True,'tests':2,
+                  'network_allowed':False,'network_enforced':True}
+        args={'project':'backend','argv':['./gradlew','test'],'reports':['build/test-results/test/*.xml'],'task_id':tid}
+        with patch.object(network_isolation,'run_worker',return_value=evidence) as run:
+            result=self.call('run_native_project_tests',**args)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertEqual(audit.current(folder)[-1]['parameters']['test_filter'],'native-focused')
+            self.assertEqual(self.call('run_native_project_tests',**args,kind='web_verify')['status'],'blocked')
+            self.assertEqual(self.call('run_native_project_tests',**args,full_suite=True,test_filter='Focused')['status'],'blocked')
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(self.call('run_native_project_tests',**args,full_suite=True)['status'],'pass')
+            self.assertIsNone(audit.current(folder)[-1]['parameters']['test_filter'])
+        with patch.object(network_isolation,'run_worker',return_value={**evidence,'network_enforced':False}):
+            self.assertEqual(self.call('run_native_project_tests',**args)['status'],'blocked')
+        def changed(*a,**kw):
+            self.write(self.source,'class IdentityService { int changed; }')
+            return evidence
+        with patch.object(network_isolation,'run_worker',side_effect=changed):
+            self.assertEqual(self.call('run_native_project_tests',**args)['status'],'blocked')
+
     def test_idle_gate_is_dependency_ready_but_not_executable(self):
         gate={**self.item('lead-driver-api','lead'),'requires_idle_workspace':True}
         pid=self.plan(self.item('admin','builder',self.source),gate)
@@ -136,11 +159,13 @@ class CoordinationTests(unittest.TestCase):
         tid=self.delegate()['task_id'];f=self.finish_worker(tid);self.assertEqual(self.correction(tid)['correction_round'],1)
         self.finish_worker(tid);self.assertEqual(self.correction(tid)['correction_round'],2)
         self.finish_worker(tid);self.record_backend(f);self.assertEqual(len(audit.current(f)),1)
-        third=self.correction(tid);self.assertEqual(third['status'],'lead_takeover_required',third);self.assertEqual(self.launch.call_count,3)
+        third=self.correction(tid);self.assertEqual(third['status'],'queued',third);self.assertEqual(third['correction_round'],3);self.assertEqual(self.launch.call_count,4)
+        self.finish_worker(tid)
+        self.assertEqual(self.call('take_over_builder_task',task_id=tid,reason='Inspected third correction; direct repair is now most efficient',paths=[self.source])['status'],'ready')
         p=self.root/self.source;edit=self.call('lead_edit_files',task_id=tid,purpose='implementation',edits=[{'path':self.source,'before_sha256':orch.digest(p),'content':'class IdentityService { int fixed = 1; }'}]);self.assertEqual(edit['status'],'pass',edit)
         self.assertEqual(audit.current(f),[]);self.assertEqual(self.correction(tid)['status'],'blocked')
         self.assertEqual(self.call('complete_lead_implementation',task_id=tid,summary='Fixed branch directly')['status'],'ready');self.assertEqual(orch.read_record(f/'build.json')['implementation_owner'],'lead')
-        self.assertEqual(self.launch.call_count,3)
+        self.assertEqual(self.launch.call_count,4)
 
     def test_quota_is_not_correction(self):
         tid=self.delegate()['task_id'];f=self.finish_worker(tid,stage='blocked',blocker='provider_quota')

@@ -198,7 +198,7 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             continue
         if gate.startswith('api_integration') and plan.get('managed_api_gates') and gate in plan['managed_api_gates'] and e.get('result')=='pass' and not (e.get('evidence') or {}).get('managed_application'):
             continue
-        if gate in plan.get('full_backend_gates',[]) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
+        if (gate in plan.get('full_backend_gates',[]) or gate.startswith('web_e2e')) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
             continue
         latest[gate]=e.get('result')
     unexecuted=sorted(name for name in planned if latest.get(name)!='pass')

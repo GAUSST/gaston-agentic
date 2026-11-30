@@ -42,7 +42,7 @@ That command is **illustrative**; do not enable it unless the actual backend sup
 
 Maven and Gradle dependency resolution for \`run_backend_tests\`, task-linked backend checks and managed API startup is **offline by default** (\`-o\` / \`--offline\`). Inherited HTTP proxy settings are removed for these offline dependency runs. If the wrapper distribution or a required dependency is missing from the local cache, the check is BLOCKED; it must not silently download anything.
 
-An online dependency-resolution run requires all three fields on that specific call: \`allow_network=true\`, \`explicit_developer_approval=true\`, and a verbatim \`approval_quote\` from the developer. A generic request to update Gaston, run tests, or prepare a release is not network approval. \`network_allowed\` records permission; \`network_usage\` records only dependency-manager activity visible in its output (\`download_observed\`, \`request_observed\`, \`not_used_by_build_tool\`, or \`unknown\`). \`network_attempted\` is true, false or null based on that same evidence; null means unobserved. \`unknown\` is not evidence that no network was used.
+An online dependency-resolution run requires `allow_network=true`, `explicit_developer_approval=true` and the genuine verbatim developer `approval_quote`. Use `request_network_approval` to register intended online checks and present its generated scope question verbatim. The developer may explicitly approve in ordinary language; the Lead interprets intent and never treats refusal, ambiguity or unrelated requests as consent. Necessary retries within those exact scopes and current reply are covered. New scopes or a new user turn need renewed consent. Legacy exact single-check consent is supported. `network_allowed` records permission; `network_usage` and `network_attempted` describe observed dependency-manager activity, not proof of all process network activity.
 
 Offline managed backend/API/browser checks on Linux additionally require a private network/PID namespace and socket restrictions. Direct IP egress and host Unix sockets (including Docker) are blocked; loopback is available. This is not a filesystem sandbox. Other operating systems fail closed when native isolation is required. Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
 
@@ -52,7 +52,7 @@ Record exact commands, exit codes and short results. State whether tests used mo
 
 ## Playwright and backend limitations
 
-The Lead's project-scoped read-only source hooks permit Playwright MCP browser navigation/click tools, but **browser actions can still modify the sandbox web app's data**. Do not point them at production or perform transactions without explicit developer authorization. Independent scripted source review can run without a browser; missing browser checks must be disclosed.
+The Lead's native tools include Playwright MCP browser navigation/click tools, but **browser actions can still modify the sandbox web app's data**. Do not point them at production or perform transactions without explicit developer authorization. Independent scripted source review can run without a browser; missing browser checks must be disclosed.
 
 For Java projects, `mvn verify` or `gradle check` is a baseline, **not** proof of PostgreSQL, API, security or performance test coverage. Connect each required gate to an existing executable test command, preferably tests using disposable PostgreSQL, then verify actual logs and exit codes.
 
@@ -112,15 +112,12 @@ The runner selects an installed compatible JDK, runs Maven `test-compile spring-
 Linux Docker Engine 28+ supports the scoped Docker gateway for existing
 Testcontainers PostgreSQL, SMTP and other cached disposable TCP services.
 Request `allow_docker=true` on `run_backend_tests`, `run_project_web_tests`
-or task-linked backend, API or browser verification. First the Lead calls
-`request_docker_approval` with all exact intended checks, displays the returned
-human-readable list verbatim, and asks the developer for one reply: yes or
-approve all (no declines). This records a session-bound immutable batch
-before the reply. Each listed check is authorized once; unlisted projects,
-tasks, goals and selectors are denied. A later user message or an expired
-request requires a new batch. No Internet permission is included. The
-legacy exact single-check approval remains compatible; it is not the
-normal interaction. Maven/Gradle stays offline.
+or task-linked backend, API or browser verification. An enrolled Lead may use
+this constrained local capability directly for authorized project development,
+including retries and other relevant tests. No separate Docker approval or
+machine-formatted sentence is required. The gateway still denies image pulls,
+raw daemon access and Internet egress. Internet permission is independent.
+Maven/Gradle stays offline.
 
 Use a local Docker Unix socket and already cached test images plus
 `python:3.12-alpine` (the trusted relay). Prepare missing images separately
@@ -133,7 +130,7 @@ The broker owns cleanup; Testcontainers Ryuk and startup probes are disabled
 only for this scoped run. Only random TCP ports are supported; noninteractive, nonprivileged exec is scoped to owned containers. Archive, custom networks and mounts remain unsupported and block. Use trusted cached
 images; not a general malicious-code or filesystem sandbox. Results record
 Docker permission, immutable image IDs and cleanup separately. Docker-backed
-results are not reused across tasks. A batch grants each listed run once, not future retries or additional checks.
+results are not reused across tasks. Relevant local retries require no separate consent.
 
 Do not combine this mode with `gaston-postgres.json` or online approval.
 Windows/macOS still fail closed when native isolation is unavailable.
@@ -177,7 +174,7 @@ The result reports the real PostgreSQL version, fresh fixture and cleanup;
 A Docker availability check only identifies a possible prerequisite. During interactive setup, Gaston offers approved package installation for missing `psql` and other host tools on supported systems. It does not install a host PostgreSQL server. A separately approved disposable `docker.io/library/postgres:16` smoke check starts a container without exposed ports or app data, waits for PostgreSQL, executes `SELECT 1`, and verifies cleanup. Cached success is identified by the local daemon and image ID and is historical evidence only. This smoke test does not prove application integration coverage. Use the project's real disposable PostgreSQL tests for migrations, constraints, transactional invariants and persisted-state assertions before fixture teardown. `workspace_database` provides bounded read-only `psql` diagnostics on an explicitly configured local development/test connection; opt-in synthetic data actions include row count, duplicate groups and a small projected sample. It does not automatically attach to arbitrary Testcontainers instances. The graphical pgAdmin client is not needed. See `docs/LEAD_WORKSPACE_OPERATIONS.md` for setup and boundaries.
 
 
-**Builder compile-only preflight:** The active Builder uses `python3 .agentic/builder_compile.py <project>` inside its native sandbox; this CLI is offline-only. It runs Maven `test-compile` or Gradle `testClasses` against the isolated project dependency cache. Maven uses the executable project wrapper when present. If offline resolution is blocked specifically by missing dependencies or an uncached Maven/Gradle Wrapper distribution, the helper reports the blocker without allowing an implicit wrapper download. Only the Lead-only `prepare_builder_dependencies` tool can authorize one online fallback, and only after explicit, project-specific developer approval with a verbatim approval quote. The tool retries offline first and attempts online once. It does not retry cache-permission or source-compilation failures, and provider sandbox/network policy still applies. Attempt-specific receipts distinguish permission from observed dependency-manager activity; `unknown` does not mean no network was used. This does not execute tests or replace independent Lead acceptance; project build plugins and test code are not OS-network-isolated.
+**Optional Builder compile preflight:** `python3 .agentic/builder_compile.py <project>` records an offline compile-only receipt. Builders may also run native scoped offline self-tests and repair defects; Lead independently verifies actual behavior. Missing dependencies are diagnosed rather than bypassing provider/network restrictions. Only the Lead can authorize online dependency preparation after genuine developer consent. A preflight receipt is not a functional test pass.
 
 
 ## Compact acceptance and evidence reuse
@@ -185,3 +182,7 @@ A Docker availability check only identifies a possible prerequisite. During inte
 `run_task_acceptance_check` returns compact backend summaries, not raw Maven console output. Full backend output is kept in ignored, access-restricted `.agentic/local/backend-logs/` files. `acceptance_evidence_detail(task_id, check_id, include_logs=true)` returns a bounded diagnostic excerpt on explicit request. A failed check never becomes a pass by hiding its logs.
 
 Changed existing JUnit test classes can supply an exact selector for planned slice checks, with a conservative maximum of eight classes. No test-class guess is inferred from production code. Checks remain full when the selector cannot be established. Evidence is shared across tasks only for real passing backend runs with an identical committed/uncommitted workspace, project, test selector, and available toolchain/environment signature within 30 minutes; source task/check provenance is retained. Missing Git, environment or executed-test proof disables cross-task caching. Full integrated checkpoint backend checks and managed live HTTP checks are always fresh, even if earlier slices passed. Tool-result size and elapsed time telemetry is recorded without storing prompt arguments or source text.
+
+Focused browser checks can use `test_filter` and `browser_project` in `run_project_web_tests`; task-linked browser checks support `test_filter`. Backend and browser test timeouts are configurable up to 1200 seconds. Focused browser evidence does not satisfy a full-suite gate.
+
+`run_native_project_tests` is an optional Lead tool for existing trusted native test commands (for example pytest or Gradle with JUnit XML output). Pass project-relative report paths/patterns; zero exit without fresh executed cases is not a pass. The tool is not preapproved by Gaston, and uses the same Linux offline isolation and optional scoped cached Docker. Task linkage is supported for backend evidence; web unit commands are standalone diagnostics and cannot replace the aggregate local-checks gate. Managed API/browser/mobile gates remain independent. Confirm full-suite coverage before setting `full_suite=true`. The runner does not inherit production credentials or provider tokens, but is not a filesystem sandbox.
