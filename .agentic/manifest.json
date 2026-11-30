@@ -138,7 +138,7 @@
     ".agentic/test_work_plan_supersession.py": "269a864cd7b33ace7b2f1aa723a690cb84c78e59c1a05bf67d0109d40df47c34",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
     ".agentic/network_isolation.py": "70a40feb729a9b9dcc327dffc5ddcb0f9f3da5593d1a95fb971a444339fcedb8",
-    ".agentic/test_network_isolation.py": "9e6b5ec867d055c0ead52db509323106636fdb74018ba3e81a4c711ac2619e73",
+    ".agentic/test_network_isolation.py": "e74bc1148807dcca0002e7ba58b2b851e6dddddfacffae7580f6409820567bf8",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "89525d80c879291b29956b1ca006d9748edfb9ae70ca1ad9857a58e5a8e8f4a4",
     ".agentic/docker_gateway.py": "754be380409df0c6aa4e16a7e354301d49f1c88bafb694d59d68d116c5b1cd5c",
