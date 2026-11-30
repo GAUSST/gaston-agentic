@@ -435,12 +435,46 @@ class PortHandler(socketserver.BaseRequestHandler):
         except (OSError,GatewayError,ValueError):return
 
 @contextmanager
-def session():
+def session(directory_parent=None):
     docker=local_socket()
-    with tempfile.TemporaryDirectory(prefix='gaston-dk-') as directory:
+    if directory_parent is None:
+        context=tempfile.TemporaryDirectory(prefix='gaston-dk-')
+    else:
+        parent=Path(directory_parent)
+        if parent.is_symlink() or not parent.is_dir():
+            raise GatewayError('Project-local Docker relay directory is unavailable')
+        context=tempfile.TemporaryDirectory(prefix='gaston-dk-',dir=parent)
+    with context as directory:
         broker=Broker(docker,directory)
         try:broker.start();yield broker
         finally:broker.cleanup()
+
+def unix_proxy(path, *, stop_event=None):
+    """Expose only the scoped gateway at the conventional in-namespace Docker socket path."""
+    path=Path(path)
+    if os.path.lexists(path):
+        raise GatewayError('Private Docker socket path already exists')
+    path.parent.mkdir(parents=True,exist_ok=True)
+    class Proxy(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with socket.create_connection((HOST,API_PORT),timeout=10) as remote:
+                    pipe(self.request,remote)
+            except OSError:
+                pass
+    server=UnixServer(str(path),Proxy)
+    server.timeout=.1
+    os.chmod(path,0o600)
+    try:
+        if stop_event is None:
+            server.serve_forever(poll_interval=.05)
+        else:
+            while not stop_event.is_set():
+                server.handle_request()
+    finally:
+        server.server_close()
+        path.unlink(missing_ok=True)
+
 
 def relay(directory):
     directory=Path(directory)
@@ -498,4 +532,5 @@ def relay(directory):
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--relay':relay(sys.argv[2])
+    elif len(sys.argv)==3 and sys.argv[1]=='--unix-proxy':unix_proxy(sys.argv[2])
     else:raise SystemExit('Not a standalone Docker command')

@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Pin the supported stable macOS image; macos-latest (macOS 26 ARM64) is experiencing runner-acquisition queue delays.
+        os: [ubuntu-24.04, macos-15, windows-latest]
         python-version: ['3.10', '3.11', '3.13']
     steps:
       - uses: actions/checkout@v5

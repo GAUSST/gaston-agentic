@@ -124,7 +124,7 @@ subprocess.run([sys.executable, '-I', '-c', source, *args], check=True, timeout=
 
 
 class PublicWorkerTests(unittest.TestCase):
-    def fixture(self, root, address, port):
+    def fixture(self, root, address, port, host_socket_path):
         project = root / 'backend'
         project.mkdir()
         (project / 'pom.xml').write_text('<project/>')
@@ -143,7 +143,8 @@ class PublicWorkerTests(unittest.TestCase):
             binary.write_text('#!/bin/sh\necho javac 25\n')
             binary.chmod(0o755)
         probe = """
-import socket
+import socket, tempfile
+from pathlib import Path
 def probe():
     try:
         conn = socket.create_connection(ENDPOINT, timeout=2)
@@ -152,14 +153,25 @@ def probe():
     else:
         conn.close()
         raise AssertionError('External IP connection escaped')
+    host_socket = Path(HOST_SOCKET)
+    if host_socket.is_socket():
+        raise AssertionError('Host pathname Unix socket remained visible')
     try:
-        conn = socket.socket(socket.AF_UNIX)
-    except PermissionError:
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.connect(str(host_socket))
+    except OSError:
         pass
     else:
-        conn.close()
-        raise AssertionError('Host Unix socket creation escaped')
-""".replace('ENDPOINT', repr((address, port)))
+        raise AssertionError('Host pathname Unix socket remained reachable')
+    with tempfile.TemporaryDirectory(prefix='gaston-private-', dir='/tmp') as temp:
+        path = str(Path(temp)/'worker.sock')
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(path); server.listen()
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect(path)
+                peer, _ = server.accept()
+                peer.close()
+""".replace('ENDPOINT', repr((address, port))).replace('HOST_SOCKET', repr(str(host_socket_path)))
         wrapper = project / 'mvnw'
         wrapper.write_text('#!' + sys.executable + '\n' + probe + """
 import json, os, subprocess, sys
@@ -209,7 +221,7 @@ Path('driver-ran').write_text('yes')
         import managed_backend
         address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
                        if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener, socket.socket(socket.AF_UNIX) as host_unix:
             listener.bind((address, 0))
             listener.listen()
             port = listener.getsockname()[1]
@@ -218,7 +230,9 @@ Path('driver-ran').write_text('yes')
             peer, _ = listener.accept()
             peer.close()
             root = Path(tmp)
-            project, jdk = self.fixture(root, address, port)
+            host_socket_path = root/'host.sock'
+            host_unix.bind(str(host_socket_path)); host_unix.listen()
+            project, jdk = self.fixture(root, address, port, host_socket_path)
             with patch.dict(os.environ, {'JAVA_HOME': str(jdk), 'GASTON_ENGINE_MODE': 'legacy'}):
                 backend = backend_runner.run(root, 'backend', timeout=30)
                 self.assertEqual(backend['status'], 'pass', backend)
@@ -244,12 +258,14 @@ Path('driver-ran').write_text('yes')
         self.assertIsNotNone(shutil.which('node'), 'CI fixture requires Node')
         address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
                        if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener, socket.socket(socket.AF_UNIX) as host_unix:
             listener.bind((address, 0))
             listener.listen()
             port = listener.getsockname()[1]
             root = Path(tmp)
-            backend, jdk = self.fixture(root, address, port)
+            host_socket_path = root/'host.sock'
+            host_unix.bind(str(host_socket_path)); host_unix.listen()
+            backend, jdk = self.fixture(root, address, port, host_socket_path)
             front = root / 'admin'
             (front / 'node_modules/@playwright/test').mkdir(parents=True)
             (front / 'e2e').mkdir()
@@ -326,25 +342,116 @@ class NativeProjectTestEvidence(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform=='linux','Linux namespace worker')
     def test_real_native_command_returns_fresh_test_evidence_in_isolation(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
+            host_socket_path=folder/'host.sock';host_unix.bind(str(host_socket_path));host_unix.listen()
             script=folder/'project_test.py'
-            script.write_text("""import socket, unittest
+            script.write_text("""import socket, tempfile, unittest
 from pathlib import Path
 class ProjectTest(unittest.TestCase):
     def test_actual_behavior(self):
         self.assertEqual(sum([1,2]),3)
-        with self.assertRaises(PermissionError):socket.socket(socket.AF_UNIX)
+        self.assertFalse(Path(HOST_SOCKET).is_socket())
+        with socket.socket(socket.AF_UNIX) as client:
+            with self.assertRaises(OSError):client.connect(HOST_SOCKET)
+        with tempfile.TemporaryDirectory(prefix='private-',dir='/tmp') as temp:
+            path=str(Path(temp)/'worker.sock')
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(path);server.listen()
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(path);peer,_=server.accept();peer.close()
 result=unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(ProjectTest))
 assert result.wasSuccessful()
-Path('report.xml').write_text('<testsuite><testcase name="test_actual_behavior"/></testsuite>')
-""")
+Path('report.xml').write_text('<testsuite tests="1"><testcase name="test_actual_behavior"/></testsuite>')
+""".replace('HOST_SOCKET',repr(str(host_socket_path))))
             result=network_isolation.run_worker('native_tests',root,'project',
                 options={'argv':[sys.executable,str(script)],'reports':['report.xml'],'timeout_seconds':20},timeout=40)
             self.assertEqual(result['status'],'pass',result)
             self.assertEqual(result['tests'],1)
             self.assertTrue(result['network_enforced'])
             self.assertFalse(result['network_allowed'])
+
+    @unittest.skipUnless(sys.platform=='linux' and shutil.which('java') and shutil.which('javac'),
+                         'Linux worker with a JDK is required for the JVM Attach API regression')
+    def test_jvm_attach_works_with_private_unix_sockets_and_host_sockets_stay_hidden(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as host_project, \
+             socket.socket(socket.AF_UNIX) as host_tmp, socket.socket(socket.AF_UNIX) as host_abstract:
+            root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
+            project_socket=folder/'host.sock'
+            host_project.bind(str(project_socket));host_project.listen()
+            tmp_socket=Path(tempfile.gettempdir())/('gaston-host-'+uuid.uuid4().hex+'.sock')
+            host_tmp.bind(str(tmp_socket));host_tmp.listen()
+            abstract_name='gaston-host-'+uuid.uuid4().hex
+            host_abstract.bind('\0'+abstract_name);host_abstract.listen()
+            (folder/'AttachTarget.java').write_text('''public class AttachTarget {
+                public static void main(String[] args) throws Exception {
+                    System.out.println(ProcessHandle.current().pid());
+                    System.out.flush();
+                    Thread.sleep(30000);
+                }
+            }''')
+            (folder/'AttachClient.java').write_text('''import com.sun.tools.attach.VirtualMachine;
+                public class AttachClient {
+                    public static void main(String[] args) throws Exception {
+                        VirtualMachine vm=VirtualMachine.attach(args[0]);
+                        vm.detach();
+                        System.out.println("ATTACH_OK");
+                    }
+                }''')
+            java=shutil.which('java');javac=shutil.which('javac')
+            compile_result=subprocess.run([javac,'--add-modules','jdk.attach',
+                str(folder/'AttachTarget.java'),str(folder/'AttachClient.java')],
+                capture_output=True,text=True,timeout=60)
+            self.assertEqual(compile_result.returncode,0,compile_result.stderr)
+            script=folder/'attach_probe.py'
+            script.write_text('''import pathlib, socket, subprocess, sys, tempfile
+project_socket, tmp_socket, abstract_name, java = sys.argv[1:]
+for host_path in (project_socket, tmp_socket):
+    if pathlib.Path(host_path).is_socket():
+        raise AssertionError("Host pathname socket is visible")
+    with socket.socket(socket.AF_UNIX) as client:
+        try: client.connect(host_path)
+        except OSError: pass
+        else: raise AssertionError("Host pathname socket is reachable")
+with socket.socket(socket.AF_UNIX) as client:
+    try: client.connect("\\0"+abstract_name)
+    except OSError: pass
+    else: raise AssertionError("Host abstract socket is reachable")
+with tempfile.TemporaryDirectory(prefix="worker-local-",dir="/tmp") as temp:
+    path=str(pathlib.Path(temp)/"local.sock")
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(path);server.listen()
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(path);peer,_=server.accept();peer.close()
+target=subprocess.Popen([java,"-XX:+StartAttachListener","-cp",str(pathlib.Path.cwd()),"AttachTarget"],
+                        stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+try:
+    pid=target.stdout.readline().strip()
+    if not pid: raise AssertionError("Target JVM did not start its attach listener")
+    result=subprocess.run([java,"--add-modules","jdk.attach","-cp",str(pathlib.Path.cwd()),"AttachClient",pid],
+                          capture_output=True,text=True,timeout=15)
+    if result.returncode or "ATTACH_OK" not in result.stdout:
+        raise AssertionError("JVM Attach API failed: "+result.stderr[-2000:])
+finally:
+    target.terminate()
+    try: target.wait(timeout=5)
+    except subprocess.TimeoutExpired: target.kill();target.wait()
+pathlib.Path("report.xml").write_text('<testsuite tests="1"><testcase name="jvm_attach"/></testsuite>')
+''')
+            result=network_isolation.run_worker('native_tests',root,'project',
+                options={'argv':[sys.executable,str(script),str(project_socket),str(tmp_socket),abstract_name,java],
+                         'reports':['report.xml'],'timeout_seconds':30},timeout=60)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertTrue(result['network_enforced'])
+            self.assertFalse(result['network_allowed'])
+            for listener,path in ((host_project,str(project_socket)),(host_tmp,str(tmp_socket))):
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(path)
+                    peer,_=listener.accept();peer.close()
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect('\0'+abstract_name)
+                peer,_=host_abstract.accept();peer.close()
 
 if __name__ == '__main__':
     unittest.main()

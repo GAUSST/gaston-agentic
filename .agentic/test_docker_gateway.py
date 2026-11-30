@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import docker_gateway as dg
@@ -96,9 +97,10 @@ class RealDockerTests(unittest.TestCase):
         psql='/usr/lib/postgresql/16/bin/psql'
         self.assertTrue(Path(psql).is_file())
         address=next(a for a in subprocess.check_output(['hostname','-I'],text=True).split() if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host:
+        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host,socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp);backend=root/'backend';backend.mkdir()
             host.bind((address,0));host.listen();endpoint=host.getsockname()
+            host_socket=backend/'host.sock';host_unix.bind(str(host_socket));host_unix.listen()
             (backend/'pom.xml').write_text('<project/>')
             props=backend/'.mvn/wrapper/maven-wrapper.properties';props.parent.mkdir(parents=True)
             props.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip')
@@ -113,7 +115,16 @@ class RealDockerTests(unittest.TestCase):
             (backend/'gaston-e2e.json').write_text(json.dumps({'main_class':'example.Launcher','suite':'src/test/http.json','readiness_path':'/health'}))
             wrapper=backend/'mvnw'
             wrapper.write_text('#!'+sys.executable+'\n'+'''
-import http.client,json,os,socket,smtplib,subprocess,sys,time
+import http.client,json,os,socket,smtplib,subprocess,sys,time,stat
+with socket.socket(socket.AF_UNIX) as docker_socket:
+    docker_socket.connect('/var/run/docker.sock')
+    docker_socket.sendall(b'GET /_ping HTTP/1.1\\r\\nHost: docker\\r\\nConnection: close\\r\\n\\r\\n')
+    docker_reply=b''
+    while True:
+        chunk=docker_socket.recv(4096)
+        if not chunk:break
+        docker_reply+=chunk
+    assert b'200 OK' in docker_reply and b'OK' in docker_reply
 from urllib.parse import urlparse
 from http.server import BaseHTTPRequestHandler,HTTPServer
 assert '-o' in sys.argv
@@ -132,9 +143,15 @@ def create(image,port,env):
     return int(inspect['NetworkSettings']['Ports'][str(port)+'/tcp'][0]['HostPort'])
 api('POST','/images/create?fromImage=example.invalid/forbidden',expected=403)
 api('POST','/containers/create',{'Image':'postgres:16-alpine','HostConfig':{'Privileged':True}},403)
-try:socket.socket(socket.AF_UNIX)
-except PermissionError:pass
-else:raise AssertionError('host Unix socket allowed')
+assert not stat.S_ISSOCK(os.lstat(HOST_SOCKET).st_mode)
+try:
+    socket.socket(socket.AF_UNIX).connect(HOST_SOCKET)
+except OSError:pass
+else:raise AssertionError('host pathname Unix socket allowed')
+path='/tmp/gaston-private-probe-'+str(os.getpid())+'.sock'
+server=socket.socket(socket.AF_UNIX);server.bind(path);server.listen()
+client=socket.socket(socket.AF_UNIX);client.connect(path);peer,_=server.accept()
+peer.close();client.close();server.close();os.unlink(path)
 try:socket.create_connection(ENDPOINT,timeout=1)
 except OSError:pass
 else:raise AssertionError('direct egress allowed')
@@ -171,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         body=json.dumps({'rows':int(sql('SELECT count(*) FROM events')),'email':True}).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)
 HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),Handler).serve_forever()
-'''.replace('ENDPOINT',repr(endpoint)).replace('PSQL',repr(psql)).replace('PROBE',repr('import socket,sys\ntry: socket.create_connection('+repr(endpoint)+',timeout=1)\nexcept OSError: sys.exit(0)\nsys.exit(9)')))
+'''.replace('ENDPOINT',repr(endpoint)).replace('HOST_SOCKET',repr(str(host_socket))).replace('PSQL',repr(psql)).replace('PROBE',repr('import socket,sys\ntry: socket.create_connection('+repr(endpoint)+',timeout=1)\nexcept OSError: sys.exit(0)\nsys.exit(9)')))
             wrapper.chmod(0o755)
             front=root/'admin';front.mkdir();(front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
@@ -257,8 +274,62 @@ def prepare_java(root):
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
     cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
-    subprocess.run(['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),'-Dtest=CacheWarmupTest','test'],
-                   cwd=project,check=True,timeout=300)
+    command=['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),
+             '-Dmaven.wagon.http.retryHandler.count=8','-Dtest=CacheWarmupTest','test']
+    for attempt in range(4):
+        try:
+            subprocess.run(command,cwd=project,check=True,timeout=600)
+            break
+        except subprocess.CalledProcessError:
+            if attempt==3:
+                raise
+            # Maven Central occasionally returns HTTP 429 during hosted CI.
+            # Keep the partial local repository and retry with increasing backoff.
+            time.sleep(30*(attempt+1))
+
+
+class UnixProxyTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='linux','Linux Unix-domain socket proxy')
+    def test_private_docker_socket_proxies_only_to_scoped_gateway(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as upstream:
+            upstream.bind(('127.0.0.1',0));upstream.listen()
+            path=Path(tmp)/'docker.sock'
+            stop=threading.Event()
+            with patch.object(dg,'HOST','127.0.0.1'), \
+                 patch.object(dg,'API_PORT',upstream.getsockname()[1]):
+                thread=threading.Thread(target=dg.unix_proxy,args=(path,),
+                                        kwargs={'stop_event':stop},daemon=True)
+                thread.start()
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline and not path.is_socket():
+                    time.sleep(.02)
+                self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
+                self.assertEqual(path.stat().st_mode & 0o777,0o600)
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(str(path));client.sendall(b'ping')
+                    remote,_=upstream.accept()
+                    self.assertEqual(remote.recv(4),b'ping')
+                    remote.sendall(b'pong')
+                    self.assertEqual(client.recv(4),b'pong')
+                    remote.close()
+                stop.set();thread.join(2)
+                self.assertFalse(thread.is_alive())
+                self.assertFalse(path.exists())
+
+
+class PrepareJavaRetryTests(unittest.TestCase):
+    def test_prepare_java_retries_transient_maven_repository_failure(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(subprocess,'run',side_effect=[
+                 subprocess.CalledProcessError(1,['mvn']),
+                 subprocess.CalledProcessError(1,['mvn']),None]) as run, \
+             patch('time.sleep') as sleep:
+            prepare_java(tmp)
+        self.assertEqual(run.call_count,3)
+        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=8' in c.args[0]
+                            for c in run.call_args_list))
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])
 
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Testcontainers hosted CI fixture')
