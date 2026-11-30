@@ -337,7 +337,7 @@ def select_item(root, key, name, owner, kind):
 
 
 def supersede_work_item(root,key,name,replacement_name,reason):
-    """Retire one unstarted plan item in favour of an explicit replacement."""
+    """Retire an unstarted or stopped unaccepted item in favour of a replacement."""
     plan=get_plan(root,key)
     if plan.get('checkpoint_task_id'):
         checkpoint=read_record(project_state(root)/'runs'/plan['checkpoint_task_id']/'state.json')
@@ -348,8 +348,24 @@ def supersede_work_item(root,key,name,replacement_name,reason):
     if not item or not replacement:raise ValueError('Both original and replacement work items must exist in this plan')
     if name==replacement_name:raise ValueError('A work item cannot supersede itself')
     if item.get('superseded_by'):raise ValueError('Work item is already superseded')
-    if item.get('task_id') or item_status(root,item)!='pending':
-        raise ValueError('Only an unstarted pending work item can be superseded; preserve started task history')
+    retired_folder=None;retired_state=None
+    if item.get('task_id'):
+        retired_folder=project_state(root)/'runs'/item['task_id']
+        retired_state=read_record(retired_folder/'state.json')
+        if not retired_state or retired_folder.is_symlink():raise ValueError('Started task state unavailable')
+        if (retired_state.get('stage') in RUNNING or retired_state.get('lead_verified')
+            or retired_state.get('stage') in ('slice_reviewed','ready_for_human_release_review')
+            or any(w['task_id']==item['task_id'] for w in active_builders(root))):
+            raise ValueError('Stop active work first; do not retire accepted evidence')
+        from verification_coordination import active,overlaps as resource_overlaps
+        reservation=active(root)
+        if reservation and (reservation.get('task_id')==item['task_id'] or resource_overlaps(item.get('paths',[]),reservation.get('read_scope',[]))):
+            raise ValueError('Retirement overlaps active verification')
+        # Retain partial edits and unresolved observed paths for integrated review.
+        build=read_record(retired_folder/'build.json')
+        item['retired_changed_paths']=canonical_change_paths(set(build.get('changed_files',[]))|set(build.get('scope_review_required',[]))|lead_paths(retired_folder))
+    elif item_status(root,item)!='pending':
+        raise ValueError('Only an unstarted or stopped unaccepted item may be superseded')
     if replacement.get('superseded_by'):raise ValueError('Replacement item is itself superseded')
     if not isinstance(reason,str) or not reason.strip():raise ValueError('Record why the original item is a duplicate or obsolete')
     # A replacement cannot depend on the item it replaces. Do not rewrite
@@ -383,6 +399,10 @@ def supersede_work_item(root,key,name,replacement_name,reason):
         if not ready:raise ValueError('Supersession would create a missing or cyclic dependency')
         resolved.update(ready);pending.difference_update(ready)
     put(plan_file(root,key),plan)
+    if retired_folder:
+        put(retired_folder/'state.json',{**retired_state,'stage':'superseded','lead_verified':False,
+            'resumable':False,'superseded_by_item':replacement_name,'superseded_reason':reason.strip(),
+            'superseded_at':time.time()})
     result=plan_status(root,key)
     result['superseded_item']=name
     result['replacement_item']=replacement_name
@@ -520,7 +540,7 @@ def apply_edits(root, folder, edits, purpose):
     can extend a Builder task, but only outside a running Builder's scope.
     """
     root=Path(root).resolve();folder=Path(folder);task=read_record(folder/'task.json');state=read_record(folder/'state.json')
-    if state.get('lead_verified'):raise ValueError('Already verified; create a new task for new changes')
+    if state.get('lead_verified') or state.get('stage')=='superseded':raise ValueError('Task already accepted or superseded; use current task')
     if state.get('stage')=='slice_reviewed':raise ValueError('Slice already reviewed; create a new scoped remediation item in the plan')
     if not isinstance(edits,list) or not edits:raise ValueError('Supply exact file edits')
     own=task.get('owner')=='lead';takeover=state.get('stage')=='lead_takeover_required' or state.get('stage')=='lead_implementing' and state.get('takeover')
@@ -787,7 +807,7 @@ def _idle_task(root,tid):
     folder=project_state(root)/'runs'/tid
     task=read_record(folder/'task.json');state=read_record(folder/'state.json')
     if folder.is_symlink() or not task or not state:raise ValueError('Unknown task')
-    if state.get('stage') in RUNNING or any(x['task_id']==tid for x in active_builders(root)) or state.get('lead_verified') or state.get('stage') in ('slice_reviewed','abandoned','ready_for_human_release_review'):
+    if state.get('stage') in RUNNING or any(x['task_id']==tid for x in active_builders(root)) or state.get('lead_verified') or state.get('stage') in ('slice_reviewed','abandoned','superseded','ready_for_human_release_review'):
         raise ValueError('Task is active or already closed')
     normalize_private_scope_state(root,folder)
     task=read_record(folder/'task.json');state=read_record(folder/'state.json')
@@ -862,6 +882,7 @@ def validate_task_scope(root,folder):
     task=read_record(folder/'task.json');scope=task.get('write_scope') or []
     if task.get('work_plan_id') and task.get('work_item_id'):
         item=get_plan(root,task['work_plan_id'])['items'][task['work_item_id']]
+        if item.get('superseded_by'):raise ValueError('Task was superseded; use the replacement item')
         if item.get('task_id')!=folder.name or set(item['paths'])!=set(scope):raise ValueError('Plan/task scope mismatch; reconcile with extend_task_scope before resuming')
     if scope:_scope_conflicts(root,scope,folder.name)
 

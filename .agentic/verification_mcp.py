@@ -126,7 +126,7 @@ def _schema(name,description,properties,required):
 _schema('plan_work','Decompose a substantial task into small coherent implementation slices and independent Lead inspections. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
-_schema('supersede_work_item','Retire an unstarted duplicate or obsolete plan item with an auditable replacement item and reason. Rewires only pending, unstarted dependents; preserves the old item and history. Never marks work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
+_schema('supersede_work_item','Retire a pending or stopped unaccepted obsolete item with an auditable replacement and reason. Preserve partial edits, task history and unresolved review paths. Rewire pending dependents; never mark old work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
 _schema('inspect_web_application','Launch the actual local Vite application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'}},['project'])
 _schema('verification_reservation_status','Inspect the current managed verification reservation and process ownership; do not poll repeatedly.',{},[])
 _schema('recover_verification_reservation','Clear an interrupted reservation only after developer explicitly confirms all owned test processes have terminated. Never terminate arbitrary processes or mark evidence passed.',{'developer_confirmed':{'type':'boolean'}},['developer_confirmed'])
@@ -147,7 +147,7 @@ _schema('record_engineering_lesson','Record deduplicated evidence-backed prevent
 _schema('code_health','Read-only advisory static hints: Python and Java dead-code candidates, complexity and difficult-logic comment review (Python/brace languages), historical release documents. No automatic deletion or quality score. Inspect runtime usage and actual code.',{'relative_path':_str,'max_files':{'type':'integer'}},[])
 _schema('task_code_review','List exact changed source files requiring independent Lead review, and current revision status. Inspect each actual file (including tests and deletion effects); static hints do not replace semantic review.',{'task_id':_str},['task_id'])
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
-_schema('record_code_review','Record per-source-file evidence: clarity and naming; difficult logic and why-comments/invariants; simplicity and maintainability; correctness including failure/security/concurrency as relevant. List unresolved material findings; resolve and re-review after edits. Required on new tasks before slice and checkpoint acceptance. No new model required.',{'task_id':_str,'reviews':{'type':'object','additionalProperties':_quality_notes},'findings':_strings,'resolution':_str},['task_id','reviews','findings'])
+_schema('record_code_review','Record actual independent review of changed files. Use one concise factual note per file or one consolidated review_summary with reviewed_paths. Legacy four-dimension records also work. Address architecture, correctness, security and maintainability where relevant; list unresolved material findings. Byte-identical reviewed files can be reused after corrections.',{'task_id':_str,'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str},['task_id','findings'])
 _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null']},'content':{'type':['string','null'],'description':'Full new file text; null removes an existing manifest-owned toolkit file'},'replacements':{'type':'array','items':{'type':'object','properties':{'old_text':_str,'new_text':_str},'required':['old_text','new_text'],'additionalProperties':False},'description':'Ordered unique exact text replacements against the hash-verified existing file; use instead of content'}},'required':['path','before_sha256'],'oneOf':[{'required':['content']},{'required':['replacements']}],'additionalProperties':False}
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
@@ -1344,6 +1344,7 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
         previous=json.loads((folder/'revision-request.json').read_text(encoding='utf8')) if (folder/'revision-request.json').is_file() else {}
     except (OSError,ValueError):
         return response('blocked',reason='Missing or invalid task records')
+    if state.get('stage')=='superseded':return response('blocked',reason='Task superseded; use replacement')
     if state.get('stage') in ('queued_for_builder','implementing','repairing','verifying'):
         return response('blocked',reason='Builder already running')
     if state.get('stage') in ('lead_takeover_required','lead_implementing') or orch.read_record(folder/'takeover.json'):
@@ -1448,6 +1449,12 @@ def _backend_evidence(folder,project,test_filter,*,allow_run=True):
 
 def _checkpoint_current(folder):
     task=orch.read_record(folder/'task.json')
+    if orch.read_record(folder/'state.json').get('stage')=='superseded':return False
+    if task.get('work_plan_id') and task.get('work_item_id'):
+        try:
+            item=orch.get_plan(ROOT,task['work_plan_id'])['items'][task['work_item_id']]
+            if item.get('superseded_by'):return False
+        except (ValueError,KeyError):return False
     if not task.get('checkpoint_acceptance'):return True
     report=orch.plan_status(ROOT,task['work_plan_id'])
     return report.get('checkpoint_task_id')==folder.name and report.get('all_items_resolved') is True
@@ -1777,6 +1784,7 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                         network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
                         network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
     state=__import__('task_runtime').read_record(folder/'state.json')
+    if state.get('stage')=='superseded':return response('blocked',reason='Task superseded; use replacement')
     if state.get('stage') in ('queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required'):
         return response('blocked',blocker='workspace_not_idle',requires_idle_workspace=True,active_builder_tasks=orch.active_builders(ROOT),
                         reason='This acceptance task is still being implemented; collect completion first')
@@ -2205,6 +2213,7 @@ def review_work_slice(args):
     if not f:raise ValueError('Unknown task')
     task=orch.read_record(f/'task.json');state=orch.read_record(f/'state.json');build=_sync_lead_build(f)
     if not task.get('work_plan_id') or task.get('checkpoint_acceptance'):raise ValueError('Only planned implementation slices may be provisionally reviewed')
+    if not _checkpoint_current(f):raise ValueError('Task superseded; review the replacement')
     if build.get('scope_review_required'):raise ValueError('Reconcile pending scope observations before slice review')
     if state.get('stage') in ('lead_implementing','lead_takeover_required') or orch.active_builders(ROOT) or build.get('status')!='done' or build.get('questions'):raise ValueError('Finish implementation before review')
     if not args.get('review_notes') or not str(args['review_notes']).strip():raise ValueError('Actual code review findings required')
@@ -2244,6 +2253,7 @@ def prepare_checkpoint_acceptance(args):
         return response('ready',task_id=ids[0],work_plan=orch.plan_status(ROOT,pid),note='One fully verified slice; reuse its current acceptance without rerun')
     paths=set()
     for tid in ids:paths.update(orch.read_record(project_state(ROOT)/'runs'/tid/'build.json').get('changed_files',[]))
+    for item in report['items']:paths.update(item.get('retired_changed_paths',[]))
     if not paths:raise ValueError('No recorded changed files for integrated verification')
     reviewed_docs=set()
     for source_id in ids:
@@ -2272,7 +2282,7 @@ def _code_review(action,args):
     state=orch.read_record(folder/'state.json')
     if state.get('stage') in ('lead_implementing','lead_takeover_required'):
         return response('blocked',reason='Finish Lead implementation before recording source review')
-    try:return response('ready',task_id=folder.name,review=code_quality.record(folder,args.get('reviews'),args.get('findings'),args.get('resolution','')))
+    try:return response('ready',task_id=folder.name,review=code_quality.record(folder,args.get('reviews'),args.get('findings'),args.get('resolution',''),summary=args.get('review_summary'),reviewed_paths=args.get('reviewed_paths')))
     except (ValueError,OSError,TypeError) as exc:return response('blocked',reason=str(exc))
 
 

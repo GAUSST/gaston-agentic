@@ -32,6 +32,24 @@ class QualityTests(unittest.TestCase):
     def record(self, paths=None, findings=None, resolution=''):
         return quality.record(self.folder, {p: self.notes for p in (paths or [self.code, self.test])}, findings or [], resolution)
 
+    def test_group_review_reuses_unchanged_files_after_correction(self):
+        import tempfile
+        from pathlib import Path
+        import code_quality
+        import orchestration
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);folder=root/'.agentic/runs/task-review';folder.mkdir(parents=True)
+            for name in ('a.py','b.py'):(root/name).write_text('value = 1\n')
+            orchestration.put(folder/'task.json',{'code_review_policy':38})
+            orchestration.put(folder/'build.json',{'changed_files':['a.py','b.py']})
+            first=code_quality.record(folder,{},[],summary='Inspected both functions and their return contracts; no material issue.',reviewed_paths=['a.py','b.py'])
+            self.assertEqual(first['status'],'pass')
+            (root/'b.py').write_text('value = 2\n')
+            self.assertEqual(code_quality.report(folder)['status'],'incomplete')
+            second=code_quality.record(folder,{'b.py':'Rechecked changed value and its consumer in a.py.'},[])
+            self.assertEqual(second['status'],'pass')
+            self.assertEqual(orchestration.read_record(folder/'lead-code-review.json')['files']['a.py'],'Inspected both functions and their return contracts; no material issue.')
+
     def test_current_review_includes_removed_source_and_lead_tests(self):
         self.assertEqual(quality.report(self.folder)['missing_files'], [self.code, self.test])
         self.assertEqual(self.record([self.code])['status'], 'incomplete')
