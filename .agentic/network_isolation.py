@@ -324,7 +324,10 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             host_sockets = _host_socket_paths()
             if docker_directory:
                 broker_root = Path(docker_directory).resolve()
-                host_sockets = [p for p in host_sockets if not Path(p).is_relative_to(broker_root)]
+                private_proxy_paths = {Path('/run/docker.sock'), Path('/var/run/docker.sock')}
+                host_sockets = [p for p in host_sockets
+                                if not Path(p).is_relative_to(broker_root)
+                                and Path(p) not in private_proxy_paths]
             payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
                                   'database': database, 'database_directory': directory,
                                   'docker_directory': docker_directory, 'workspace_stage': workspace_stage,
