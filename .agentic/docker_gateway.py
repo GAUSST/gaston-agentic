@@ -462,7 +462,14 @@ def unix_proxy(path, *, stop_event=None):
                     pipe(self.request,remote)
             except OSError:
                 pass
-    server=UnixServer(str(path),Proxy)
+    # Apply the restrictive mode before bind makes the socket path visible.
+    # chmod after bind leaves a race where a client can observe the default
+    # 0777-minus-umask mode and attempt to connect before chmod completes.
+    previous_umask=os.umask(0o177)
+    try:
+        server=UnixServer(str(path),Proxy)
+    finally:
+        os.umask(previous_umask)
     server.timeout=.1
     os.chmod(path,0o600)
     try:
