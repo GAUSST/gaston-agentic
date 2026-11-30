@@ -1,9 +1,11 @@
 """Linux direct-IP isolation for managed verification.
 
 Worker-local AF_UNIX IPC is permitted for JVM attach and local tooling. A
-private mount namespace hides host /tmp and /run sockets, and the worker masks
-other pathname sockets present at launch. Abstract sockets are isolated by the
-network namespace. This is not a filesystem sandbox.
+private PID namespace has a matching /proc view. A private mount namespace hides
+host /tmp and /run sockets and masks other reachable pathname sockets present at
+launch. Host sockets protected by DAC permissions may remain visible but must
+remain unreachable. Abstract sockets are isolated by the network namespace.
+This is not a filesystem sandbox.
 """
 from __future__ import annotations
 import os
@@ -38,7 +40,7 @@ def isolated_command(argv, *, preserve_uid=False):
         raise IsolationUnavailable('Native PostgreSQL requires a non-root developer account')
     mapping = ['--map-current-user', '--keep-caps'] if preserve_uid else ['--map-root-user']
     return [unshare, '--user', *mapping, '--mount', '--net', '--pid',
-            '--fork', '--kill-child', '--',
+            '--mount-proc', '--fork', '--kill-child', '--',
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
 def _restrict_sockets():
@@ -128,6 +130,25 @@ def _host_socket_paths():
     return sorted(paths)
 
 
+def _host_socket_accessible(path):
+    """Return whether this worker can reach a pathname socket under host DAC.
+
+    Linux pathname-socket connect requires search permission on the parent
+    directory and write permission on the socket inode. Use this exact
+    predicate both when deciding whether to mask a socket and when verifying
+    the resulting namespace. In particular, an inaccessible system socket
+    (for example, a root-owned Livepatch socket) may remain visible without
+    being reachable by the mapped worker identity.
+    """
+    path = Path(path)
+    try:
+        if not stat.S_ISSOCK(os.lstat(path).st_mode):
+            return False
+    except OSError:
+        return False
+    return os.access(path.parent, os.X_OK) and os.access(path, os.W_OK)
+
+
 def _workspace_stage(root):
     """Keep a workspace visible if it lives below a directory made private."""
     from contextlib import nullcontext
@@ -190,16 +211,11 @@ def _mount_private_socket_space(root, stage, host_sockets):
             continue
         if path.is_relative_to(Path('/var/run')) and not path.is_relative_to(root):
             continue
-        try:
-            if not stat.S_ISSOCK(os.lstat(path).st_mode):
-                continue
-        except OSError:
-            continue
-        if not os.access(path.parent, os.X_OK) or not os.access(path, os.W_OK):
+        if not _host_socket_accessible(path):
             continue
         run(['--bind', '/dev/null', str(path)])
-        if path.is_socket():
-            raise IsolationUnavailable('A host pathname Unix socket remained visible')
+        if _host_socket_accessible(path):
+            raise IsolationUnavailable('A reachable host pathname Unix socket remained visible')
 
 
 def _enter(ip, setpriv, argv):
@@ -377,8 +393,8 @@ def _worker(operation, payload):
     host_sockets = request.get('host_socket_paths', [])
     if not isinstance(host_sockets, list) or any(not isinstance(p, str) for p in host_sockets):
         raise IsolationUnavailable('Invalid host-socket isolation manifest')
-    if any(Path(p).is_socket() for p in host_sockets):
-        raise IsolationUnavailable('A host pathname Unix socket remained visible')
+    if any(_host_socket_accessible(p) for p in host_sockets):
+        raise IsolationUnavailable('A reachable host pathname Unix socket remained visible')
     # Prove worker-local pathname IPC remains available for JVM attach and
     # tools that use private Unix sockets under the isolated /tmp.
     with tempfile.TemporaryDirectory(prefix='gaston-ipc-', dir='/tmp') as temp:
