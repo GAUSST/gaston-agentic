@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import docker_gateway as dg
@@ -273,8 +274,32 @@ def prepare_java(root):
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
     cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
-    subprocess.run(['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),'-Dtest=CacheWarmupTest','test'],
-                   cwd=project,check=True,timeout=300)
+    command=['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),
+             '-Dmaven.wagon.http.retryHandler.count=8','-Dtest=CacheWarmupTest','test']
+    for attempt in range(4):
+        try:
+            subprocess.run(command,cwd=project,check=True,timeout=600)
+            break
+        except subprocess.CalledProcessError:
+            if attempt==3:
+                raise
+            # Maven Central occasionally returns HTTP 429 during hosted CI.
+            # Keep the partial local repository and retry with increasing backoff.
+            time.sleep(30*(attempt+1))
+
+
+class PrepareJavaRetryTests(unittest.TestCase):
+    def test_prepare_java_retries_transient_maven_repository_failure(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(subprocess,'run',side_effect=[
+                 subprocess.CalledProcessError(1,['mvn']),
+                 subprocess.CalledProcessError(1,['mvn']),None]) as run, \
+             patch('time.sleep') as sleep:
+            prepare_java(tmp)
+        self.assertEqual(run.call_count,3)
+        self.assertEqual([c.args[0][c.args[0].index('-Dmaven.wagon.http.retryHandler.count=8')] for c in run.call_args_list],
+                         ['-Dmaven.wagon.http.retryHandler.count=8']*3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])
 
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Testcontainers hosted CI fixture')
