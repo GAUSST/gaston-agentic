@@ -383,7 +383,7 @@ Path('report.xml').write_text('<testsuite tests="1"><testcase name="test_actual_
             tmp_socket=Path(tempfile.gettempdir())/('gaston-host-'+uuid.uuid4().hex+'.sock')
             host_tmp.bind(str(tmp_socket));host_tmp.listen()
             abstract_name='gaston-host-'+uuid.uuid4().hex
-            host_abstract.bind('\\0'+abstract_name);host_abstract.listen()
+            host_abstract.bind('\0'+abstract_name);host_abstract.listen()
             (folder/'AttachTarget.java').write_text('''public class AttachTarget {
                 public static void main(String[] args) throws Exception {
                     System.out.println(ProcessHandle.current().pid());
