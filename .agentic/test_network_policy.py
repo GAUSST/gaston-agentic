@@ -157,6 +157,42 @@ class ExplicitApprovalTests(unittest.TestCase):
                 with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
                 self.assertIsNone(vm._grant_network('backend_test','backend',quote,goal='test',test_filter='ExampleTest'))
 
+    def test_natural_language_consent_is_bound_to_requested_internet_scope(self):
+        from session_store import Store
+        import token_intelligence as ti
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);transcript=root/'native.jsonl'
+            def append(event):
+                with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
+            def user(message,n):
+                append({'type':'event_msg','timestamp':str(n),'payload':{'type':'user_message','message':message}})
+            def assistant(message):
+                append({'type':'event_msg','payload':{'type':'agent_message','message':message}})
+            user('Prepare dependencies',1)
+            check={'operation':'prepare_dependencies','project':'backend','goal':'test-compile'}
+            with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True), \
+                 patch.object(vm,'_authorized_delegate',return_value=True), \
+                 patch.object(Store,'get',return_value={'id':'12345678-1234-1234-1234-123456789abc'}), \
+                 patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex'}), \
+                 patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]):
+                prompt=vm.request_network_approval([check])
+                self.assertEqual(prompt['status'],'approval_required',prompt)
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','Prepare dependencies',goal='test-compile'))
+                assistant(prompt['approval_prompt'])
+                quote='I authorize that download and any needed retries.'
+                user(quote,2)
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','invented quote',goal='test-compile'))
+                self.assertIsNotNone(vm._grant_network('backend_test','backend',quote,goal='test'))
+                for _ in range(2):
+                    self.assertIsNone(vm._grant_network('prepare_dependencies','backend',quote,goal='test-compile'))
+                user('No, stop',3)
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend',quote,goal='test-compile'))
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','No, stop',goal='test-compile'))
+                user('Ask again',4)
+                prompt=vm.request_network_approval([check])
+                user('yes',5)
+                self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','yes',goal='test-compile'))
+
     def test_fabricated_quote_does_not_start_online_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

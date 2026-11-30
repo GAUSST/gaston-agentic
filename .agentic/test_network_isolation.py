@@ -309,5 +309,42 @@ http.get(api + '/health', r => {
                 self.assertFalse(result['network_attempted'])
 
 
+
+class NativeProjectTestEvidence(unittest.TestCase):
+    def test_stale_and_failed_reports_are_not_success(self):
+        import native_test_runner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
+            report=folder/'report.xml'
+            report.write_text('<testsuite><testcase name="old"/></testsuite>')
+            with patch('web_acceptance.execute_owned',return_value={'exit_code':0}):
+                result=native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'])
+            self.assertEqual(result['status'],'blocked',result)
+            with patch('web_acceptance.execute_owned',return_value={'exit_code':1}):
+                self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'])['status'],'fail')
+            self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['../report.xml'])['status'],'blocked')
+
+    @unittest.skipUnless(sys.platform=='linux','Linux namespace worker')
+    def test_real_native_command_returns_fresh_test_evidence_in_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
+            script=folder/'project_test.py'
+            script.write_text("""import socket, unittest
+from pathlib import Path
+class ProjectTest(unittest.TestCase):
+    def test_actual_behavior(self):
+        self.assertEqual(sum([1,2]),3)
+        with self.assertRaises(PermissionError):socket.socket(socket.AF_UNIX)
+result=unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(ProjectTest))
+assert result.wasSuccessful()
+Path('report.xml').write_text('<testsuite><testcase name="test_actual_behavior"/></testsuite>')
+""")
+            result=network_isolation.run_worker('native_tests',root,'project',
+                options={'argv':[sys.executable,str(script)],'reports':['report.xml'],'timeout_seconds':20},timeout=40)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertEqual(result['tests'],1)
+            self.assertTrue(result['network_enforced'])
+            self.assertFalse(result['network_allowed'])
+
 if __name__ == '__main__':
     unittest.main()

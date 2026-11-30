@@ -33,6 +33,11 @@ def validate_reviews(reviews, paths, *, complete=False):
             raise ValueError('Each file requires factual clarity, difficult_logic, maintainability and correctness findings: ' + path)
 
 
+def _valid_record_note(note):
+    if isinstance(note,str):return bool(note.strip())
+    return isinstance(note,dict) and set(note)==set(DIMENSIONS) and all(isinstance(v,str) and v.strip() for v in note.values())
+
+
 def source_paths(folder):
     """Include tests and removed source, not just Builder-reported production code."""
     changed = task_runtime.read_record(folder / 'build.json').get('changed_files', [])
@@ -90,8 +95,7 @@ def _checkpoint_reviews(folder, paths, current_inputs):
         for name in paths:
             if not current_inputs.get(name) or current_inputs[name]!=hashes.get(name):continue
             entry=prior_notes.get(name)
-            try:validate_reviews({name:entry},[name])
-            except ValueError:continue
+            if not _valid_record_note(entry):continue
             notes[name]=entry
             sources[name]={'task_id':tid,'reviewed_at':stamp,'revision_fingerprint':revision}
     return notes,sources
@@ -119,17 +123,23 @@ def report(folder):
         # Explicit current checkpoint reviews take precedence.
         for name in notes:provenance.pop(name,None)
     effective={**reused,**(notes if fresh else {})}
-    missing = [p for p in paths if p not in effective or not isinstance(effective[p], dict)
-               or set(effective[p]) != set(DIMENSIONS) or not all(isinstance(v, str) and v.strip() for v in effective[p].values())]
+    missing = [p for p in paths if p not in effective or not _valid_record_note(effective[p])]
     return {'status': 'pass' if not missing and not gaps else 'incomplete',
             'required_files': paths, 'missing_files': missing, 'open_findings': gaps,
             'reused_source_reviews': provenance,
             'note': 'Lead review attestation, not automated proof of semantic quality. No mandatory comment count or complexity score.'}
 
 
-def record(folder, reviews, findings, resolution=''):
+def record(folder, reviews, findings, resolution='',*,summary=None,reviewed_paths=None):
     paths = source_paths(folder)
-    validate_reviews(reviews, paths)
+    reviews={} if reviews is None else reviews
+    if not isinstance(reviews,dict) or set(reviews)-set(paths) or not all(_valid_record_note(note) for note in reviews.values()):
+        raise ValueError('Record concise factual review notes for actual changed source paths')
+    if summary is not None or reviewed_paths is not None:
+        if not isinstance(summary,str) or not summary.strip() or not isinstance(reviewed_paths,list) or not reviewed_paths or any(p not in paths for p in reviewed_paths):
+            raise ValueError('Consolidated review requires actual reviewed source paths and factual findings')
+        reviews={**{p:summary.strip() for p in reviewed_paths},**reviews}
+    if not reviews and paths:raise ValueError('Record actual reviewed source paths')
     if not isinstance(findings, list) or not all(isinstance(x, str) and x.strip() for x in findings):
         raise ValueError('List unresolved material findings, or [] after inspection')
     previous = task_runtime.read_record(folder / RECORD)
@@ -138,15 +148,18 @@ def record(folder, reviews, findings, resolution=''):
     fingerprint = acceptance_audit.revision_fingerprint(folder,review_only=True)
     if fingerprint is None:
         raise ValueError('Cannot bind review to actual source revision')
-    # Allow a large review to be recorded incrementally without repeating notes.
-    # Once any task source or worker attempt changes, re-review the current revision.
-    prior_notes = {}
-    if ((previous.get('runtime_revision_fingerprint') == fingerprint if 'runtime_revision_fingerprint' in previous else previous.get('revision_fingerprint') == acceptance_audit.revision_fingerprint(folder)) and
-            isinstance(previous.get('reviewed_at'), (int, float)) and previous['reviewed_at'] >= _boundary(folder)):
-        prior_notes = {p: n for p, n in previous.get('files', {}).items() if p in paths}
+    # A fresh review of the new revision can reuse byte-identical per-file
+    # observations; changed files still need review and open findings survive.
     inputs={}
     full=acceptance_audit.revision_fingerprint(folder,input_hashes=inputs)
     if full is None:raise ValueError('Cannot bind source review to current file hashes')
+    prior_notes={}
+    if not (folder/'recovery-generation.json').exists() and isinstance(previous.get('revision_inputs'),dict):
+        prior_notes={p:n for p,n in previous.get('files',{}).items() if p in paths and inputs.get(p)
+                     and inputs[p]==previous['revision_inputs'].get(p) and _valid_record_note(n)}
+    if ((previous.get('runtime_revision_fingerprint') == fingerprint if 'runtime_revision_fingerprint' in previous else previous.get('revision_fingerprint') == full) and
+            isinstance(previous.get('reviewed_at'), (int, float)) and previous['reviewed_at'] >= _boundary(folder)):
+        prior_notes.update({p:n for p,n in previous.get('files',{}).items() if p in paths and _valid_record_note(n)})
     orchestration.put(folder / RECORD, {'revision_fingerprint': full, 'runtime_revision_fingerprint': fingerprint,
                        'revision_inputs': inputs,
                        'reviewed_at': time.time(), 'files': {**prior_notes, **reviews},
