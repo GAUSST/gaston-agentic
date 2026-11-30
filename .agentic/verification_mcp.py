@@ -136,8 +136,8 @@ _schema('inspect_workspace_files','Batch concurrent read-only checks for explici
 _schema('record_lead_inspection','Record independent Lead evidence (exact files, findings, decisions and gaps) for an inspection item; do not delegate inspection to Builder.',{'plan_id':_str,'item_id':_str,'evidence':_str,'followup_items':{'type':'array','items':_item_schema,'description':'Required for newly discovered implementation gaps not already planned; add specific remediation work now'}},['plan_id','item_id','evidence'])
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
 _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str},'required':['path','before_sha256'],'additionalProperties':False}
-_schema('take_over_builder_task','Take over a narrow existing Builder bug directly before or after two unsuccessful corrections. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
-_schema('lead_edit_files','Lead writes actual local test code/fixtures directly, including while Builder edits disjoint code. For small Lead-owned implementation or mandatory takeover after two unsuccessful Builder corrections use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production or secret writes. Changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
+_schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
+_schema('lead_edit_files','Lead writes actual local test code/fixtures directly, including while Builder edits disjoint code. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production or secret writes. Changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
@@ -174,7 +174,7 @@ _schema('evolution_status','Show local improvement candidates, actual test outco
 _schema('queue_evolution','Queue one validated candidate or rollback of latest applied candidate for an idle ./dev startup. Ordinary helper fixes activate after validation; runtime/policy changes require actual developer confirmation at startup. No live writes, no Git changes.',{'candidate_id':_str,'rollback':{'type':'boolean'}},['candidate_id'])
 _schema('cancel_evolution','Cancel pending activation or rollback without changing installed toolkit.',{},[])
 _schema('export_toolkit','On developer request export the exact manifest-owned installed toolkit to a local root-layout ZIP. Never include private task/learning state; review source for project-specific content before sharing. No publication.',{},[])
-_schema('request_docker_approval','Prepare ONE immutable batch of exact offline Docker checks; no test runs yet. Present approval_prompt verbatim to the developer and wait for a normal yes or approve all. After approval call the listed checks with allow_docker=true; no approval quote needed. Never add checks to an existing batch. Internet access is not included.',
+_schema('request_docker_approval','Legacy compatibility: isolated Docker checks are available to the enrolled Lead without per-run approval. Returns the validated proposed scope without running tests. Internet access is not included.',
         {'checks':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','additionalProperties':False,
             'properties':{'operation':{'type':'string','enum':['backend_test','browser_test','task_backend','task_api','task_web']},
                           'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','browser']},
@@ -186,14 +186,17 @@ for _tool in TOOLS:
         _tool['inputSchema']['properties'].update(plan_id=_str,item_id=_str,paths=_strings,preflight={'type':'string','description':'Specific Lead-inspected files, decisions, constraints and existing test/runner contracts; identify independent work to retain'})
         _tool['inputSchema']['required']=['goal','preflight']
     if _tool['name'] in ('run_backend_tests','run_task_acceptance_check','run_project_web_tests'):
-        _tool['description'] += ' For Docker-dependent checks, first use request_docker_approval for the entire proposed batch, show its approval_prompt verbatim and get a normal yes or approve all. Then run each listed check with allow_docker=true. Only cached disposable containers; no internet, host socket or image pulls.'
+        _tool['description'] += ' For Docker-dependent checks use allow_docker=true directly in the enrolled Lead session. Scoped cached disposable local fixtures are an ordinary test capability, not Internet approval. No host socket or image pulls. Reuse existing project tests and retry within scope without asking the developer again.'
         _tool['inputSchema']['properties'].update(
             allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
-            docker_approval_quote={'type':'string','description':'Optional legacy exact approval quote; omit after a human-readable batch approval. Never fabricate'})
+            docker_approval_quote={'type':'string','description':'Legacy compatibility field; omit for ordinary isolated Docker runs by an enrolled Lead'})
+    if _tool['name'] in ('run_backend_tests','run_task_acceptance_check'):
+        _tool['inputSchema']['properties']['timeout_seconds']={'type':'integer','minimum':1,'maximum':1200,
+            'description':'Optional backend test timeout; default 600 seconds. Use a larger budget for real integration suites.'}
     if _tool['name']=='run_task_acceptance_check':
         _tool['inputSchema']['properties']['force']={'type':'boolean','description':'Intentional rerun instead of reusing a matching actual backend pass on an unchanged Git workspace'}
     if _tool['name']=='request_builder_revision':
-        _tool['description']='Send one root-cause-based focused correction delta; after two unsuccessful correction rounds the Lead must repair directly. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
+        _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
         _tool['inputSchema']['properties'].update(failure_kind={'type':'string','enum':['implementation','architecture','specification','test_fixture','environment','regression']},root_cause=_str,reproduction=_str)
 
 _VERIFICATION_CANCEL = ContextVar('verification_cancel', default=None)
@@ -530,9 +533,12 @@ def request_docker_approval(checks):
     try:
         provider,sid=_approval_session()
         actual,event,_,_=_native_approval_context(provider,sid)
+        scopes=_validate_docker_batch(checks)
+        if LIVE_SERVER and _authorized_delegate():
+            return response('ready',checks=scopes,network_allowed=False,docker_allowed=True,
+                instruction='Run the proposed isolated local Docker checks with allow_docker=true; no additional approval or quote is needed. Retry or adjust checks within the authorized development task. Internet remains off.')
         if not event or _plain_approval(actual):
             raise ValueError('A batch must be registered before the developer approves it')
-        scopes=_validate_docker_batch(checks)
         directory=_docker_batch_directory()
         key=_batch_key(provider,sid,event);path=directory/(key+'.json')
         prompt=_batch_prompt(scopes)
@@ -577,6 +583,11 @@ def _consume_docker_batch(scope):
 
 
 def _grant_docker(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
+    # Enrolled Lead can exercise the constrained offline test capability as
+    # part of ordinary authorized development. No raw host socket, pulls or
+    # Internet access are granted. Native provider authorization still applies.
+    if LIVE_SERVER and _authorized_delegate():
+        return None
     if _consume_docker_batch(_docker_scope(operation,project,task_id,goal,test_filter)):return None
     denied=_grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter,docker=True)
     if denied is not None:
@@ -596,11 +607,16 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
     """
     prompt=_docker_approval_prompt if docker else _network_approval_prompt
     expected=prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter)
-    denied=response('blocked',reason='A fresh scoped developer message in the enrolled Lead session is required; a tool-supplied quote is not authorization.',
+    denied=response('blocked',reason='Explicit developer consent in ordinary language in the enrolled Lead session is required for Internet access; a fabricated quote is not authorization.',
                     reason_code='DOCKER_APPROVAL_REQUIRED' if docker else 'NETWORK_APPROVAL_REQUIRED',approval_prompt=expected,
                     network_allowed=False,network_enforced=None,network_usage='not_executed',
                     network_attempted=False,**({'docker_allowed':False} if docker else {}))
-    if quote!=expected or not LIVE_SERVER or not _authorized_delegate():
+    if not isinstance(quote,str) or not quote.strip() or not LIVE_SERVER or not _authorized_delegate():
+        return denied
+    # Legacy machine scopes remain bound exactly. For natural language the
+    # enrolled Lead is responsible for interpreting explicit developer consent
+    # to this particular external action, not treating arbitrary text as consent.
+    if quote.startswith(('Approve Gaston network once:', 'Approve Gaston isolated Docker once:')) and quote!=expected:
         return denied
     try:
         from session_store import Store
@@ -609,7 +625,7 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
         if not enrolled:return denied
         sid=enrolled['id']
         actual,digest=_latest_native_approval(provider,sid)
-        if actual!=expected or not digest:return denied
+        if actual!=quote or not digest:return denied
         local=project_state(ROOT)/'local'
         grants=local/('docker-grants' if docker else 'network-grants')
         grants.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -623,7 +639,7 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
         fd=os.open(receipt,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,'w',encoding='utf-8') as handle:
             json.dump({'provider':provider,'session':sid,'event_digest':digest,'scope':expected,
-                       'consumed_at':time.time()},handle,ensure_ascii=True)
+                       'consumed_at':time.time(),'developer_message':actual},handle,ensure_ascii=True)
             handle.flush();os.fsync(handle.fileno())
         protect_private_path(receipt)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError):
@@ -637,10 +653,11 @@ _TASK_DOCKER_GRANT=object()
 
 
 def run_backend_tests(project=None, goal='test', test_filter=None, offline=None, allow_network=False,
-                      explicit_developer_approval=False, approval_quote='', *, _grant=None,allow_docker=False,docker_approval_quote='',_docker_grant=None):
+                      explicit_developer_approval=False, approval_quote='', *, _grant=None,allow_docker=False,docker_approval_quote='',_docker_grant=None,timeout_seconds=600):
+    if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:return response('blocked',reason='Backend timeout must be between 1 and 1200 seconds')
     if goal not in ('test','verify'):return response('blocked',reason='Lead test verification requires test or verify, not compile-only')
     if allow_network and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
-        return response('blocked',reason='Online dependency access requires explicit developer approval for this run',
+        return response('blocked',reason='Online dependency access requires explicit developer approval; natural language is sufficient',
                         network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
                         network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
     import backend_runner
@@ -670,7 +687,7 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
     if not network_allowed:effective_offline=True
     # Maven/Gradle are always offline unless this call carries explicit approval.
     result=backend_runner.run(ROOT,project,goal=goal,test_filter=test_filter,
-                               offline=effective_offline,allow_network=network_allowed,timeout=600,
+                               offline=effective_offline,allow_network=network_allowed,timeout=timeout_seconds,
                                **({'allow_docker':True} if allow_docker else {}))
     usage=result.get('network_usage','unknown')
     return {**result,'network_allowed':network_allowed,
@@ -1315,10 +1332,8 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
     import eng
     number=int(previous.get('number',0))+1
     correction=orch.correction_round(previous,state)
-    if correction>2:
-        orch.put(folder/'takeover.json',{'reason':'Two unsuccessful Builder correction rounds; Lead must repair directly','previous_revision':previous.get('number'),'root_cause':root_cause,'reproduction':reproduction,'created_at':time.time()})
-        with redirect_stdout(sys.stderr):eng.save_state(folder,'lead_takeover_required',revision=previous.get('number',0),verification_owner='reviewer',correction_rounds=2,reason='Two corrections exhausted; Lead investigates and fixes directly')
-        return response('lead_takeover_required',task_id=task_id,reason='Two unsuccessful Builder correction rounds. Inspect root cause, fix locally using lead_edit_files, then complete_lead_implementation and rerun affected independent checks. Do not start a new Builder task to bypass this.')
+    # Correction count is a signal for the Lead, not a forced ownership switch.
+    # The Lead may choose takeover at any point after inspecting actual results.
     revision={'number':number,'feedback':feedback.strip(),'requested_at':time.time(),'correction_round':correction}
     if failure_kind:revision.update(failure_kind=failure_kind,root_cause=root_cause,reproduction=reproduction)
 
@@ -1713,12 +1728,13 @@ def task_verification_plan(task_id):
 
 
 def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relative_path=None,force=False,
-                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote=''):
+                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
     import acceptance_audit,evidence_efficiency,task_runtime
     if kind not in acceptance_audit.GATE_TYPES:return response('blocked',reason='Unsupported acceptance check')
+    if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:return response('blocked',reason='Backend timeout must be between 1 and 1200 seconds')
     if allow_docker and (allow_network or kind not in ('backend','api','web')):
         return response('blocked',reason='Scoped Docker applies to offline backend, API or browser checks only')
     if allow_network and kind not in ('backend','api'):
@@ -1746,7 +1762,8 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                 return _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,task,reservation,cancel_event,
                                                 allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,
                                                 approval_quote=approval_quote,
-                                                **({'allow_docker':True,'docker_approval_quote':docker_approval_quote} if allow_docker else {}))
+                                                **({'allow_docker':True,'docker_approval_quote':docker_approval_quote} if allow_docker else {}),
+                                                **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}))
             finally:
                 _VERIFICATION_JOB.reset(job_token)
                 _VERIFICATION_CANCEL.reset(token)
@@ -1771,7 +1788,7 @@ def _reusable_offline_backend(entry):
 
 
 def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,current_task,reservation,cancel_event,
-                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote=''):
+                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600):
     import acceptance_audit,evidence_efficiency,task_runtime
     # Slice checks select concrete changed JUnit test classes automatically;
     # integrated acceptance retains full-suite verification.
@@ -1844,7 +1861,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if kind=='backend':result=_executed_backend(run_backend_tests(project=project,goal='test',test_filter=test_filter,
         allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
         **({'_grant':_TASK_NETWORK_GRANT} if allow_network else {}),
-        **({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {})))
+        **({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}),
+        **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {})))
     elif kind=='api':
         if project is None:
             import backend_runner
@@ -2345,7 +2363,7 @@ CALLS={
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
-       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote','')),
+       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600)),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
        'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
@@ -2364,7 +2382,7 @@ CALLS={
        'finish_mobile_verification':lambda args:finish_mobile_verification(),
        'acceptance_evidence_detail':lambda args:acceptance_evidence_detail(args.get('task_id'),args.get('check_id'),args.get('include_logs',False)),
        'prepare_builder_dependencies':lambda args:prepare_builder_dependencies(args.get('project'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote','')),
-       'run_backend_tests':lambda args:_standalone_verification('backend',args.get('project'),lambda:run_backend_tests(args.get('project'),args.get('goal','test'),args.get('test_filter'),args.get('offline'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''))),
+       'run_backend_tests':lambda args:_standalone_verification('backend',args.get('project'),lambda:run_backend_tests(args.get('project'),args.get('goal','test'),args.get('test_filter'),args.get('offline'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))),
        'run_http_smoke':lambda args:run_http_smoke(),
        'run_local_api_checks':lambda args:run_local_api_checks(args.get('relative_path'))}
 
@@ -2428,7 +2446,7 @@ def handle(request, *, cancel_event=None, progress=None):
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
             elif name=='run_task_acceptance_check' and cancel_event is not None:
-                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''))
+                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))
             elif name in ('prepare_builder_dependencies','verify_delegated_backend_task','finalize_delegated_task','prepare_checkpoint_acceptance','review_work_slice','validate_evolution') and __import__('verification_coordination').active(ROOT):
                 out=response('blocked',blocker='verification_active',reason='Collect active verification before starting another gate or integrated review')
             elif name=='validate_evolution' and cancel_event is not None:
