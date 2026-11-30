@@ -123,6 +123,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend or web unit evidence only; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Decompose a substantial task into small coherent implementation slices and independent Lead inspections. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -2350,6 +2351,50 @@ def record_approved_roadmap(args):
             developer_confirmed=args.get('developer_confirmed'), expected_sha256=args.get('expected_sha256'))
 
 
+def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None):
+    """Provider-permitted local commands, real reports and optional task linkage."""
+    if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
+    import native_test_runner,network_isolation,verification_coordination as coordination,acceptance_audit
+    try:native_test_runner.validate(ROOT,project,argv,reports,timeout_seconds)
+    except (ValueError,OSError,TypeError) as exc:return response('blocked',reason=str(exc))
+    if kind not in ('backend','web_verify'):
+        return response('blocked',reason='Native JUnit evidence covers backend or web unit tests, not managed API/browser/mobile acceptance')
+    if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
+    if allow_docker:
+        denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
+        if denied is not None:return denied
+    folder=_task_folder(task_id) if task_id else None
+    if task_id and not folder:return response('blocked',reason='Unknown task')
+    if folder:
+        state=orch.read_record(folder/'state.json')
+        if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
+            return response('blocked',reason='Task is not ready for independent acceptance')
+    def execute_native():
+        return network_isolation.run_worker('native_tests',ROOT,project,
+            options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60,allow_docker=allow_docker)
+    if not folder:return _standalone_verification(kind,project,execute_native)
+    task=orch.read_record(folder/'task.json')
+    try:
+        with coordination.reserve(ROOT,kind,project,integrated=bool(task.get('checkpoint_acceptance')),task_id=task_id) as reservation:
+            before=acceptance_audit.revision_fingerprint(folder)
+            if not before or (cancel_event is not None and cancel_event.is_set()):return response('blocked',reason='Cannot establish current task inputs')
+            result=execute_native()
+            if not _authorized_delegate() or acceptance_audit.revision_fingerprint(folder)!=before or (cancel_event is not None and cancel_event.is_set()):
+                result={**result,'status':'blocked','reason':'Task inputs or Lead authorization changed during native execution'}
+            if reservation['fingerprints'] is not None and coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
+                result={**result,'status':'blocked','reason':'Verification source changed during execution'}
+            if result.get('status')=='pass' and result.get('network_enforced') is not True:
+                result={**result,'status':'blocked','reason':'Native offline isolation not established'}
+            params={'project':project,'test_filter':None if full_suite else (test_filter or 'native-focused'),
+                    'native_command':argv,'network_allowed':False,'network_enforced':result.get('network_enforced'),
+                    'verification_read_scope':reservation['read_scope']}
+            if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
+            entry=acceptance_audit.record(folder,kind,result,parameters=params)
+            return response(result.get('status','blocked'),task_id=task_id,check_id=entry['id'],kind=kind,evidence=result)
+    except coordination.Busy as exc:return response('blocked',reason=str(exc),**exc.fields)
+    except (ValueError,OSError) as exc:return response('blocked',reason=str(exc))
+
+
 def _standalone_verification(kind,project,run):
     import verification_coordination as coordination
     if project is None and kind=='backend':
@@ -2378,6 +2423,7 @@ def lead_checkpoint_tool(args):
 
 
 CALLS={
+       'run_native_project_tests':lambda args:run_native_project_tests(**args),
        'declare_review_only_documents':lambda args:_orchestrate('review_only_docs',args),
        'extend_task_scope':lambda args:_orchestrate('extend_scope',args),
        'resolve_builder_questions':lambda args:_orchestrate('resolve_questions',args),
@@ -2493,6 +2539,8 @@ def handle(request, *, cancel_event=None, progress=None):
                 out=response('blocked',reason=CENTRAL_EVOLUTION_REASON)
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
+            elif name=='run_native_project_tests' and cancel_event is not None:
+                out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_task_acceptance_check' and cancel_event is not None:
                 out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))
             elif name in ('prepare_builder_dependencies','verify_delegated_backend_task','finalize_delegated_task','prepare_checkpoint_acceptance','review_work_slice','validate_evolution') and __import__('verification_coordination').active(ROOT):
@@ -2598,7 +2646,7 @@ def main():
                         if event:event.set()
                     continue
                 if 'id' not in req:continue
-                if req.get('method')=='tools/call' and req.get('params',{}).get('name') in ('wait_for_builder','validate_evolution','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
+                if req.get('method')=='tools/call' and req.get('params',{}).get('name') in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
                     event=Event()
                     with waits_lock:waits[req['id']]=event
                     Thread(target=background_wait,args=(req,event),daemon=req.get('params',{}).get('name')=='wait_for_builder').start()

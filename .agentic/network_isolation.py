@@ -138,7 +138,7 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
     All app/readiness/API processes share its private loopback. An isolated
     worker is required; never retry the operation directly on the host.
     """
-    if operation not in ('backend', 'api', 'web_browser'):
+    if operation not in ('backend', 'api', 'web_browser', 'native_tests'):
         return blocked('Unsupported isolation operation')
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import offline_postgres
@@ -261,6 +261,9 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
     elif operation == 'api':
         import managed_backend
         result = managed_backend._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
+    elif operation == 'native_tests':
+        import native_test_runner
+        result = native_test_runner.run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'web_browser':
         import managed_backend
         import web_acceptance
