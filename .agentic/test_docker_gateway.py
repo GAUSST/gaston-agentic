@@ -30,6 +30,42 @@ class GatewayPolicyTests(unittest.TestCase):
                          {'Devices':[{'PathOnHost':'/dev/kvm'}]},{'PidMode':'host'},{'PublishAllPorts':True}):
             with self.subTest(override=override),self.assertRaises(dg.Denied):
                 dg.sanitized_create({**cfg,'HostConfig':{**cfg['HostConfig'],**override}},'net','image','token')
+    def test_docker_cli_defaults_are_discarded_not_forwarded(self):
+        cfg = {'Image': 'python:3.12-alpine',
+               'HostConfig': {'ConsoleSize': [0, 0], 'LogConfig': {'Type': '', 'Config': {}},
+                              'MemorySwappiness': -1, 'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0},
+                              'NetworkMode': 'bridge'},
+               'NetworkingConfig': {'EndpointsConfig': {'bridge': {
+                   'IPAMConfig': {'IPv4Address': '', 'IPv6Address': '', 'LinkLocalIPs': None},
+                   'Links': None, 'Aliases': [], 'MacAddress': '',
+                   'DriverOpts': {}, 'GwPriority': 0, 'NetworkID': '', 'EndpointID': '',
+                   'Gateway': '', 'IPAddress': '', 'IPPrefixLen': 0, 'IPv6Gateway': '',
+                   'GlobalIPv6Address': '', 'GlobalIPv6PrefixLen': 0, 'DNSNames': None}}}}
+        body, ports = dg.sanitized_create(cfg, 'owned', 'cached', 'token')
+        self.assertEqual(ports, [])
+        self.assertNotIn('NetworkingConfig', body)
+        self.assertEqual(body['HostConfig']['NetworkMode'], 'owned')
+        for name in ('ConsoleSize', 'LogConfig', 'MemorySwappiness', 'RestartPolicy'):
+            self.assertNotIn(name, body['HostConfig'])
+        for field, value in (
+            ('ConsoleSize', [0, 1]), ('ConsoleSize', [False, False]),
+            ('LogConfig', {'Type': 'syslog'}), ('LogConfig', {'Config': {'address': 'remote'}}),
+            ('MemorySwappiness', 0), ('MemorySwappiness', -1.0),
+            ('RestartPolicy', {'Name': 'always'}), ('RestartPolicy', {'Name': 'no', 'MaximumRetryCount': 1}),
+            ('NetworkMode', 'host'), ('Binds', ['/tmp:/data']), ('Mounts', [{'Source': '/tmp'}]),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(dg.Denied):
+                dg.sanitized_create({**cfg, 'HostConfig': {**cfg['HostConfig'], field: value}}, 'owned', 'cached', 'token')
+        for endpoints in (
+            {'custom': {}}, {'host': {}}, {'bridge': {}, 'default': {}},
+            {'bridge': {'IPAddress': '192.0.2.1'}},
+            {'bridge': {'IPAMConfig': {'IPv4Address': '192.0.2.1'}}},
+            {'bridge': {'Aliases': ['custom']}}, {'bridge': {'DriverOpts': {'custom': 'value'}}},
+            {'bridge': {'GwPriority': 1}}, {'bridge': {'UnknownField': ''}},
+        ):
+            with self.subTest(endpoints=endpoints), self.assertRaises(dg.Denied):
+                dg.sanitized_create({**cfg, 'NetworkingConfig': {'EndpointsConfig': endpoints}}, 'owned', 'cached', 'token')
+
     def test_exec_metadata_is_scoped_and_not_forwarded(self):
         cid='a'*64
         body=dg.sanitized_exec({'containerId':cid,'Cmd':['pg_isready'],'AttachStdout':True},cid)
@@ -84,7 +120,7 @@ class GatewayPolicyTests(unittest.TestCase):
         with patch.dict(os.environ,{'DOCKER_HOST':'tcp://remote.invalid:2376'}):
             with self.assertRaises(dg.GatewayError):dg.local_socket()
     def test_ordinary_isolation_never_contacts_docker(self):
-        with patch.object(dg,'session') as session,patch.object(network_isolation,'_run_worker',return_value={'status':'pass'}):
+        with patch.object(network_isolation.sys,'platform','linux'), patch.object(dg,'session') as session,patch.object(network_isolation,'_run_worker',return_value={'status':'pass'}):
             with tempfile.TemporaryDirectory() as tmp:
                 self.assertEqual(network_isolation.run_worker('backend',tmp,'backend',options={},timeout=5)['status'],'pass')
             session.assert_not_called()
@@ -158,6 +194,10 @@ else:raise AssertionError('direct egress allowed')
 probe=api('POST','/containers/create',{'Image':'python:3.12-alpine','Cmd':['python','-c',PROBE]},201)['Id']
 api('POST','/containers/'+probe+'/start',expected=204)
 assert api('POST','/containers/'+probe+'/wait')['StatusCode']==0
+# Exercise real Docker CLI serialization, not just hand-built API bodies.
+cli=subprocess.check_output(['docker','run','-d','--pull=never','python:3.12-alpine','python','-c',PROBE],text=True,timeout=30).strip()
+assert subprocess.check_output(['docker','wait',cli],text=True,timeout=30).strip()=='0'
+subprocess.run(['docker','rm',cli],check=True,stdout=subprocess.DEVNULL,timeout=30)
 db=create('postgres:16-alpine',5432,['POSTGRES_PASSWORD=fixture','POSTGRES_DB=fixture'])
 mail=create('axllent/mailpit:v1.24.0',1025,[])
 env=dict(os.environ,PGHOST='127.0.0.2',PGPORT=str(db),PGUSER='postgres',PGPASSWORD='fixture',PGDATABASE='fixture',PGCONNECT_TIMEOUT='2')

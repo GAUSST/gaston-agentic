@@ -53,7 +53,15 @@ class NativePlatformTests(unittest.TestCase):
                         tty.setraw(slave)
                         self.assertNotEqual(termios.tcgetattr(slave), saved)
                         raise RuntimeError('fixture')
-                self.assertEqual(termios.tcgetattr(slave), saved)
+                restored = termios.tcgetattr(slave)
+                # Darwin's line discipline may set PENDIN when canonical
+                # input mode is restored; this is a transient kernel flag,
+                # not a changed user setting. Compare every other bit and
+                # every control character, including output translation.
+                if sys.platform == 'darwin':
+                    restored[3] &= ~termios.PENDIN
+                    saved[3] &= ~termios.PENDIN
+                self.assertEqual(restored, saved)
         finally:
             os.close(slave)
             os.close(master)

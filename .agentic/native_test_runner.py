@@ -69,6 +69,46 @@ def _counts(data):
     return len(cases),failed,skipped
 
 
+def _native_maven_command(root, folder, argv, env):
+    """Reuse managed Java cache and a pinned wrapper for native Maven tests.
+
+    Keep the original goals, test selectors and explicit repository settings.
+    Do not rewrite non-Maven commands or explicit alternative executables.
+    No dependency installation or online fallback is performed.
+    """
+    import backend_runner
+    from project_layout import project_state
+    import shutil
+
+    command = list(argv)
+    executable = Path(command[0]).name.lower()
+    if executable not in ('mvn', 'mvn.cmd', 'mvn.bat', 'mvnw', 'mvnw.cmd') or not (folder/'pom.xml').is_file():
+        return command
+    cache = project_state(root)/'local/backend-dependencies'
+    cache.mkdir(parents=True, exist_ok=True)
+    env['MAVEN_USER_HOME'] = str(cache/'maven-user')
+    repository = cache/'maven-repository'
+    repository.mkdir(parents=True, exist_ok=True)
+    wrapper = folder/('mvnw.cmd' if os.name == 'nt' else 'mvnw')
+    wrapper_ready = wrapper.is_file() and (os.name == 'nt' or os.access(wrapper, os.X_OK))
+    bare_maven = command[0].lower() in ('mvn', 'mvn.cmd', 'mvn.bat')
+    requested_wrapper = executable in ('mvnw', 'mvnw.cmd')
+    if requested_wrapper or (bare_maven and wrapper_ready):
+        if not wrapper_ready or not backend_runner._wrapper_distribution_cached(
+                folder/'.mvn/wrapper/maven-wrapper.properties', Path(env['MAVEN_USER_HOME']), 'maven'):
+            raise ValueError('Pinned Maven wrapper is unavailable or not cached; prepare dependencies separately with approval')
+        command[0] = str(wrapper)
+    elif bare_maven:
+        binary = shutil.which(command[0])
+        if binary:
+            command[0] = binary
+    if not any(a in ('-o', '--offline') for a in command[1:]):
+        command.insert(1, '-o')
+    if not any(a == 'maven.repo.local' or a.startswith(('maven.repo.local=', '-Dmaven.repo.local', '--define=maven.repo.local')) for a in command[1:]):
+        command.insert(1, '-Dmaven.repo.local='+str(repository))
+    return command
+
+
 def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped_docker=False):
     from web_acceptance import execute_owned
     from project_layout import project_state
@@ -84,6 +124,9 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped
         if scoped_docker:
             import docker_gateway
             docker_gateway.environment(env,True)
+        argv=_native_maven_command(root,folder,argv,env)
+        from platform_compat import prepare_subprocess
+        argv,env,_=prepare_subprocess(argv,env)
         result=execute_owned(argv,cwd=folder,env=env,timeout=timeout_seconds,
                              log_dir=project_state(root)/'local/verification-logs')
         if result.get('exit_code') is None:
