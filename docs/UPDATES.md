@@ -5,6 +5,7 @@
 - Mount a PID-namespace-matched procfs for every isolated Linux worker so process discovery and the JVM Attach API use namespace-consistent PIDs, including the native PostgreSQL worker path.
 - Apply one DAC-aware pathname-socket reachability rule during host-socket masking and final worker verification. Inaccessible system sockets (including Ubuntu Livepatch sockets) may remain visible but cannot be reached; reachable host sockets must still be masked.
 - Add real Linux regressions for PID/procfs consistency, inaccessible system-owned sockets, and JVM Attach API behavior; install and verify a JDK in Linux CI so the attach test cannot silently skip.
+- Create the private Docker Unix proxy socket with restrictive permissions at bind time, closing the brief exposure window before post-bind chmod.
 - Keep Windows/macOS native offline verification fail-closed until those platforms have an equivalent enforceable network-isolation implementation; exercise those refusal paths in the cross-platform matrix.
 
 ## v1.9.2
