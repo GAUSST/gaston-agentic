@@ -292,7 +292,11 @@ class PublicIsolationBoundaryTests(unittest.TestCase):
 
     def test_worker_launch_failure_never_retries_without_boundary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
+            # Model a supported host even when this portable policy test runs
+            # on Windows or macOS; do not inspect the real host's /proc.
+            with patch.object(network_isolation.sys, 'platform', 'linux'), \
+                 patch.object(network_isolation, '_host_socket_paths', return_value=[]), \
+                 patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
                  patch.object(network_isolation.subprocess, 'run',
                               return_value=subprocess.CompletedProcess(['isolator'], 1, '', 'setup failed')) as launch, \
                  patch.object(backend_runner, '_run') as backend:
