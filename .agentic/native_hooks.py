@@ -212,7 +212,7 @@ def block_native_reviewer_tool(event: dict, provider=None):
             raw=Path(value)
             lexical=raw if raw.is_absolute() else root/raw
             rel=lexical.relative_to(root)
-            if '..' in rel.parts or any(part.startswith('.') and part not in ('.github','.gitignore','.gitattributes','.editorconfig','.dockerignore') for part in rel.parts):
+            if '..' in rel.parts or any(part.casefold() in ('.aws','.azure','.gnupg','.kube','.docker','.npmrc','.netrc','.pypirc','.git-credentials') for part in rel.parts):
                 raise ValueError('Protected or unsafe path: '+value)
             if any((root.joinpath(*rel.parts[:i])).is_symlink() for i in range(1,len(rel.parts)+1)):
                 raise ValueError('Linked path: '+value)

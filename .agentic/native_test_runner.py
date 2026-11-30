@@ -61,6 +61,11 @@ def _counts(data):
         tags={x.tag.split('}')[-1] for x in case}
         if tags & {'error','failure'}:failed+=1
         elif 'skipped' in tags:skipped+=1
+    # Some runners report suite-level setup errors without a testcase.
+    for suite in root.iter():
+        if suite.tag.split('}')[-1] in ('testsuite','testsuites'):
+            for key in ('failures','errors'):
+                if int(suite.get(key,'0'))>0:failed=max(failed,1)
     return len(cases),failed,skipped
 
 
