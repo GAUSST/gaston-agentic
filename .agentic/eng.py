@@ -148,26 +148,39 @@ def stamp():
 
 
 def require_setup_complete(*, require_models=True):
-    """Block all daily commands until this workspace completed initialization."""
+    """Block daily commands until this workspace completed initialization."""
     status = LOCAL / 'setup-status.json'
-    if not CFG_FILE.is_file() or not status.is_file():
-        fail('Setup is incomplete. Run dev init first.')
+    if not CFG_FILE.is_file():
+        fail('Setup is incomplete: project configuration is missing. Run dev init first.')
+    if not status.is_file():
+        fail('Setup is incomplete: setup status is missing. Run dev init first.')
     try:
         data = json.loads(status.read_text(encoding='utf-8'))
         cfg = json.loads(CFG_FILE.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or not isinstance(cfg, dict):
+            raise ValueError('Invalid setup record')
         prefs = cfg.get('preferences', {})
-        complete = (data.get('ready') is True and
-                    Path(data.get('project', '')).resolve() == ROOT.resolve() and
-                    prefs.get('builder') in ('codex','claude') and
-                    prefs.get('reviewer') in ('codex','claude'))
-        if complete and require_models:
-            saved_models=cfg.get('models',{})
-            complete=all(bool(saved_models.get(prefs[role]+'_'+role))
-                         for role in ('builder','reviewer'))
+        if not isinstance(prefs, dict):
+            raise ValueError('Invalid role configuration')
+        saved_project = data.get('project')
+        if not isinstance(saved_project, str) or not saved_project or Path(saved_project).resolve() != ROOT.resolve():
+            fail('Setup is incomplete: the saved setup status belongs to a different or unknown workspace. Run dev init first.')
+        if data.get('ready') is not True:
+            if data.get('state') == 'in_progress':
+                fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
+            fail('Setup is incomplete: readiness checks did not pass. See setup-status.json for recorded blockers and run dev init.')
+        for role in ('builder', 'reviewer'):
+            provider = prefs.get(role)
+            if provider not in ('codex', 'claude'):
+                fail(f'Setup is incomplete: the {role} provider is missing or invalid. Run dev init first.')
+            if require_models:
+                models = cfg.get('models', {})
+                if not isinstance(models, dict):
+                    raise ValueError('Invalid model configuration')
+                if not models.get(provider + '_' + role):
+                    fail(f'Setup is incomplete: the {provider}/{role} model is missing. Run dev init first.')
     except (OSError, ValueError, TypeError):
-        complete = False
-    if not complete:
-        fail('Setup is incomplete or a role model is missing. Run dev init first.')
+        fail('Setup is incomplete: the saved configuration or setup status is unreadable or invalid. Run dev init first.')
 
 
 def reasoning_for(provider: str, role: str) -> str:
