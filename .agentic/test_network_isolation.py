@@ -450,7 +450,7 @@ pathlib.Path("report.xml").write_text('<testsuite tests="1"><testcase name="jvm_
                     client.connect(path)
                     peer,_=listener.accept();peer.close()
             with socket.socket(socket.AF_UNIX) as client:
-                client.connect('\\0'+abstract_name)
+                client.connect('\0'+abstract_name)
                 peer,_=host_abstract.accept();peer.close()
 
 if __name__ == '__main__':
