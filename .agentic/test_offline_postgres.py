@@ -72,9 +72,10 @@ class RealPostgresTests(unittest.TestCase):
         psql=offline_postgres.binaries(16)['psql']
         address=next(a for a in subprocess.check_output(['hostname','-I'],text=True).split()
                      if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp, socket.socket() as host:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as host, socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp); backend=root/'backend';backend.mkdir()
             host.bind((address,0));host.listen()
+            host_socket_path=root/'host.sock';host_unix.bind(str(host_socket_path));host_unix.listen()
             endpoint=host.getsockname()
             (backend/'pom.xml').write_text('<project/>')
             (backend/'gaston-postgres.json').write_text('{"major":16}')
@@ -94,7 +95,7 @@ class RealPostgresTests(unittest.TestCase):
                 'suite':'src/test/http.json','readiness_path':'/health'}))
             wrapper=backend/'mvnw'
             wrapper.write_text('#!'+sys.executable+'\n'+'''
-import json, os, socket, subprocess, sys
+import json, os, socket, subprocess, sys, stat
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 assert '-o' in sys.argv
@@ -102,12 +103,17 @@ assert os.environ['GASTON_TEST_DB_MODE']=='isolated_postgres'
 assert os.geteuid()!=0
 assert 'DOCKER_HOST' not in os.environ
 assert 'SPRING_DATASOURCE_URL' not in os.environ
+assert not stat.S_ISSOCK(os.lstat(HOST_SOCKET).st_mode)
 try:
-    socket.socket(socket.AF_UNIX)
-except PermissionError:
+    socket.socket(socket.AF_UNIX).connect(HOST_SOCKET)
+except OSError:
     pass
 else:
-    raise AssertionError('Unix socket escaped')
+    raise AssertionError('Host pathname Unix socket escaped')
+local='/tmp/gaston-private-'+str(os.getpid())+'.sock'
+server=socket.socket(socket.AF_UNIX);server.bind(local);server.listen()
+client=socket.socket(socket.AF_UNIX);client.connect(local);peer,_=server.accept()
+peer.close();client.close();server.close();os.unlink(local)
 try:
     socket.create_connection(ENDPOINT, timeout=2)
 except OSError:
@@ -135,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),Handler).serve_forever()
-'''.replace('PSQL',repr(psql)).replace('ENDPOINT',repr(endpoint)))
+'''.replace('PSQL',repr(psql)).replace('ENDPOINT',repr(endpoint)).replace('HOST_SOCKET',repr(str(host_socket_path))))
             wrapper.chmod(0o755)
             front=root/'admin';front.mkdir()
             (front/'node_modules').symlink_to(modules,target_is_directory=True)
