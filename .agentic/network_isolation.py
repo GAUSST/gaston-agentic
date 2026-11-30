@@ -412,7 +412,7 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
         def managed_run(*args, **kwargs):
             return managed_backend._run(*args, **kwargs, database_env=database_env, scoped_docker=allow_docker)
         result = web_acceptance.run_browser(root, project, execute=execute,
-                                            managed_run=managed_run, **options)
+                                            managed_run=managed_run, allow_docker=allow_docker, **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
     return result
