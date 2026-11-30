@@ -217,7 +217,7 @@ class StrictCompileReceiptTests(unittest.TestCase):
                 self.assertTrue(result['requires_revision'])
                 self.assertEqual(orchestration.read_record(folder/'state.json')['stage'],'needs_lead_decision')
 
-    def test_live_builder_handoff_blocks_non_pass_receipt(self):
+    def test_live_builder_handoff_preserves_non_pass_receipt_as_advisory(self):
         import context_brief, eng, live_builder_worker
         for status in ('blocked','stale','fail','not_run','unknown'):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
@@ -246,9 +246,9 @@ class StrictCompileReceiptTests(unittest.TestCase):
                      patch.object(eng,'write_summary'):
                     live_builder_worker.process('demo-task')
                 build=orchestration.read_record(folder/'build.json')
-                self.assertEqual(build['status'],'blocked')
-                self.assertIn(status,build['questions'][0])
-                self.assertEqual(states,['implementing','needs_lead_decision'])
+                self.assertEqual(build['status'],'done')
+                self.assertEqual(build['compile_preflight_advisory'][0]['status'],status)
+                self.assertEqual(states,['implementing','awaiting_lead_review'])
 
     def test_builder_and_lead_prompts_require_explicit_network_authorization(self):
         import eng
