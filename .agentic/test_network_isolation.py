@@ -19,6 +19,19 @@ class IsolationTests(unittest.TestCase):
                 network_isolation.isolated_command([sys.executable, '-c', 'pass'])
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')
+    def test_pid_namespace_uses_a_matching_procfs_view(self):
+        probe = (
+            "import os; from pathlib import Path; "
+            "visible = int(Path('/proc/self').resolve().name); "
+            "assert visible == os.getpid(), "
+            "f'procfs PID {visible} != namespace PID {os.getpid()}'"
+        )
+        command = network_isolation.isolated_command(
+            [sys.executable, '-I', '-c', probe])
+        result = subprocess.run(command, capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')
     def test_real_child_and_grandchild_cannot_reach_host_nonloopback(self):
         # Discover a host non-loopback address without contacting an external service.
         addresses = subprocess.check_output(['hostname', '-I'], text=True).split()
@@ -317,8 +330,15 @@ http.get(api + '/health', r => {
         import managed_backend
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for result in (backend_runner.run(root, 'backend'),
-                           managed_backend.run(root, 'backend')):
+            results = [
+                backend_runner.run(root, 'backend'),
+                managed_backend.run(root, 'backend'),
+                network_isolation.run_worker('web_browser', root, 'backend',
+                                             options={}, timeout=10),
+                network_isolation.run_worker('native_tests', root, 'backend',
+                                             options={}, timeout=10),
+            ]
+            for result in results:
                 self.assertEqual(result['status'], 'blocked', result)
                 self.assertEqual(result['reason_code'], 'NETWORK_ISOLATION_UNAVAILABLE')
                 self.assertFalse(result['network_enforced'])
@@ -371,10 +391,61 @@ Path('report.xml').write_text('<testsuite tests="1"><testcase name="test_actual_
             self.assertTrue(result['network_enforced'])
             self.assertFalse(result['network_allowed'])
 
-    @unittest.skipUnless(sys.platform=='linux' and shutil.which('java') and shutil.which('javac'),
-                         'Linux worker with a JDK is required for the JVM Attach API regression')
+    @unittest.skipUnless(sys.platform=='linux', 'Linux namespace worker')
+    def test_inaccessible_system_socket_does_not_block_offline_worker(self):
+        if os.geteuid() != 0:
+            sudo = shutil.which('sudo')
+            if not sudo:
+                self.skipTest('Passwordless sudo is required to create an unmapped system-owned socket fixture')
+            try:
+                subprocess.run([sudo, '-n', 'true'], check=True, capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                self.skipTest('Passwordless sudo is unavailable for the protected-socket fixture')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            project = root/'project'
+            project.mkdir()
+            socket_path = project/'protected-system.sock'
+            with socket.socket(socket.AF_UNIX) as protected:
+                protected.bind(str(socket_path))
+                protected.listen()
+                os.chmod(socket_path, 0o600)
+                foreign_uid = 65534 if os.getuid() != 65534 else 65533
+                if os.geteuid() == 0:
+                    os.chown(socket_path, foreign_uid, foreign_uid)
+                else:
+                    subprocess.run([sudo, '-n', 'chown', f'{foreign_uid}:{foreign_uid}',
+                                    str(socket_path)], check=True, capture_output=True, timeout=10)
+                script = project/'protected_socket_probe.py'
+                script.write_text("""import pathlib, socket, sys
+path = pathlib.Path(sys.argv[1])
+assert path.is_socket(), 'protected system socket should remain visible'
+with socket.socket(socket.AF_UNIX) as client:
+    try:
+        client.connect(str(path))
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('inaccessible host socket was reachable')
+pathlib.Path('report.xml').write_text(
+    '<testsuite tests="1"><testcase name="protected_socket"/></testsuite>')
+""")
+                result = network_isolation.run_worker(
+                    'native_tests', root, 'project',
+                    options={'argv':[sys.executable, str(script), str(socket_path)],
+                             'reports':['report.xml'], 'timeout_seconds':20},
+                    timeout=40)
+            self.assertEqual(result['status'], 'pass', result)
+            self.assertTrue(result['network_enforced'], result)
+            self.assertFalse(result['network_allowed'], result)
+            self.assertEqual(result['tests'], 1, result)
+
+    @unittest.skipUnless(sys.platform=='linux', 'Linux namespace worker')
     def test_jvm_attach_works_with_private_unix_sockets_and_host_sockets_stay_hidden(self):
         import uuid
+        java=shutil.which('java');javac=shutil.which('javac')
+        if not java or not javac:
+            self.skipTest('A JDK is required for the JVM Attach API regression')
         with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as host_project, \
              socket.socket(socket.AF_UNIX) as host_tmp, socket.socket(socket.AF_UNIX) as host_abstract:
             root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
@@ -399,7 +470,6 @@ Path('report.xml').write_text('<testsuite tests="1"><testcase name="test_actual_
                         System.out.println("ATTACH_OK");
                     }
                 }''')
-            java=shutil.which('java');javac=shutil.which('javac')
             compile_result=subprocess.run([javac,'--add-modules','jdk.attach',
                 str(folder/'AttachTarget.java'),str(folder/'AttachClient.java')],
                 capture_output=True,text=True,timeout=60)
