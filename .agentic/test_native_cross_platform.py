@@ -92,7 +92,7 @@ class NativePlatformTests(unittest.TestCase):
             reservation.write_bytes(b'{"token":')
             self.assertEqual(recovery.corruption_status(root)['tasks'],
                              [{'task_id':folder.name,'status':'corrupt'}])
-            with self.assertRaisesRegex(ValueError, 'dev recover'):
+            with self.assertRaisesRegex(ValueError, 'restart Gaston with dev'):
                 orch.read_record(state)
             with self.assertRaises(ValueError):
                 verification_coordination.active(root)
@@ -1121,5 +1121,49 @@ with c.reserve(root, 'flutter_analyze', '.', task_id='flutter-interrupted') as r
             self.assertTrue(session_store.provider_child_active({
                 'pid':100,'start_ticks':str(200_000_000),'isolated_group':True
             }))
+
+class ApprovedPublicCLI(unittest.TestCase):
+    def test_command_surface(self):
+        import contextlib
+        import io
+        import eng
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as exc:
+            eng.main(['--help'])
+        self.assertEqual(exc.exception.code, 0)
+        self.assertIn('{init,sessions,models,uninstall}', output.getvalue())
+        self.assertIn('Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update',
+                      ' '.join(output.getvalue().split()))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            eng.main(['recover'])
+        self.assertEqual(exc.exception.code, 2)
+
+    def test_normal_start_detects_corruption_and_requires_consent(self):
+        import eng
+        import runtime_recovery as recovery
+        bad = {'tasks': [{'task_id': 'affected-task', 'status': 'corrupt'}],
+               'reservation': 'corrupt', 'reservation_task_candidates': []}
+        clean = {'tasks': [], 'reservation': 'missing', 'reservation_task_candidates': []}
+        for tty, reply in ((False, 'yes'), (True, ''), (True, 'no')):
+            with self.subTest(tty=tty, reply=reply), patch.object(eng, 'require_setup_complete'), patch.object(eng, 'chat_command') as chat, patch.object(recovery, 'corruption_status', return_value=bad), patch.object(recovery, 'repair_corrupted_records') as repair, patch.object(eng.sys.stdin, 'isatty', return_value=tty), patch('builtins.input', return_value=reply):
+                with self.assertRaises(SystemExit):
+                    eng.main([])
+                repair.assert_not_called()
+                chat.assert_not_called()
+        with patch.object(eng, 'require_setup_complete'), patch.object(eng, 'load_config', return_value={'preferences': {'reviewer': 'claude'}}), patch.object(eng, 'chat_command') as chat, patch.object(recovery, 'corruption_status', side_effect=[bad, clean]), patch.object(recovery, 'repair_corrupted_records', return_value={'recovered': True, 'archive': 'private/archive'}) as repair, patch.object(eng.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='yes'):
+            eng.main([])
+        repair.assert_called_once_with(eng.ROOT, 'affected-task', developer_confirmed=True)
+        chat.assert_called_once_with('claude', role='reviewer')
+
+    def test_healthy_start_does_not_prompt_or_repair(self):
+        import eng
+        import runtime_recovery as recovery
+        clean = {'tasks': [], 'reservation': 'missing', 'reservation_task_candidates': []}
+        with patch.object(eng, 'require_setup_complete'), patch.object(eng, 'load_config', return_value={'preferences': {'reviewer': 'claude'}}), patch.object(eng, 'chat_command') as chat, patch.object(recovery, 'corruption_status', return_value=clean), patch.object(recovery, 'repair_corrupted_records') as repair, patch('builtins.input') as prompt:
+            eng.main([])
+        repair.assert_not_called()
+        prompt.assert_not_called()
+        chat.assert_called_once_with('claude', role='reviewer')
+
 
 if __name__=='__main__':unittest.main()

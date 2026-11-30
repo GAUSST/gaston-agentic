@@ -2307,11 +2307,48 @@ def run_automated_task(task_id: str, *, builder: str, reviewer: str) -> None:
 
 
 
+def recover_before_lead_start():
+    """Keep corruption recovery inside ordinary startup, before any provider call."""
+    import runtime_recovery as recovery
+    previous = None
+    while True:
+        status = recovery.corruption_status(ROOT)
+        if not status['tasks'] and status['reservation'] != 'corrupt':
+            return
+        if status == previous:
+            fail('Recovery made no progress. Records preserved.')
+        previous = status
+        print('Corrupted or interrupted Gaston state detected. No provider has been started.')
+        print(json.dumps(status, indent=2, ensure_ascii=False))
+        if not sys.stdin.isatty():
+            fail('Restart the host, close all old processes, and open dev interactively to recover.')
+        candidates = sorted({row['task_id'] for row in
+                             status['tasks'] + status['reservation_task_candidates']})
+        if not candidates:
+            fail('Cannot identify the affected task. Records preserved.')
+        try:
+            task_id = candidates[0] if len(candidates) == 1 else input(
+                'Identify the affected task ID from the listed candidates (Enter to cancel): ').strip()
+            if task_id not in candidates:
+                fail('Recovery cancelled or affected task not identified. Records preserved.')
+            answer = input('Confirm the host restarted and all previous Gaston, Claude/Codex and '
+                           'test processes are closed. Repair task ' + task_id + '? [y/N]: ').strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            fail('Recovery cancelled. Records preserved.')
+        if answer not in ('y', 'yes', 'o', 'oui'):
+            fail('Recovery not authorized. Records preserved.')
+        result = recovery.repair_corrupted_records(ROOT, task_id, developer_confirmed=True)
+        if not result.get('recovered'):
+            fail('Recovery did not repair the reported corruption. Records preserved.')
+        print('Recovered task ' + task_id + '; no previous acceptance restored.')
+        print('Original records archived at ' + result['archive'])
+
+
 def main(argv: list[str] | None = None) -> None:
-    """Preserve the five established commands; `dev update` is dispatched by the launcher."""
+    """Preserve the approved public command surface; dev update is dispatched by the launcher."""
     parser=argparse.ArgumentParser(
         description='Gaston Agentic — dev opens the Engineering Lead; tools run through the agents.',
-        epilog='Commands: dev, dev init, dev sessions, dev models, dev recover, dev uninstall, dev update')
+        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update')
     sub=parser.add_subparsers(dest='command')
     init=sub.add_parser('init',help='Configure this workspace and its tools')
     init.add_argument('--non-interactive',action='store_true')
@@ -2320,26 +2357,10 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser('sessions',help='View enrolled sessions and recent activity')
     sub.add_parser('models',help='Interactively choose model, effort and Claude Advisor')
     sub.add_parser('uninstall',help='Remove Gaston Agentic from this workspace')
-    recover=sub.add_parser('recover',help='Diagnose or safely repair corrupted task state after restart')
-    recover.add_argument('task_id',nargs='?')
-    recover.add_argument('--confirm-restarted',action='store_true',help='Confirm host restart and all Gaston/provider/test processes closed')
     args=parser.parse_args(argv)
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
-        return
-    if args.command=='recover':
-        import runtime_recovery
-        try:
-            result = (runtime_recovery.repair_corrupted_records(ROOT, args.task_id,
-                        developer_confirmed=args.confirm_restarted) if args.task_id
-                      else runtime_recovery.corruption_status(ROOT))
-            print(json.dumps(result, indent=2, ensure_ascii=False))
-            if not args.task_id and (result['tasks'] or result['reservation'] == 'corrupt'):
-                print('Close all Gaston/provider/test sessions after restarting the host, then run:')
-                print('  dev recover TASK_ID --confirm-restarted')
-        except (ValueError, OSError, RuntimeError) as exc:
-            fail(str(exc))
         return
     if args.command=='uninstall':
         from uninstall import uninstall
@@ -2354,6 +2375,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command=='sessions':
         sessions_command('show',None,None,False,None)
         return
+    recover_before_lead_start()
     cfg=load_config()
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
