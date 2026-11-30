@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v1.8.0",
+  "release": "v1.8.1",
   "files": {
     ".agentic/LAUNCHER.md": "b59e4b2414bc3d0bb9e12d75802c50c6805582b241305f513265e178323c1bd0",
     ".agentic/acceptance_audit.py": "25c2c0ef3a4b05a580c3be9cea944c0c38d6d3cdf5e112d5c5cac2e9657a7622",
@@ -80,7 +80,7 @@
     ".agentic/token_intelligence.py": "3b5720fa71e791c1bcbd99a32a85e5ca09686e03433300cc4fc0c0276cd6ca33",
     ".agentic/uninstall.py": "060c343c31af86feb5d452f71f8f67ad26ade28c4129eb4a186d4caafdd3c2cc",
     ".agentic/verification_brief.py": "b33c5e40745913127200e09fb69f104c763f93fcbe1fe6f28ebbdd492fe37089",
-    ".agentic/verification_mcp.py": "b90ac69dd59a5cd139a066e49bf9bc737203dfb78efc8aec89ee4b649569436a",
+    ".agentic/verification_mcp.py": "04d1bef9ad7e29e01b659303299fb817edfa576b93d25e53c7131404c91936e6",
     ".agentic/verification_planner.py": "93978f5390b2381420b60cd969dd867714e3b76ee06bcdd3774456ede04b17e9",
     ".agentic/workspace_checks.py": "6d6e4e8cd8cca962ae1fb9143167e294d7c989bc775f432d0104fc8edb983bf5",
     ".agentic/workspace_git.py": "c0c96ebdaece3c1c16dc29b696a5f518288f370839636f7d1b19c41f44fcddfd",
@@ -94,12 +94,12 @@
     "CLAUDE.md": "2f92d9a7e88aece5432fbfdef3bfc73da5e415dfd5a969fa4c682676983c80b8",
     "README.md": "3741abb6014b2f6b497c17f020fe2b1a012bdcebe51373ec5befde4fc6fadc71",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "ce7756d4783f2dd452a19f564038bf31368b94bebfb3e14205b1bfdffd8e99bf",
+    "docs/BACKEND_VERIFICATION.md": "2b4b3a44928f80d06a95a2525649cf28caa5ef64fe76a7ec343b5ce4a0deee47",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "152c76137b82a35f3fee042305a76ffb0c13dd8f8fda72fc0fb8a2f2e6523cdd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "fefc8b16dfdc2d8d604b92962c9d184f306f781e2778b7fa6f6140a6dfe9362c",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "0450925435fbc527e6b27a232c8fd85c774a54385ff732ca41399e9f548f2fd6",
+    "pyproject.toml": "809791184139468c64f38aef472376779560187f3e93c82682b1094ed30ef210",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "207f6e7852461c4f904fbf3b0bed3f6fff29620dd2313985e164324e454f021e",
@@ -142,7 +142,7 @@
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "89525d80c879291b29956b1ca006d9748edfb9ae70ca1ad9857a58e5a8e8f4a4",
     ".agentic/docker_gateway.py": "1a3a4de5cfbf0ae1a4e9af66cd4c2073faf423bdce5a6b496e12c9cda6b3cff7",
-    ".agentic/test_docker_gateway.py": "43d864cb958eee6bf0e0506c1a5d3f3b34734c57d6dbf143fc8fc94154103f12"
+    ".agentic/test_docker_gateway.py": "c2d68f11f38a460d6401f0461af1be85589ddfb5db886ff2041df7075a1adc14"
   },
-  "build": "1.8.0"
+  "build": "1.8.1"
 }

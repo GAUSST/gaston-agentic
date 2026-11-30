@@ -112,9 +112,15 @@ The runner selects an installed compatible JDK, runs Maven `test-compile spring-
 Linux Docker Engine 28+ supports the scoped Docker gateway for existing
 Testcontainers PostgreSQL, SMTP and other cached disposable TCP services.
 Request `allow_docker=true` on `run_backend_tests`, `run_project_web_tests`
-or task-linked backend, API or browser verification. The tool returns the
-exact one-time Docker approval message, separate from Internet approval.
-No generic or prior approval is reusable. Maven/Gradle stays offline.
+or task-linked backend, API or browser verification. First the Lead calls
+`request_docker_approval` with all exact intended checks, displays the returned
+human-readable list verbatim, and asks the developer for one reply: yes or
+approve all (no declines). This records a session-bound immutable batch
+before the reply. Each listed check is authorized once; unlisted projects,
+tasks, goals and selectors are denied. A later user message or an expired
+request requires a new batch. No Internet permission is included. The
+legacy exact single-check approval remains compatible; it is not the
+normal interaction. Maven/Gradle stays offline.
 
 Use a local Docker Unix socket and already cached test images plus
 `python:3.12-alpine` (the trusted relay). Prepare missing images separately
@@ -127,7 +133,7 @@ The broker owns cleanup; Testcontainers Ryuk and startup probes are disabled
 only for this scoped run. Only random TCP ports are supported; noninteractive, nonprivileged exec is scoped to owned containers. Archive, custom networks and mounts remain unsupported and block. Use trusted cached
 images; not a general malicious-code or filesystem sandbox. Results record
 Docker permission, immutable image IDs and cleanup separately. Docker-backed
-results are not reused across tasks. Fresh runs require fresh grants.
+results are not reused across tasks. A batch grants each listed run once, not future retries or additional checks.
 
 Do not combine this mode with `gaston-postgres.json` or online approval.
 Windows/macOS still fail closed when native isolation is unavailable.
