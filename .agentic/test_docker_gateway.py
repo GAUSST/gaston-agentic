@@ -96,9 +96,10 @@ class RealDockerTests(unittest.TestCase):
         psql='/usr/lib/postgresql/16/bin/psql'
         self.assertTrue(Path(psql).is_file())
         address=next(a for a in subprocess.check_output(['hostname','-I'],text=True).split() if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host:
+        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host,socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp);backend=root/'backend';backend.mkdir()
             host.bind((address,0));host.listen();endpoint=host.getsockname()
+            host_socket=backend/'host.sock';host_unix.bind(str(host_socket));host_unix.listen()
             (backend/'pom.xml').write_text('<project/>')
             props=backend/'.mvn/wrapper/maven-wrapper.properties';props.parent.mkdir(parents=True)
             props.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip')
@@ -113,7 +114,7 @@ class RealDockerTests(unittest.TestCase):
             (backend/'gaston-e2e.json').write_text(json.dumps({'main_class':'example.Launcher','suite':'src/test/http.json','readiness_path':'/health'}))
             wrapper=backend/'mvnw'
             wrapper.write_text('#!'+sys.executable+'\n'+'''
-import http.client,json,os,socket,smtplib,subprocess,sys,time
+import http.client,json,os,socket,smtplib,subprocess,sys,time,stat
 from urllib.parse import urlparse
 from http.server import BaseHTTPRequestHandler,HTTPServer
 assert '-o' in sys.argv
@@ -132,9 +133,15 @@ def create(image,port,env):
     return int(inspect['NetworkSettings']['Ports'][str(port)+'/tcp'][0]['HostPort'])
 api('POST','/images/create?fromImage=example.invalid/forbidden',expected=403)
 api('POST','/containers/create',{'Image':'postgres:16-alpine','HostConfig':{'Privileged':True}},403)
-try:socket.socket(socket.AF_UNIX)
-except PermissionError:pass
-else:raise AssertionError('host Unix socket allowed')
+assert not stat.S_ISSOCK(os.lstat(HOST_SOCKET).st_mode)
+try:
+    socket.socket(socket.AF_UNIX).connect(HOST_SOCKET)
+except OSError:pass
+else:raise AssertionError('host pathname Unix socket allowed')
+path='/tmp/gaston-private-probe-'+str(os.getpid())+'.sock'
+server=socket.socket(socket.AF_UNIX);server.bind(path);server.listen()
+client=socket.socket(socket.AF_UNIX);client.connect(path);peer,_=server.accept()
+peer.close();client.close();server.close();os.unlink(path)
 try:socket.create_connection(ENDPOINT,timeout=1)
 except OSError:pass
 else:raise AssertionError('direct egress allowed')
@@ -171,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         body=json.dumps({'rows':int(sql('SELECT count(*) FROM events')),'email':True}).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)
 HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),Handler).serve_forever()
-'''.replace('ENDPOINT',repr(endpoint)).replace('PSQL',repr(psql)).replace('PROBE',repr('import socket,sys\ntry: socket.create_connection('+repr(endpoint)+',timeout=1)\nexcept OSError: sys.exit(0)\nsys.exit(9)')))
+'''.replace('ENDPOINT',repr(endpoint)).replace('HOST_SOCKET',repr(str(host_socket))).replace('PSQL',repr(psql)).replace('PROBE',repr('import socket,sys\ntry: socket.create_connection('+repr(endpoint)+',timeout=1)\nexcept OSError: sys.exit(0)\nsys.exit(9)')))
             wrapper.chmod(0o755)
             front=root/'admin';front.mkdir();(front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
