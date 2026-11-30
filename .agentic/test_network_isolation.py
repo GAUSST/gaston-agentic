@@ -258,7 +258,7 @@ Path('driver-ran').write_text('yes')
         self.assertIsNotNone(shutil.which('node'), 'CI fixture requires Node')
         address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
                        if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener, socket.socket(socket.AF_UNIX) as host_unix:
             listener.bind((address, 0))
             listener.listen()
             port = listener.getsockname()[1]
@@ -340,7 +340,7 @@ class NativeProjectTestEvidence(unittest.TestCase):
                 self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'])['status'],'fail')
             self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['../report.xml'])['status'],'blocked')
 
-        @unittest.skipUnless(sys.platform=='linux','Linux namespace worker')
+    @unittest.skipUnless(sys.platform=='linux','Linux namespace worker')
     def test_real_native_command_returns_fresh_test_evidence_in_isolation(self):
         with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp).resolve();folder=root/'project';folder.mkdir()

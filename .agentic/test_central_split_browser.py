@@ -1,5 +1,6 @@
 """Split frontend/backend URL contract and actual headed spec selection."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -29,6 +30,21 @@ class SplitBrowserTests(unittest.TestCase):
             self.assertEqual(scoped['DOCKER_HOST'],'tcp://127.0.0.2:2375')
             self.assertNotEqual(scoped['DOCKER_HOST'],'unix:///var/run/docker.sock')
             self.assertNotIn('DOCKER_CONTEXT',scoped)
+
+    def test_run_browser_forwards_only_the_scoped_docker_gateway(self):
+        calls=[]
+        def execute(argv, **kwargs):
+            calls.append((argv,kwargs))
+            return {'exit_code':0}
+        def launcher(root, project, *, browser_check):
+            return {'status':browser_check('http://127.0.0.1:18080')['status'],
+                    'process_cleanup':'complete'}
+        with patch.dict(os.environ, {'DOCKER_HOST':'unix:///var/run/docker.sock'}, clear=False), \
+             patch.object(web.shutil,'which',return_value='node'), \
+             patch.object(managed_backend,'run',side_effect=launcher):
+            result=web.run_browser(self.root,'admin',execute=execute,allow_docker=True)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(calls[0][1]['env']['DOCKER_HOST'],'tcp://127.0.0.2:2375')
 
     def test_verification_tool_schemas_expose_timeout_and_scoped_docker(self):
         tools={tool['name']:tool for tool in vm.TOOLS}
