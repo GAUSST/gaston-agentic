@@ -180,6 +180,12 @@ _schema('request_docker_approval','Legacy compatibility: isolated Docker checks 
                           'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','browser']},
                           'test_filter':{'type':['string','null']}},
             'required':['operation','project','goal']}}},['checks'])
+_schema('request_network_approval','Prepare a human-readable request for explicit Internet permission for specific project checks. Present approval_prompt to the developer; interpret their actual natural-language response. For a genuinely affirmative response pass its verbatim text in approval_quote and explicit_developer_approval=true. Never treat silence, refusal or unrelated text as consent. Permission is scoped to the listed checks and current developer reply, including justified retries.',
+        {'checks':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
+            'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','prepare_dependencies']},
+                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','test-compile']},
+                          'test_filter':{'type':['string','null']}},
+            'required':['operation','project','goal']}}},['checks'])
 for _tool in TOOLS:
     if _tool['name']=='delegate_to_builder':
         _tool['description']='Delegate ONE narrow implementation slice after Lead preflight; use plan_id/item_id for substantial work or exact paths and criteria for a single small Builder task. Lead owns investigations, test setup, small changes and review. Do not hand off a whole multi-part checkpoint. Continue independent Lead work concurrently.'
@@ -190,6 +196,9 @@ for _tool in TOOLS:
         _tool['inputSchema']['properties'].update(
             allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
             docker_approval_quote={'type':'string','description':'Legacy compatibility field; omit for ordinary isolated Docker runs by an enrolled Lead'})
+    if _tool['name']=='run_project_web_tests':
+        _tool['inputSchema']['properties'].update(test_filter={'type':'string','description':'Optional Playwright spec/file regex for focused diagnostics; omit for the full suite.'},
+            browser_project={'type':'string','description':'Optional configured Playwright project name'},timeout_seconds={'type':'integer','minimum':1,'maximum':1200})
     if _tool['name'] in ('run_backend_tests','run_task_acceptance_check'):
         _tool['inputSchema']['properties']['timeout_seconds']={'type':'integer','minimum':1,'maximum':1200,
             'description':'Optional backend test timeout; default 600 seconds. Use a larger budget for real integration suites.'}
@@ -347,7 +356,7 @@ def inspect_web_application(project,routes=None,widths=None,height=900,visible=F
     return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible))
 
 
-def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None):
+def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600):
     """Run the selected app's real Playwright specs with a managed lifecycle."""
     import workspace_checks
     import web_acceptance
@@ -362,13 +371,18 @@ def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker
     if allow_docker and _docker_grant is not _TASK_DOCKER_GRANT:
         denied=_grant_docker('browser_test',project,docker_approval_quote,goal='browser')
         if denied is not None:return denied
+    if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:return response('blocked',reason='Browser timeout must be between 1 and 1200 seconds')
+    options={'visible':visible}
+    if test_filter is not None:options['test_filter']=test_filter
+    if browser_project is not None:options['browser_project']=browser_project
+    if timeout_seconds!=600:options['timeout_seconds']=timeout_seconds
     if execute is not _DEFAULT_EXECUTE and not allow_docker:
-        return web_acceptance.run_browser(ROOT,project,execute=_execute_browser,external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),visible=visible)
+        return web_acceptance.run_browser(ROOT,project,execute=_execute_browser,external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),**options)
     import network_isolation
     # The backend, frontend and Playwright must share the same private
     # loopback. An external host-loopback server is not in that namespace.
     return network_isolation.run_worker('web_browser', ROOT, project,
-        options={'visible':visible}, timeout=900, **({'allow_docker':True} if allow_docker else {}))
+        options=options, timeout=timeout_seconds+300, **({'allow_docker':True} if allow_docker else {}))
 
 
 
@@ -429,14 +443,6 @@ def _docker_approval_prompt(operation,project,*,task_id=None,goal=None,test_filt
         'Approve Gaston network once: ','Approve Gaston isolated Docker once: ',1)
 
 
-_DOCKER_BATCH_TTL=3600
-_DOCKER_AFFIRMATIVE={'yes','y','approve','approve all','approved','aprove all','oui','oui pour tout','tout approuver'}
-
-
-def _plain_approval(text):
-    return isinstance(text,str) and ' '.join(text.strip().casefold().rstrip('.!').split()) in _DOCKER_AFFIRMATIVE
-
-
 def _approval_session():
     from session_store import Store
     if not LIVE_SERVER or not _authorized_delegate():raise ValueError('Live enrolled Lead authorization required')
@@ -447,10 +453,10 @@ def _approval_session():
     return provider,entry['id']
 
 
-def _docker_batch_directory():
+def _approval_directory(name):
     from platform_compat import protect_private_path
     local=project_state(ROOT)/'local'
-    directory=local/'docker-approval-batches'
+    directory=local/name
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     if directory.is_symlink() or not directory.resolve().is_relative_to(local.resolve()):
         raise ValueError('Unsafe approval directory')
@@ -498,20 +504,6 @@ def _validate_docker_batch(checks):
     return result
 
 
-def _batch_prompt(scopes):
-    labels={'backend_test':'Backend','task_backend':'Backend acceptance',
-            'task_api':'API acceptance','browser_test':'Browser','task_web':'Browser acceptance'}
-    lines=['Approve these isolated Docker checks (once each, Internet access OFF)?']
-    for i,s in enumerate(scopes,1):
-        detail=labels[s['operation']]+' — '+s['project']
-        if s['goal'] in ('test','verify'):
-            detail+=' — '+s['goal']+': '+(s['test_filter'] or 'full suite')
-        if s['task_id']:detail+=' — task '+s['task_id']
-        lines.append(str(i)+'. '+detail)
-    lines.append('Reply yes or approve all, or no to decline.')
-    return '\n'.join(lines)
-
-
 def _write_exclusive_approval(path,value):
     from platform_compat import protect_private_path
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -529,75 +521,121 @@ def _read_approval(path):
 
 
 def request_docker_approval(checks):
-    """Prepare a user-visible immutable batch before the next native user reply."""
+    """Compatibility endpoint; routine isolated local fixtures need no consent."""
+    if not LIVE_SERVER or not _authorized_delegate():
+        return response('blocked',reason='Enrolled Lead authorization required',docker_allowed=False,network_allowed=False)
     try:
-        provider,sid=_approval_session()
-        actual,event,_,_=_native_approval_context(provider,sid)
-        scopes=_validate_docker_batch(checks)
-        if LIVE_SERVER and _authorized_delegate():
-            return response('ready',checks=scopes,network_allowed=False,docker_allowed=True,
-                instruction='Run the proposed isolated local Docker checks with allow_docker=true; no additional approval or quote is needed. Retry or adjust checks within the authorized development task. Internet remains off.')
-        if not event or _plain_approval(actual):
-            raise ValueError('A batch must be registered before the developer approves it')
-        directory=_docker_batch_directory()
-        key=_batch_key(provider,sid,event);path=directory/(key+'.json')
-        prompt=_batch_prompt(scopes)
-        payload={'provider':provider,'session':sid,'request_event':event,'scopes':scopes,
-                 'prompt':prompt,'created':time.time()}
-        try:_write_exclusive_approval(path,payload)
-        except FileExistsError:
-            old=_read_approval(path)
-            if old.get('scopes')!=scopes or old.get('prompt')!=prompt or old.get('request_event')!=event:
-                raise ValueError('A different batch was already registered for this turn; obtain a new developer request')
-            if not 0<=time.time()-old['created']<=_DOCKER_BATCH_TTL:raise ValueError('Approval request expired')
-        return response('approval_required',batch_id=key,checks=scopes,approval_prompt=prompt,
-                        instruction='Present approval_prompt verbatim as visible assistant text, then wait for the next user reply. After yes, call each exact check once with allow_docker=true and omit docker_approval_quote.',
-                        network_allowed=False,docker_allowed=False,expires_in_seconds=_DOCKER_BATCH_TTL)
-    except (OSError,ValueError,RuntimeError,TypeError,KeyError) as exc:
-        return response('blocked',reason=str(exc),network_allowed=False,docker_allowed=False)
-
-
-def _consume_docker_batch(scope):
-    """A genuine immediate yes after a displayed immutable batch grants only its members."""
-    try:
-        provider,sid=_approval_session()
-        actual,event,previous,shown=_native_approval_context(provider,sid)
-        if not _plain_approval(actual) or not event or not previous:return False
-        directory=_docker_batch_directory()
-        key=_batch_key(provider,sid,previous)
-        record=_read_approval(directory/(key+'.json'))
-        if (record.get('provider')!=provider or record.get('session')!=sid or record.get('request_event')!=previous
-            or not 0<=time.time()-record['created']<=_DOCKER_BATCH_TTL or scope not in record['scopes']):
-            return False
-        prompt=_batch_prompt(record['scopes'])
-        if record.get('prompt')!=prompt:return False
-        # A tool return or an assistant claim is not consent. Require the
-        # actual visible prompt between the preceding and approving user turns.
-        normalize=lambda text:' '.join(text.split())
-        if normalize(prompt) not in normalize('\n'.join(shown)):return False
-        scope_key=hashlib.sha256(json.dumps(scope,sort_keys=True,separators=(',',':')).encode('utf-8')).hexdigest()
-        _write_exclusive_approval(directory/(key+'-'+scope_key+'.used.json'),
-            {'batch_id':key,'approval_event':event,'scope':scope,'consumed_at':time.time()})
-        return True
-    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError):return False
+        return response('ready',checks=_validate_docker_batch(checks),network_allowed=False,docker_allowed=True,
+            instruction='Run these local isolated Docker checks directly with allow_docker=true. No further approval needed.')
+    except (ValueError,OSError,TypeError) as exc:
+        return response('blocked',reason=str(exc),docker_allowed=False,network_allowed=False)
 
 
 def _grant_docker(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
-    # Enrolled Lead can exercise the constrained offline test capability as
-    # part of ordinary authorized development. No raw host socket, pulls or
-    # Internet access are granted. Native provider authorization still applies.
-    if LIVE_SERVER and _authorized_delegate():
-        return None
-    if _consume_docker_batch(_docker_scope(operation,project,task_id,goal,test_filter)):return None
-    denied=_grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter,docker=True)
-    if denied is not None:
-        denied['instruction']='Use request_docker_approval with all exact intended Docker checks, display its approval_prompt and wait for a plain yes or approve all. The legacy exact quote is still supported.'
-    return denied
+    if LIVE_SERVER and _authorized_delegate():return None
+    return response('blocked',reason='Isolated local Docker is available to an enrolled Lead; authorization missing.',
+                    reason_code='DOCKER_APPROVAL_REQUIRED',network_allowed=False,docker_allowed=False,
+                    approval_prompt=_docker_approval_prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter))
+
+
+def _network_scopes(checks):
+    import backend_runner
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:raise ValueError('Select the intended Internet-enabled checks')
+    projects={x['path'] for x in backend_runner.discover(ROOT)}
+    supported={'backend_test':('test','verify'),'task_backend':('test',),
+               'task_api':('managed_api',),'prepare_dependencies':('test-compile',)}
+    scopes=[]
+    for check in checks:
+        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter'}:
+            raise ValueError('Invalid network scope')
+        scope=_docker_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
+        operation,project,task,goal,selector=(scope[k] for k in ('operation','project','task_id','goal','test_filter'))
+        if operation not in supported or goal not in supported[operation] or project not in projects:
+            raise ValueError('Unsupported operation, goal or project')
+        if operation.startswith('task_'):
+            if not _task_folder(task):raise ValueError('Select an existing acceptance task')
+        elif task is not None:raise ValueError('Standalone check cannot have a task ID')
+        if selector is not None and (goal not in ('test','verify') or not isinstance(selector,str) or len(selector)>1000):
+            raise ValueError('Invalid test selector')
+        if any(isinstance(v,str) and any(ord(c)<32 or ord(c)==127 for c in v) for v in scope.values()):
+            raise ValueError('Invalid scope label')
+        if scope not in scopes:scopes.append(scope)
+    return scopes
+
+
+def _network_batch_prompt(scopes):
+    lines=['Allow Internet access for the following project checks and necessary retries? These runs do not enforce the offline network boundary.']
+    for i,s in enumerate(scopes,1):
+        label=s['goal']+' — '+s['project']
+        if s['task_id']:label+=' — task '+s['task_id']
+        if s['test_filter']:label+=' — '+s['test_filter']
+        lines.append(str(i)+'. '+label)
+    lines.append('Reply in your own words. You may decline.')
+    return '\n'.join(lines)
+
+
+def request_network_approval(checks):
+    """Register the exact external capability before asking the developer.
+
+    The enrolled AI interprets ordinary language. The engine verifies genuine
+    native user-message provenance and the displayed scope, not a fixed list
+    of affirmative words. It does not grant access from a tool result alone.
+    """
+    try:
+        provider,sid=_approval_session()
+        _,event,_,_=_native_approval_context(provider,sid)
+        if not event:raise ValueError('No genuine developer message in the enrolled session')
+        scopes=_network_scopes(checks)
+        key=_batch_key(provider,sid,event)
+        path=_approval_directory('network-requests')/(key+'.json')
+        prompt=_network_batch_prompt(scopes)
+        payload={'provider':provider,'session':sid,'request_event':event,'scopes':scopes,'prompt':prompt}
+        try:_write_exclusive_approval(path,payload)
+        except FileExistsError:
+            if _read_approval(path)!=payload:raise ValueError('Different network scope already requested for this turn')
+        return response('approval_required',approval_prompt=prompt,checks=scopes,network_allowed=False,
+            instruction='Present the question and exact scope to the developer. If they explicitly approve in any wording, use that genuine reply as approval_quote with explicit_developer_approval=true. Do not call online tools on ambiguous or negative replies.')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
+        return response('blocked',reason=str(exc),network_allowed=False)
+
+
+def _consume_network_request(scope,quote):
+    """Bind the Lead's semantic consent interpretation to the actual reply.
+
+    This is an audit/provenance boundary, not an independent language model
+    evaluating consent. Native provider permission remains authoritative.
+    A different developer message invalidates the current reply-based grant.
+    """
+    try:
+        provider,sid=_approval_session()
+        actual,event,previous,shown=_native_approval_context(provider,sid)
+        if not isinstance(quote,str) or not quote.strip() or actual!=quote or not event or not previous:return False
+        # Never interpret an explicit standalone refusal as approval even if
+        # accidentally passed by the caller. All other semantics belong to Lead.
+        if quote.strip().casefold().rstrip('.!') in ('no','non','no thanks','not approved','decline','reject','cancel','stop'):return False
+        directory=_approval_directory('network-requests')
+        key=_batch_key(provider,sid,previous);record=_read_approval(directory/(key+'.json'))
+        if record.get('provider')!=provider or record.get('session')!=sid or record.get('request_event')!=previous or scope not in record.get('scopes',[]):return False
+        prompt=_network_batch_prompt(record['scopes'])
+        normalize=lambda value:' '.join(value.split())
+        if record.get('prompt')!=prompt or normalize(prompt) not in normalize('\n'.join(shown)):return False
+        scope_key=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+        receipt=directory/(key+'-'+scope_key+'.approved.json')
+        payload={'scope':scope,'request_event':previous,'approval_event':event,'developer_message':actual}
+        try:_write_exclusive_approval(receipt,payload)
+        except FileExistsError:
+            if _read_approval(receipt)!=payload:return False
+        return True
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError):return False
 
 
 def _grant_network(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
-    return _grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter)
-
+    scope=_docker_scope(operation,project,task_id,goal,test_filter)
+    if _consume_network_request(scope,quote):return None
+    denied=_grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter)
+    if denied is not None:
+        denied['instruction']='Use request_network_approval for the intended Internet scope. The developer may approve in ordinary language. Legacy exact single-check authorization remains supported.'
+    return denied
 
 def _grant_capability(operation, project, quote, *, task_id=None, goal=None, test_filter=None,docker=False):
     """Consume a scoped user event once, only in the enrolled live Lead session.
@@ -1869,7 +1907,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
             result=managed_backend.run(ROOT,project,allow_network=allow_network,
                 explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
                 **({'allow_docker':True} if allow_docker else {}))
-    elif kind=='web':result=run_project_web_tests(project,**({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}))
+    elif kind=='web':result=run_project_web_tests(project,**({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}),
+        **({'test_filter':test_filter} if test_filter is not None else {}),**({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}))
     elif kind=='web_verify':
         import web_acceptance
         result=web_acceptance.run_local(ROOT,project,execute=execute)
@@ -2361,6 +2400,7 @@ CALLS={
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
+       'request_network_approval':lambda args:request_network_approval(args.get('checks')),
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600)),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
@@ -2374,7 +2414,7 @@ CALLS={
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
        'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False)),
-       'run_project_web_tests':lambda args:_standalone_verification('web',args.get('project'),lambda:run_project_web_tests(args.get('project'),args.get('visible',False),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''))),
+       'run_project_web_tests':lambda args:_standalone_verification('web',args.get('project'),lambda:run_project_web_tests(args.get('project'),args.get('visible',False),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),test_filter=args.get('test_filter'),browser_project=args.get('browser_project'),timeout_seconds=args.get('timeout_seconds',600))),
        'start_existing_emulator':lambda args:start_existing_emulator(args.get('name','')),
        'run_maestro_tests':lambda args:run_maestro_tests(args.get('relative_path','.maestro')),
        'finish_mobile_verification':lambda args:finish_mobile_verification(),
