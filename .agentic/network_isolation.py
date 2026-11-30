@@ -1,8 +1,9 @@
-"""Linux direct-IP network isolation primitive for managed verification.
+"""Linux direct-IP isolation for managed verification.
 
-This boundary isolates direct IP traffic and prevents access to host Unix
-sockets. It is not a filesystem sandbox. Never fall back to an unrestricted
-command when namespace or socket-filter setup fails.
+Worker-local AF_UNIX IPC is permitted for JVM attach and local tooling. A
+private mount namespace hides host /tmp and /run sockets, and the worker masks
+other pathname sockets present at launch. Abstract sockets are isolated by the
+network namespace. This is not a filesystem sandbox.
 """
 from __future__ import annotations
 import os
@@ -15,6 +16,7 @@ import ctypes
 import errno
 import json
 import tempfile
+import stat
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -35,7 +37,7 @@ def isolated_command(argv, *, preserve_uid=False):
     if preserve_uid and os.geteuid() == 0:
         raise IsolationUnavailable('Native PostgreSQL requires a non-root developer account')
     mapping = ['--map-current-user', '--keep-caps'] if preserve_uid else ['--map-root-user']
-    return [unshare, '--user', *mapping, '--net', '--pid',
+    return [unshare, '--user', *mapping, '--mount', '--net', '--pid',
             '--fork', '--kill-child', '--',
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
@@ -81,13 +83,14 @@ def _restrict_sockets():
             raise IsolationUnavailable('Could not install socket restriction: ' + name)
 
     try:
-        # Permit IP sockets in this loopback-only namespace, and netlink for
-        # ordinary interface discovery (for example Java getifaddrs).
+        # Permit worker-local AF_UNIX sockets (JVM Attach API and local IPC),
+        # IP sockets in the loopback-only namespace, and netlink discovery.
+        # Host pathname sockets are masked in the private mount namespace;
+        # abstract sockets are scoped by the private network namespace.
         for family in range(46):
-            if family not in (socket.AF_INET, socket.AF_INET6, socket.AF_NETLINK):
+            if family not in (socket.AF_UNIX, socket.AF_INET, socket.AF_INET6, socket.AF_NETLINK):
                 rule('socket', Compare(0, 4, family, 0), required=True)  # EQ
         rule('socket', Compare(0, 5, 46, 0), required=True)  # GE
-        # AF_UNIX socketpair creates a private pair, not a host connection.
         rule('socketpair', Compare(0, 1, socket.AF_UNIX, 0), required=True)  # NE
         # Block alternative async socket creation and namespace joining.
         for name in ('io_uring_setup', 'io_uring_enter', 'io_uring_register', 'setns'):
@@ -98,28 +101,124 @@ def _restrict_sockets():
         lib.seccomp_release(ctx)
 
 
+def _host_socket_paths():
+    """Snapshot host pathname sockets before entering the worker namespaces."""
+    if sys.platform != 'linux':
+        return []
+    try:
+        rows = Path('/proc/net/unix').read_text(encoding='utf-8').splitlines()[1:]
+    except OSError as exc:
+        raise IsolationUnavailable('Cannot enumerate host Unix sockets before isolation') from exc
+    paths = set()
+    for row in rows:
+        fields = row.split(None, 7)
+        if len(fields) != 8:
+            continue
+        value = fields[7]
+        if not value.startswith('/') or len(value) > 4096 or any(ord(c) < 32 for c in value):
+            continue
+        try:
+            path = os.path.realpath(value)
+            if stat.S_ISSOCK(os.lstat(path).st_mode):
+                paths.add(path)
+        except OSError:
+            continue
+    if len(paths) > 2048:
+        raise IsolationUnavailable('Too many host Unix sockets to mask safely')
+    return sorted(paths)
+
+
+def _workspace_stage(root):
+    """Keep a workspace visible if it lives below a directory made private."""
+    from contextlib import nullcontext
+    root = Path(root).resolve()
+    if not any(root.is_relative_to(Path(base)) for base in ('/tmp', '/run')):
+        return nullcontext(None)
+    if root in (Path('/tmp'), Path('/run')):
+        raise IsolationUnavailable('Workspace root cannot be the host temporary or runtime directory')
+    parent = Path('/var/tmp')
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise IsolationUnavailable('A private workspace mount is required for projects under /tmp or /run')
+    return tempfile.TemporaryDirectory(prefix='gaston-workspace-', dir=parent)
+
+
+def _mount_private_socket_space(root, stage, host_sockets):
+    """Hide host socket namespaces while retaining private worker-local AF_UNIX IPC."""
+    mount = shutil.which('mount', path=os.defpath + ':/usr/sbin:/sbin')
+    if not mount:
+        raise IsolationUnavailable('Linux isolation requires the mount utility')
+
+    def run(args):
+        try:
+            subprocess.run([mount, *args], check=True, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise IsolationUnavailable('Could not establish private host-socket mounts') from exc
+
+    root = Path(root).resolve()
+    if stage:
+        stage = Path(stage).resolve()
+        if not stage.is_dir() or stage.is_symlink():
+            raise IsolationUnavailable('Invalid private workspace mount point')
+        run(['--make-rprivate', '/'])
+        run(['--bind', str(root), str(stage)])
+    else:
+        run(['--make-rprivate', '/'])
+    run(['-t', 'tmpfs', '-o', 'size=1g,mode=1777,nosuid,nodev', 'tmpfs', '/tmp'])
+    run(['-t', 'tmpfs', '-o', 'size=32m,mode=755,nosuid,nodev', 'tmpfs', '/run'])
+    var_run = Path('/var/run')
+    if var_run.exists() and var_run.resolve() != Path('/run').resolve():
+        run(['-t', 'tmpfs', '-o', 'size=16m,mode=755,nosuid,nodev', 'tmpfs', '/var/run'])
+    if stage:
+        root.parent.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
+        run(['--bind', str(stage), str(root)])
+        run(['-u', str(stage)])
+        os.chdir(root)
+    for value in host_sockets:
+        path = Path(value).resolve()
+        if path.is_relative_to(Path('/tmp')) and not path.is_relative_to(root):
+            continue
+        if path.is_relative_to(Path('/run')) and not path.is_relative_to(root):
+            continue
+        if path.is_relative_to(Path('/var/run')) and not path.is_relative_to(root):
+            continue
+        try:
+            if not stat.S_ISSOCK(os.lstat(path).st_mode):
+                continue
+        except OSError:
+            continue
+        if not os.access(path.parent, os.X_OK) or not os.access(path, os.W_OK):
+            continue
+        run(['--bind', '/dev/null', str(path)])
+        if path.is_socket():
+            raise IsolationUnavailable('A host pathname Unix socket remained visible')
+
+
 def _enter(ip, setpriv, argv):
-    # The trusted helper runs only inside the freshly created namespace.
-    # Refuse to run project code if the namespace has any external interface.
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Expected a loopback-only network namespace')
     subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
                    stdin=subprocess.DEVNULL, timeout=10)
     drop = [setpriv, '--bounding-set=-all', '--inh-caps=-all',
             '--ambient-caps=-all', '--no-new-privs', '--']
+    request = {}
     if '--worker' in argv:
         request = json.loads(argv[argv.index('--worker')+2])
-        directory = request.get('docker_directory')
-        if directory:
-            helper = subprocess.Popen([*drop, sys.executable, '-I',
-                str(Path(__file__).with_name('docker_gateway.py')), '--relay', directory],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            deadline = __import__('time').monotonic()+10
-            while __import__('time').monotonic()<deadline and helper.poll() is None:
-                try:
-                    with socket.create_connection(('127.0.0.2',2375),timeout=.2):break
-                except OSError:__import__('time').sleep(.05)
-            else:raise IsolationUnavailable('Scoped Docker relay did not start')
+    _mount_private_socket_space(request.get('root', str(Path.cwd())),
+                                request.get('workspace_stage'),
+                                request.get('host_socket_paths', []))
+    directory = request.get('docker_directory')
+    if directory:
+        helper = subprocess.Popen([*drop, sys.executable, '-I',
+            str(Path(__file__).with_name('docker_gateway.py')), '--relay', directory],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        deadline = __import__('time').monotonic()+10
+        while __import__('time').monotonic()<deadline and helper.poll() is None:
+            try:
+                with socket.create_connection(('127.0.0.2',2375),timeout=.2):break
+            except OSError:__import__('time').sleep(.05)
+        else:raise IsolationUnavailable('Scoped Docker relay did not start')
     _restrict_sockets()
     os.execv(setpriv, [*drop, *argv])
 
@@ -147,6 +246,7 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
     except (OSError, TypeError, ValueError, AttributeError) as exc:
         return {**blocked('Invalid PostgreSQL fixture or project descriptor: '+str(exc)),
                 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
+    root = Path(root).resolve()
     if allow_docker:
         import docker_gateway
         if database:
@@ -155,7 +255,8 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
         if operation=='backend' and options.get('goal')=='test-compile':
             return blocked('Compile-only checks do not require Docker')
         try:
-            with docker_gateway.session() as broker:
+            local = _local_runtime_directory(root)
+            with docker_gateway.session(directory_parent=local) as broker:
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory))
                 images=sorted(broker.image_ids)
@@ -165,14 +266,29 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
                     'docker_cleanup':'unconfirmed'}
-    # Parent owns the data directory, so it can remove it even after a worker
-    # timeout kills the private PID namespace. No existing DB is touched.
     try:
-        with tempfile.TemporaryDirectory(prefix='gaston-postgres-') if database else _no_directory() as directory:
-            return _run_worker(operation, root, relative_path, options, timeout, database, directory)
+        if database:
+            local = _local_runtime_directory(root)
+            with tempfile.TemporaryDirectory(prefix='gaston-postgres-', dir=local) as directory:
+                return _run_worker(operation, root, relative_path, options, timeout, database, directory)
+        return _run_worker(operation, root, relative_path, options, timeout, database, None)
     except OSError:
         return {**blocked('Could not prepare or remove owned PostgreSQL fixture directory'),
                 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
+
+
+def _local_runtime_directory(root):
+    from project_layout import project_state
+    state = project_state(Path(root).resolve())
+    if state.is_symlink():
+        raise OSError('Project runtime state directory must not be a symlink')
+    local = state/'local'
+    if local.is_symlink():
+        raise OSError('Project-local runtime directory must not be a symlink')
+    local.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not local.is_dir():
+        raise OSError('Project-local runtime directory is unavailable')
+    return local
 
 
 def _no_directory():
@@ -181,24 +297,32 @@ def _no_directory():
 
 
 def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None):
+    root = Path(root).resolve()
     try:
-        payload = json.dumps({'root': str(Path(root).resolve()),
-                              'project': relative_path, 'options': options,
-                              'database': database, 'database_directory': directory,
-                              'docker_directory': docker_directory})
-        argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
-                                 '--worker', operation, payload], preserve_uid=database is not None)
-    except (IsolationUnavailable, OSError, TypeError, ValueError) as exc:
+        with _workspace_stage(root) as workspace_stage:
+            host_sockets = _host_socket_paths()
+            if docker_directory:
+                broker_root = Path(docker_directory).resolve()
+                host_sockets = [p for p in host_sockets if not Path(p).is_relative_to(broker_root)]
+            payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
+                                  'database': database, 'database_directory': directory,
+                                  'docker_directory': docker_directory, 'workspace_stage': workspace_stage,
+                                  'host_socket_paths': host_sockets})
+            argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
+                                     '--worker', operation, payload], preserve_uid=database is not None)
+            env = os.environ.copy()
+            for key in tuple(env):
+                if key.startswith(('LD_', 'DYLD_')) or key in {
+                    'XDG_RUNTIME_DIR','SSH_AUTH_SOCK','DBUS_SESSION_BUS_ADDRESS','GPG_AGENT_INFO',
+                    'PULSE_SERVER','DOCKER_HOST','DOCKER_CONTEXT','CONTAINER_HOST','PODMAN_HOST'
+                }:
+                    env.pop(key, None)
+            env.update(TMPDIR='/tmp', TMP='/tmp', TEMP='/tmp')
+            result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, encoding='utf-8', errors='replace',
+                                    timeout=timeout + (120 if database else 0))
+    except IsolationUnavailable as exc:
         return blocked(str(exc))
-    env = os.environ.copy()
-    # The trusted setup executable must not load caller-selected libraries.
-    for key in tuple(env):
-        if key.startswith(('LD_', 'DYLD_')):
-            env.pop(key, None)
-    try:
-        result = subprocess.run(argv, cwd=Path(root).resolve(), env=env,
-                                stdin=subprocess.DEVNULL, capture_output=True,
-                                encoding='utf-8', errors='replace', timeout=timeout + (120 if database else 0))
     except subprocess.TimeoutExpired:
         return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
     except OSError as exc:
@@ -212,28 +336,36 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             raise ValueError('Invalid isolated worker response')
     except (ValueError, TypeError):
         return blocked('Could not verify isolated worker response', unknown=True)
-    scope = ('Linux private network/PID namespace; scoped cached Docker fixtures on an internal isolated bridge; '
-             'no host socket or image pulls; trusted local images, not a filesystem sandbox') if docker_directory else (
-             'Linux private network/PID namespace and socket restrictions; loopback only; not a filesystem sandbox')
+    scope = ('Linux private network/PID/mount namespaces; worker-local Unix IPC; host pathname sockets masked; '
+             'scoped cached Docker fixtures on an internal isolated bridge; no host Docker socket or image pulls; '
+             'not a filesystem sandbox') if docker_directory else (
+             'Linux private network/PID/mount namespaces; worker-local Unix IPC; host pathname sockets masked; '
+             'abstract sockets isolated by network namespace; loopback only; not a filesystem sandbox')
     return {**record, 'network_allowed': False, 'network_policy': 'offline',
             'network_enforced': True, 'docker_allowed':bool(docker_directory),
             'network_scope':scope}
 
 
 def _worker(operation, payload):
-    # Verify the child is inside the expected boundary before importing any
-    # verification code. The parent never accepts an unstructured response.
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Worker does not have a private network namespace')
-    try:
-        probe = socket.socket(socket.AF_UNIX)
-    except PermissionError:
-        pass
-    else:
-        probe.close()
-        raise IsolationUnavailable('Worker socket restriction is not active')
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     request = json.loads(payload)
+    host_sockets = request.get('host_socket_paths', [])
+    if not isinstance(host_sockets, list) or any(not isinstance(p, str) for p in host_sockets):
+        raise IsolationUnavailable('Invalid host-socket isolation manifest')
+    if any(Path(p).is_socket() for p in host_sockets):
+        raise IsolationUnavailable('A host pathname Unix socket remained visible')
+    # Prove worker-local pathname IPC remains available for JVM attach and
+    # tools that use private Unix sockets under the isolated /tmp.
+    with tempfile.TemporaryDirectory(prefix='gaston-ipc-', dir='/tmp') as temp:
+        path = str(Path(temp)/'probe.sock')
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(path); server.listen(1)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect(path)
+                peer, _ = server.accept()
+                peer.close()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     root = Path(request['root'])
     project = request['project']
     options = request['options']

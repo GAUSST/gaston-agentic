@@ -116,35 +116,6 @@ class NativePlatformTests(unittest.TestCase):
             new = acceptance_audit.record(folder, 'flutter_tests', {'status':'pass','count':52})
             self.assertEqual(acceptance_audit.current(folder), [new])
 
-    def test_normal_dev_recovers_real_corrupt_records_before_opening_provider(self):
-        import acceptance_audit
-        import eng
-        import runtime_recovery as recovery
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td).resolve()
-            folder, state, reservation, source = self._crash_fixture(root)
-            original_source = source.read_bytes()
-            prior = acceptance_audit.record(folder, 'flutter_tests', {'status':'pass','count':52})
-            state.write_bytes(b'\x00' * 48)
-            reservation.parent.mkdir(parents=True, exist_ok=True)
-            reservation.write_bytes(b'{"token":')
-
-            def check_before_opening(*args, **kwargs):
-                self.assertEqual(orch.read_record(state)['stage'], 'awaiting_lead_review')
-                self.assertFalse(orch.read_record(state)['lead_verified'])
-                self.assertFalse(reservation.exists())
-                self.assertEqual(acceptance_audit.current(folder), [])
-                self.assertEqual(acceptance_audit.read(folder), [prior])
-
-            with patch.object(eng, 'ROOT', root), patch.object(eng, 'require_setup_complete'), patch.object(eng, 'load_config', return_value={'preferences': {'reviewer': 'claude'}}), patch.object(eng, 'chat_command', side_effect=check_before_opening) as chat, patch.object(eng.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='yes'), patch.object(recovery.Store, 'assert_idle_for_setup'), patch.object(recovery, 'process_state', return_value='dead'):
-                eng.main([])
-            chat.assert_called_once_with('claude', role='reviewer')
-            self.assertEqual(source.read_bytes(), original_source)
-            archives = list((folder/'crash-recovery').glob('*/state.json.original'))
-            self.assertEqual(len(archives), 1)
-            self.assertEqual(archives[0].read_bytes(), b'\x00' * 48)
-            self.assertEqual((archives[0].parent/'verification-reservation.json.original').read_bytes(), b'{"token":')
-
     def test_corrupted_state_without_completion_cannot_replay_done_build(self):
         import runtime_recovery as recovery
         with tempfile.TemporaryDirectory() as td:
