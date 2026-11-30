@@ -42,9 +42,9 @@ def isolated_command(argv, *, preserve_uid=False):
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
 def _restrict_sockets():
-    # A network namespace alone does not prevent connections to host Unix
-    # sockets (including Docker and system resolver services). Filter creation
-    # of those sockets before any project command is invoked.
+    # The mount namespace masks host pathname sockets, while the network
+    # namespace isolates abstract Unix sockets. AF_UNIX remains available for
+    # worker-local JVM attach and test-tool IPC.
     try:
         lib = ctypes.CDLL('libseccomp.so.2', use_errno=True)
     except OSError as exc:
@@ -173,7 +173,14 @@ def _mount_private_socket_space(root, stage, host_sockets):
         root.parent.mkdir(parents=True, exist_ok=True)
         root.mkdir(parents=True, exist_ok=True)
         run(['--bind', str(stage), str(root)])
-        run(['-u', str(stage)])
+        umount = shutil.which('umount', path=os.defpath + ':/usr/sbin:/sbin')
+        if not umount:
+            raise IsolationUnavailable('Linux isolation requires the umount utility')
+        try:
+            subprocess.run([umount, str(stage)], check=True, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise IsolationUnavailable('Could not release private workspace staging mount') from exc
         os.chdir(root)
     for value in host_sockets:
         path = Path(value).resolve()
