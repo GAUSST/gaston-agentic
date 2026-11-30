@@ -84,6 +84,68 @@ def parsed(raw):return json.loads(raw.decode('utf-8'))
 
 def empty(v):return v is None or v is False or v=='' or v==[] or v=={} or type(v) is int and v==0
 
+def _default_host_field(name, value):
+    """Recognize exact no-op Docker CLI defaults; never forward them."""
+    if value is None:
+        return True
+    if name == 'ConsoleSize':
+        return (isinstance(value, list) and len(value) == 2
+                and all(type(n) is int and n == 0 for n in value))
+    if name == 'MemorySwappiness':
+        return type(value) is int and value == -1
+    if name == 'LogConfig':
+        return (isinstance(value, dict) and not set(value) - {'Type', 'Config'}
+                and value.get('Type') in (None, '')
+                and value.get('Config') in (None, {}))
+    if name == 'RestartPolicy':
+        return (isinstance(value, dict) and not set(value) - {'Name', 'MaximumRetryCount'}
+                and value.get('Name') in (None, '', 'no')
+                and (value.get('MaximumRetryCount') is None
+                     or type(value['MaximumRetryCount']) is int and value['MaximumRetryCount'] == 0))
+    return False
+
+
+def _default_endpoint_ipam(value):
+    if value is None or value == {}:
+        return True
+    return (isinstance(value, dict) and not set(value) - {'IPv4Address', 'IPv6Address', 'LinkLocalIPs'}
+            and value.get('IPv4Address') in (None, '') and value.get('IPv6Address') in (None, '')
+            and value.get('LinkLocalIPs') in (None, []))
+
+
+def _default_networking(value):
+    """Accept only an unconfigured built-in bridge endpoint, then discard it."""
+    if value is None or value == {}:
+        return True
+    if not isinstance(value, dict) or set(value) != {'EndpointsConfig'}:
+        return False
+    endpoints = value['EndpointsConfig']
+    if endpoints is None or endpoints == {}:
+        return True
+    if not isinstance(endpoints, dict) or len(endpoints) != 1:
+        return False
+    name, settings = next(iter(endpoints.items()))
+    if name not in ('default', 'bridge') or not isinstance(settings, dict):
+        return False
+    strings = {'MacAddress', 'NetworkID', 'EndpointID', 'Gateway',
+               'IPAddress', 'IPv6Gateway', 'GlobalIPv6Address'}
+    sequences = {'Links', 'Aliases', 'DNSNames'}
+    integers = {'IPPrefixLen', 'GlobalIPv6PrefixLen', 'GwPriority'}
+    for key, item in settings.items():
+        if key in strings and item in (None, ''):
+            continue
+        if key in sequences and item in (None, []):
+            continue
+        if key == 'IPAMConfig' and _default_endpoint_ipam(item):
+            continue
+        if key == 'DriverOpts' and item in (None, {}):
+            continue
+        if key in integers and (item is None or type(item) is int and item == 0):
+            continue
+        return False
+    return True
+
+
 def sanitized_create(data,network,image,token):
     if not isinstance(data,dict):raise Denied('Expected container configuration object')
     allowed={'Image','Cmd','Entrypoint','Env','Labels','ExposedPorts','WorkingDir','User',
@@ -96,11 +158,14 @@ def sanitized_create(data,network,image,token):
     if not isinstance(hc,dict):raise Denied('Invalid HostConfig')
     safe={'PortBindings','NetworkMode','PublishAllPorts','AutoRemove','ShmSize','Memory',
           'MemorySwap','NanoCpus','CpuShares','CpuPeriod','CpuQuota','PidsLimit','ReadonlyRootfs','Init'}
-    if any(k not in safe and not empty(v) for k,v in hc.items()):
-        raise Denied('Unsupported host configuration fields: '+', '.join(sorted(k for k,v in hc.items() if k not in safe and not empty(v))))
+    defaults = {'ConsoleSize', 'LogConfig', 'MemorySwappiness', 'RestartPolicy'}
+    unsupported = [k for k, v in hc.items() if k not in safe and
+                   (not _default_host_field(k, v) if k in defaults else not empty(v))]
+    if unsupported:
+        raise Denied('Unsupported host configuration fields: '+', '.join(sorted(unsupported)))
     if hc.get('NetworkMode') not in (None,'','default','bridge') or hc.get('PublishAllPorts'):
         raise Denied('Only explicit random TCP test ports on the private network are supported')
-    if data.get('NetworkingConfig') not in (None,{}, {'EndpointsConfig':{}},{'EndpointsConfig':None}):
+    if not _default_networking(data.get('NetworkingConfig')):
         raise Denied('Custom Docker networks are not supported')
     ports=hc.get('PortBindings') or {}
     if not isinstance(ports,dict) or len(ports)>32:raise Denied('Invalid test port mappings')

@@ -14,9 +14,17 @@ import network_isolation
 
 class IsolationTests(unittest.TestCase):
     def test_unsupported_platform_fails_closed(self):
-        with patch.object(network_isolation.sys, 'platform', 'win32'):
-            with self.assertRaises(network_isolation.IsolationUnavailable):
-                network_isolation.isolated_command([sys.executable, '-c', 'pass'])
+        for platform in ('win32', 'darwin'):
+            with self.subTest(platform=platform), patch.object(network_isolation.sys, 'platform', platform):
+                with self.assertRaises(network_isolation.IsolationUnavailable):
+                    network_isolation.isolated_command([sys.executable, '-c', 'pass'])
+                with patch('docker_gateway.session') as docker, patch.object(network_isolation, '_run_worker') as worker:
+                    for operation in ('backend', 'api', 'web_browser', 'native_tests'):
+                        result = network_isolation.run_worker(operation, '.', '.', options={}, timeout=5, allow_docker=True)
+                        self.assertEqual(result['status'], 'blocked', result)
+                        self.assertFalse(result['network_enforced'])
+                    docker.assert_not_called()
+                    worker.assert_not_called()
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')
     def test_pid_namespace_uses_a_matching_procfs_view(self):
@@ -347,6 +355,30 @@ http.get(api + '/health', r => {
 
 
 class NativeProjectTestEvidence(unittest.TestCase):
+    def test_native_maven_reuses_pinned_wrapper_and_project_cache(self):
+        import native_test_runner
+        from project_layout import project_state
+        with tempfile.TemporaryDirectory(prefix='Gaston Java ') as tmp:
+            root=Path(tmp).resolve();folder=root/'backend';folder.mkdir()
+            (folder/'pom.xml').write_text('<project/>',encoding='utf-8')
+            wrapper=folder/('mvnw.cmd' if os.name=='nt' else 'mvnw')
+            wrapper.write_text('fixture',encoding='utf-8');wrapper.chmod(0o755)
+            props=folder/'.mvn/wrapper/maven-wrapper.properties';props.parent.mkdir(parents=True)
+            props.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip',encoding='utf-8')
+            cache=project_state(root)/'local/backend-dependencies'
+            env={}
+            with self.assertRaisesRegex(ValueError,'not cached'):
+                native_test_runner._native_maven_command(root,folder,['mvn','-Dtest=Example','test'],env)
+            cached=cache/'maven-user/wrapper/dists/apache-maven-3.10.0/ab12/bin'/('mvn.cmd' if os.name=='nt' else 'mvn')
+            cached.parent.mkdir(parents=True);cached.write_text('fixture',encoding='utf-8')
+            command=native_test_runner._native_maven_command(root,folder,['mvn','-Dtest=Example','test'],env)
+            self.assertEqual(command,[str(wrapper),'-Dmaven.repo.local='+str(cache/'maven-repository'),'-o','-Dtest=Example','test'])
+            self.assertEqual(env['MAVEN_USER_HOME'],str(cache/'maven-user'))
+            explicit=['mvn','-o','-Dmaven.repo.local=/custom','test']
+            self.assertEqual(native_test_runner._native_maven_command(root,folder,explicit,env),[str(wrapper),*explicit[1:]])
+            other=[sys.executable,'-V']
+            self.assertEqual(native_test_runner._native_maven_command(root,folder,other,env),other)
+
     def test_stale_and_failed_reports_are_not_success(self):
         import native_test_runner
         with tempfile.TemporaryDirectory() as tmp:

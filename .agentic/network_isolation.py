@@ -276,6 +276,10 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
     """
     if operation not in ('backend', 'api', 'web_browser', 'native_tests'):
         return blocked('Unsupported isolation operation')
+    # Do not inspect fixture state or contact Docker on a platform
+    # without a verified native isolation backend.
+    if sys.platform != 'linux':
+        return blocked('Native network isolation is not implemented on this OS; no unrestricted retry')
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import offline_postgres
     try:

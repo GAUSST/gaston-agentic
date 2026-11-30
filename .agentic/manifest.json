@@ -53,7 +53,7 @@
     ".agentic/test_launcher.py": "b0c76887949816aef738ab325c253907e0adc0e1d6480e6ba03b43d40a64581e",
     ".agentic/test_lead_autonomy.py": "e03b06beb7775d32e8a6ad59b1c1249deabb3a5bb75f235251ce5ccaeab77b94",
     ".agentic/test_lead_workspace.py": "633124d83c791ec9b19b4341a942179598ee061dc69613ac2c9da5a3151d3936",
-    ".agentic/test_native_cross_platform.py": "4d683aaa88602985045ccabcef463eb1330c54b7eca3b43ee088be0b1f5a5780",
+    ".agentic/test_native_cross_platform.py": "1c8e617e5b08d2e820ccc4b0ec5c34fae606f2fcd517f8126e57e2c2bb033161",
     ".agentic/test_project_continuity.py": "6692932d431441ae181021244a8f34b2baaa5024468394b49146992ee8ffef30",
     ".agentic/test_release_integrity.py": "6c3d8f69fb3fb3f92dede0f92fe13256e6ed450d5589c7315b465a249ada1282",
     ".agentic/test_runtime_recovery.py": "85f2188a78b7b5ee119bb0a83e060ad297766dbe27355833df56475f16aef8bc",
@@ -137,13 +137,13 @@
     ".agentic/test_documentation_review.py": "bdc92a427de521f87896353afb23aa1d6761ac2f30568b7b9a962dc124423e44",
     ".agentic/test_work_plan_supersession.py": "269a864cd7b33ace7b2f1aa723a690cb84c78e59c1a05bf67d0109d40df47c34",
     ".agentic/test_verification_logs.py": "df5516e87109aab63f6b694c160ffcf4304c6e7cbed64292f449196499dceb88",
-    ".agentic/network_isolation.py": "90f367b7e15a05a85b498751b2dd2b13daaf10e51bdef31bc038e7b650883d44",
-    ".agentic/test_network_isolation.py": "ea972236aa783e0e9a3fcecfa22c176877455b49489be15bd2cd55924c72e360",
+    ".agentic/network_isolation.py": "106219e76542ecc646618a6dbf5c34706a6ef7608a3ae7f380c8a086eb1771e1",
+    ".agentic/test_network_isolation.py": "d9975cdab282744a4b4ff94dd0cd861e5700efda964a4a7799f112a5b4e2acc3",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "3721caa209a9a6dfcab30272db5594eba406b7b1f4752c70a8df1afeb1b97b66",
-    ".agentic/docker_gateway.py": "7bb4bea316bc90ae26eec2f098f2043ada4cb289a4a222ee4407aa9ed86507da",
-    ".agentic/test_docker_gateway.py": "6ac0a457f5aced9e3f4aff4eca057fdba0851fcc1ef4bea09098aa8f80146a07",
-    ".agentic/native_test_runner.py": "60df8896d89bf1d1b815a401f4077cf7b2db15c2d132bc02c575b97e68d182a3"
+    ".agentic/docker_gateway.py": "4151d23f9aaf29e81d689fd288951ec1f1e2cef87bd3480781283305632450a2",
+    ".agentic/test_docker_gateway.py": "21b3c34d6ac8acc6870e33c00a03395872d3f719cd0cb69a5656ceeb577d1053",
+    ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039"
   },
   "build": "1.9.3"
 }
