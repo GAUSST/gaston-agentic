@@ -125,7 +125,7 @@ def repair_corrupted_records(root, task_id, *, developer_confirmed=False):
     if developer_confirmed is not True:
         raise ValueError('Confirm the host was restarted and all Gaston/provider/test processes are closed.')
     if not isinstance(task_id, str) or not re.fullmatch(r'[a-z0-9-]{8,120}', task_id):
-        raise ValueError('Specify the exact existing task ID shown by dev recover.')
+        raise ValueError('Specify the exact existing task ID shown during Gaston startup.')
     import orchestration as orch
     from task_runtime import critical_status, RUNNING
     root = Path(root).resolve()
