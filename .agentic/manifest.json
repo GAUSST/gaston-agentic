@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v1.9.0",
+  "release": "v1.9.1",
   "files": {
     ".agentic/LAUNCHER.md": "b59e4b2414bc3d0bb9e12d75802c50c6805582b241305f513265e178323c1bd0",
     ".agentic/acceptance_audit.py": "bceffb82b20db2e1b2c26b0e34827555f73e38f6d1f02e7c891632283abd5ae2",
@@ -53,7 +53,7 @@
     ".agentic/test_launcher.py": "b0c76887949816aef738ab325c253907e0adc0e1d6480e6ba03b43d40a64581e",
     ".agentic/test_lead_autonomy.py": "e03b06beb7775d32e8a6ad59b1c1249deabb3a5bb75f235251ce5ccaeab77b94",
     ".agentic/test_lead_workspace.py": "633124d83c791ec9b19b4341a942179598ee061dc69613ac2c9da5a3151d3936",
-    ".agentic/test_native_cross_platform.py": "466a3e72ed8761049b336c64608fef04884229447e8f569b78a717b0af4cbd79",
+    ".agentic/test_native_cross_platform.py": "0dfa55336ed50966ac4ef374e00b9dd84b25ac6d822c905dc110d3ab7c1177fc",
     ".agentic/test_project_continuity.py": "6692932d431441ae181021244a8f34b2baaa5024468394b49146992ee8ffef30",
     ".agentic/test_release_integrity.py": "6c3d8f69fb3fb3f92dede0f92fe13256e6ed450d5589c7315b465a249ada1282",
     ".agentic/test_runtime_recovery.py": "85f2188a78b7b5ee119bb0a83e060ad297766dbe27355833df56475f16aef8bc",
@@ -99,7 +99,7 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "1826348b031caf64558f5150c7cf2d206caebd486025cc180fafd0d3d845b4fa",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "ff2dc2e3637cbfa685be4daaf0a1ced15d4d72e4ca34fe98d1c171ac81618012",
+    "pyproject.toml": "c3e49e83512237f366a5f062e494be95a401f1f4348528ac884f112f6f0ffdf8",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "207f6e7852461c4f904fbf3b0bed3f6fff29620dd2313985e164324e454f021e",
@@ -145,5 +145,5 @@
     ".agentic/test_docker_gateway.py": "e06db7d017b0b41d518b1e7bb72dc16c59a47d9d9b5ccdceeb03e4e081ed3a0b",
     ".agentic/native_test_runner.py": "60df8896d89bf1d1b815a401f4077cf7b2db15c2d132bc02c575b97e68d182a3"
   },
-  "build": "1.9.0"
+  "build": "1.9.1"
 }
