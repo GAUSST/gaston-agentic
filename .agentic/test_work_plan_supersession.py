@@ -51,6 +51,22 @@ class WorkPlanSupersessionTests(unittest.TestCase):
         self.assertFalse(final['all_items_done'])
         self.assertEqual(final['checkpoint_task_id'],None)
 
+    def test_retire_stopped_task_preserves_partial_files_and_requires_replacement(self):
+        plan_id=self._plan();tid='task-old-0001';folder=self.state/'runs'/tid;folder.mkdir()
+        orch.put(folder/'task.json',{'owner':'builder','write_scope':['backend/legacy.py'],'work_plan_id':plan_id,'work_item_id':'legacy'})
+        orch.put(folder/'state.json',{'stage':'needs_lead_decision','resumable':True})
+        orch.put(folder/'build.json',{'status':'blocked','changed_files':['backend/legacy.py'],'scope_review_required':['backend/extra.py']})
+        source=self.root/'backend/legacy.py';source.parent.mkdir();source.write_text('partial')
+        plan=orch.get_plan(self.root,plan_id);orch.bind(self.root,plan,plan['items']['legacy'],tid)
+        result=orch.supersede_work_item(self.root,plan_id,'legacy','replacement','Replacement will review and replace the obsolete partial code')
+        self.assertEqual(orch.read_record(folder/'state.json')['stage'],'superseded')
+        self.assertFalse(orch.read_record(folder/'state.json')['resumable'])
+        self.assertEqual(source.read_text(),'partial')
+        self.assertEqual(orch.get_plan(self.root,plan_id)['items']['legacy']['retired_changed_paths'],['backend/extra.py','backend/legacy.py'])
+        self.assertFalse(result['all_items_resolved'])
+        with self.assertRaisesRegex(ValueError,'superseded'):
+            orch.validate_task_scope(self.root,folder)
+
     def test_started_dependent_blocks_supersession(self):
         plan_id=self._plan()
         active='task-followup-0001'
