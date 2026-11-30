@@ -435,9 +435,16 @@ class PortHandler(socketserver.BaseRequestHandler):
         except (OSError,GatewayError,ValueError):return
 
 @contextmanager
-def session():
+def session(directory_parent=None):
     docker=local_socket()
-    with tempfile.TemporaryDirectory(prefix='gaston-dk-') as directory:
+    if directory_parent is None:
+        context=tempfile.TemporaryDirectory(prefix='gaston-dk-')
+    else:
+        parent=Path(directory_parent)
+        if parent.is_symlink() or not parent.is_dir():
+            raise GatewayError('Project-local Docker relay directory is unavailable')
+        context=tempfile.TemporaryDirectory(prefix='gaston-dk-',dir=parent)
+    with context as directory:
         broker=Broker(docker,directory)
         try:broker.start();yield broker
         finally:broker.cleanup()
