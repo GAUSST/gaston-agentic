@@ -880,15 +880,15 @@ def postgres_setup_check(*, interactive, lang, progress, save_progress):
 
 
 def open_codex_hook_review(root: Path) -> int:
-    """Open native Codex trust UI and return as soon as its approval is recorded.
+    """Let native Codex own its foreground terminal until the user exits.
 
-    Only the child process created by this setup run is stopped. Existing
-    sessions, saved IDs and provider trust records are never modified.
-    If the provider changes its trust-record format, the user can exit the
-    native UI normally; we explicitly report that trust is unverified.
+    A recorded trust decision does not mean the interactive provider has
+    finished. Terminating its launcher at that moment can strand the actual
+    Codex process and leave the terminal in raw/alternate-screen mode.
+    Never edit the provider's trust records or signal unrelated sessions.
     """
     from session_store import Store
-    from native_hooks import session_active, codex_trust_status
+    from native_hooks import session_active
     store = Store(root)
     command = ['codex']
     for role in ('builder', 'reviewer'):
@@ -896,35 +896,21 @@ def open_codex_hook_review(root: Path) -> int:
         if entry and not session_active('codex', role):
             command = ['codex', 'resume', entry['id']]
             break
-    # Native Codex must obtain consent. Gaston only observes the recorded
-    # decision; it never writes to ~/.codex/config.toml or adds trust hashes.
     from platform_compat import prepare_subprocess
-    command,child_env,_=prepare_subprocess(command)
-    process = subprocess.Popen(command, cwd=root, env=child_env)
-    try:
-        while process.poll() is None:
-            state = codex_trust_status(root)
-            if state['status'] == 'trust_recorded':
-                # The ephemeral UI was launched by this wizard for approval
-                # only. End it after the decision is stored, avoiding a second
-                # interactive chat and allowing init to resume automatically.
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
-                return 0
-            time.sleep(0.5)
-        return process.returncode or 0
-    except KeyboardInterrupt:
-        if process.poll() is None:
-            process.terminate()
-            try: process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        return 130
+    command, child_env, _ = prepare_subprocess(command)
+    # Retain the controlling terminal; a detached process cannot provide
+    # a reliable native consent UI. Give Codex its normal shutdown path.
+    with ui.preserve_terminal_modes():
+        process = subprocess.Popen(command, cwd=root, env=child_env)
+        while True:
+            try:
+                return process.wait()
+            except KeyboardInterrupt:
+                # Both processes share the foreground console. Codex may
+                # consume Ctrl-C without exiting; do not resume the wizard
+                # (or kill its wrapper) while the native chat is still live.
+                if process.poll() is not None:
+                    return 130
 
 
 def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, playwright_setup, write_json,
@@ -1328,17 +1314,26 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 'The wizard opens Codex for this one-time security decision. Check that the source is this workspace and the commands invoke .agentic/native_hooks.py codex. Approve only if they match.',
                 'L’assistant ouvre Codex pour cette validation de sécurité. Vérifiez que la source est ce projet et que les commandes appellent .agentic/native_hooks.py codex. N’approuvez que si elles correspondent.'), indent=6)
             ui.note(tr(lang,
-                'After Codex saves approval, setup returns automatically. If Codex stays open, exit its chat to resume; no extra Gaston commands are needed.',
-                'Après enregistrement de l’accord dans Codex, l’installation reprend automatiquement. Si Codex reste ouvert, quittez son chat pour revenir ici.'), indent=6)
+                'After reviewing the hooks, exit the native Codex chat normally. Setup resumes when Codex exits; no extra Gaston commands are needed.',
+                'Après avoir vérifié les hooks, quittez normalement le chat natif Codex. L’installation reprend à sa fermeture, sans autre commande Gaston.'), indent=6)
             if yesno(tr(lang, 'Open Codex to review these hooks?',
                             'Ouvrir Codex pour vérifier ces hooks ?'),
                      default=True, interactive=True, lang=lang):
                 # Keep the trust choice within init. Codex records its own
                 # approval; no bypass flag, writing provider trust or fake PASS.
-                try: open_codex_hook_review(root)
+                try:
+                    code = open_codex_hook_review(root)
+                    if code:
+                        ui.note(tr(lang, f'Codex exited with status {code}; checking saved approval independently.',
+                                        f'Codex a quitté avec le code {code} ; vérification indépendante de l’accord.'), indent=6)
                 except (OSError,KeyboardInterrupt) as exc:
                     print(tr(lang, f'    Codex hook review not completed: {exc}',
                                   f'    Vérification des hooks Codex interrompue : {exc}'))
+                # A launcher exit alone is not proof that the workspace is
+                # idle. Preserve the incomplete checkpoint if native chats
+                # remain, rather than reporting an unusable setup as ready.
+                from session_store import Store
+                Store(root).assert_idle_for_setup()
                 trust=codex_trust_status(root)
         if trust['status']=='trust_recorded':
             ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'OK',

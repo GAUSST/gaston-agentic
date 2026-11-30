@@ -1393,27 +1393,28 @@ class LiveDelegationAndTrustTests(unittest.TestCase):
             root=Path(td);store=Store(root)
             sid='00000000-0000-4000-8000-000000000001'
             store.bind('codex',sid,role='builder')
-            process=SimpleNamespace(returncode=0, poll=lambda: 0)
+            process=SimpleNamespace(returncode=0, poll=lambda: 0, wait=lambda: 0)
             with patch.object(native_hooks,'session_active',return_value=False), \
                  patch.object(setup_wizard.subprocess,'Popen',return_value=process) as called:
                 self.assertEqual(setup_wizard.open_codex_hook_review(root),0)
             self.assertEqual(called.call_args.args[0],['codex','resume',sid])
             self.assertEqual(store.get('codex','builder')['id'],sid)
 
-    def test_hook_review_returns_after_provider_records_trust(self):
+    def test_hook_review_waits_for_native_exit_instead_of_killing_on_trust(self):
         with tempfile.TemporaryDirectory() as td:
             process=unittest.mock.Mock()
-            process.poll.side_effect=[None,None]
             process.wait.return_value=0
             with patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
-                 patch.object(native_hooks,'codex_trust_status',return_value={'status':'trust_recorded'}):
+                 patch.object(native_hooks,'codex_trust_status',return_value={'status':'trust_recorded'}) as trust:
                 self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),0)
-            process.terminate.assert_called_once()
             process.wait.assert_called_once()
+            process.terminate.assert_not_called()
+            process.kill.assert_not_called()
+            trust.assert_not_called()
 
     def test_hook_review_does_not_invent_approval_after_user_exits(self):
         with tempfile.TemporaryDirectory() as td:
-            process=SimpleNamespace(returncode=0, poll=lambda: 0)
+            process=SimpleNamespace(returncode=0, poll=lambda: 0, wait=lambda: 0)
             with patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
                  patch.object(native_hooks,'codex_trust_status',side_effect=AssertionError('no approval')):
                 self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),0)

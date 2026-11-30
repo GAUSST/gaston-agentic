@@ -15,6 +15,69 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_codex_hook_review_waits_for_native_exit(self):
+        import setup_wizard
+        import native_hooks
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory(prefix='Gaston web ') as td:
+            root = Path(td)
+            process = Mock()
+            process.wait.side_effect = [KeyboardInterrupt(), 0]
+            process.poll.return_value = None
+            with patch.object(pc, 'prepare_subprocess', return_value=(['codex'], {}, None)), \
+                 patch.object(setup_wizard.subprocess, 'Popen', return_value=process) as launch, \
+                 patch.object(native_hooks, 'codex_trust_status') as trust:
+                self.assertEqual(setup_wizard.open_codex_hook_review(root), 0)
+            self.assertEqual(launch.call_args.kwargs['cwd'], root)
+            self.assertEqual(process.wait.call_count, 2)
+            process.terminate.assert_not_called()
+            process.kill.assert_not_called()
+            trust.assert_not_called()
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX PTY modes')
+    def test_native_terminal_modes_restored_after_exception(self):
+        import io
+        import pty
+        import termios
+        import tty
+        import terminal_ui
+        master, slave = pty.openpty()
+        try:
+            saved = termios.tcgetattr(slave)
+            with os.fdopen(os.dup(slave), 'r') as stream, \
+                 patch.object(terminal_ui.sys, 'stdin', stream), \
+                 patch.object(terminal_ui.sys, 'stdout', io.StringIO()), \
+                 patch.object(terminal_ui.sys, 'stderr', io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'fixture'):
+                    with terminal_ui.preserve_terminal_modes():
+                        tty.setraw(slave)
+                        self.assertNotEqual(termios.tcgetattr(slave), saved)
+                        raise RuntimeError('fixture')
+                self.assertEqual(termios.tcgetattr(slave), saved)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_setup_gate_explains_incomplete_status_and_role_models(self):
+        import eng
+        import json
+        with tempfile.TemporaryDirectory(prefix='Gaston web ') as td:
+            root = Path(td)
+            cfg = root / 'config.json'
+            status = root / 'setup-status.json'
+            cfg.write_text(json.dumps({'preferences': {'builder': 'codex', 'reviewer': 'codex'},
+                                       'models': {'codex_builder': 'fixture'}}), encoding='utf-8')
+            with patch.object(eng, 'ROOT', root), patch.object(eng, 'LOCAL', root), patch.object(eng, 'CFG_FILE', cfg):
+                status.write_text(json.dumps({'ready': False, 'state': 'in_progress', 'project': str(root)}), encoding='utf-8')
+                with self.assertRaisesRegex(SystemExit, 'wizard did not finish'):
+                    eng.require_setup_complete()
+                status.write_text(json.dumps({'ready': True, 'project': str(root)}), encoding='utf-8')
+                with self.assertRaisesRegex(SystemExit, 'codex/reviewer model is missing'):
+                    eng.require_setup_complete()
+                cfg.write_text(json.dumps({'preferences': {'builder': 'codex', 'reviewer': 'codex'},
+                                           'models': {'codex_builder': 'fixture', 'codex_reviewer': 'fixture'}}), encoding='utf-8')
+                eng.require_setup_complete()
+
     def test_json_record_is_fsynced_before_atomic_replacement(self):
         import json
         with tempfile.TemporaryDirectory() as td:
