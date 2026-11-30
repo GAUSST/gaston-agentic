@@ -449,7 +449,7 @@ def session(directory_parent=None):
         try:broker.start();yield broker
         finally:broker.cleanup()
 
-def unix_proxy(path):
+def unix_proxy(path, *, stop_event=None):
     """Expose only the scoped gateway at the conventional in-namespace Docker socket path."""
     path=Path(path)
     if os.path.lexists(path):
@@ -463,11 +463,17 @@ def unix_proxy(path):
             except OSError:
                 pass
     server=UnixServer(str(path),Proxy)
+    server.timeout=.1
     os.chmod(path,0o600)
     try:
-        server.serve_forever(poll_interval=.05)
+        if stop_event is None:
+            server.serve_forever(poll_interval=.05)
+        else:
+            while not stop_event.is_set():
+                server.handle_request()
     finally:
         server.server_close()
+        path.unlink(missing_ok=True)
 
 
 def relay(directory):

@@ -288,6 +288,36 @@ def prepare_java(root):
             time.sleep(30*(attempt+1))
 
 
+class UnixProxyTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='linux','Linux Unix-domain socket proxy')
+    def test_private_docker_socket_proxies_only_to_scoped_gateway(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as upstream:
+            upstream.bind(('127.0.0.1',0));upstream.listen()
+            path=Path(tmp)/'docker.sock'
+            stop=threading.Event()
+            with patch.object(dg,'HOST','127.0.0.1'), \
+                 patch.object(dg,'API_PORT',upstream.getsockname()[1]):
+                thread=threading.Thread(target=dg.unix_proxy,args=(path,),
+                                        kwargs={'stop_event':stop},daemon=True)
+                thread.start()
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline and not path.is_socket():
+                    time.sleep(.02)
+                self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
+                self.assertEqual(path.stat().st_mode & 0o777,0o600)
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.connect(str(path));client.sendall(b'ping')
+                    remote,_=upstream.accept()
+                    self.assertEqual(remote.recv(4),b'ping')
+                    remote.sendall(b'pong')
+                    self.assertEqual(client.recv(4),b'pong')
+                    remote.close()
+                stop.set();thread.join(2)
+                self.assertFalse(thread.is_alive())
+                self.assertFalse(path.exists())
+
+
 class PrepareJavaRetryTests(unittest.TestCase):
     def test_prepare_java_retries_transient_maven_repository_failure(self):
         with tempfile.TemporaryDirectory() as tmp, \
