@@ -45,13 +45,15 @@ class NativeLeadPolicyTests(unittest.TestCase):
             for path in ('docs/architecture.md','backend/docs/design.rst',str(self.root/'docs'/'review.txt')):
                 self.assertIsNone(self.call(tool,file_path=path))
 
-    def test_code_test_config_and_toolkit_edits_blocked(self):
+    def test_native_project_edits_allowed_toolkit_edits_blocked(self):
         for tool in ['Edit','Write','MultiEdit']:
-            for path in ['src/Main.java','backend/src/test/FooTest.java','docs/example.py','docs/build.sh','pom.xml','.agentic/native_hooks.py','CLAUDE.md','docs/../src/Main.java','../outside/docs/report.md']:
+            for path in ['src/Main.java','backend/src/test/FooTest.java','docs/example.py','docs/build.sh','pom.xml']:
+                self.assertIsNone(self.call(tool,file_path=path))
+            for path in ['.agentic/native_hooks.py','CLAUDE.md','docs/../src/Main.java','../outside/docs/report.md']:
                 self.denied(tool,file_path=path)
-        self.denied('NotebookEdit',notebook_path='docs/demo.ipynb')
+        self.assertIsNone(self.call('NotebookEdit',notebook_path='docs/demo.ipynb'))
         self.denied('Edit')
-        self.denied('apply_patch',patch='*** Add File: main.py')
+        self.assertIsNone(self.call('apply_patch',patch='*** Add File: main.py'))
 
     def test_doc_path_symlinks_hardlinks_and_hidden_paths_blocked(self):
         app=self.root/'src/main.py';app.write_text('x')
@@ -62,8 +64,9 @@ class NativeLeadPolicyTests(unittest.TestCase):
             self.denied('Write',file_path=path)
 
     def test_known_local_filesystem_mcp_does_not_bypass_direct_edit_guard(self):
-        self.denied('mcp__filesystem__write_file',path='src/main.py')
-        self.denied('mcp__filesystem__move_file',source='src/main.py',destination='docs/main.md')
+        self.assertIsNone(self.call('mcp__filesystem__write_file',path='src/main.py'))
+        self.assertIsNone(self.call('mcp__filesystem__move_file',source='src/main.py',destination='docs/main.md'))
+        self.denied('mcp__filesystem__move_file',source='src/main.py',destination='.agentic/config.json')
         self.assertIsNone(self.call('mcp__filesystem__write_file',path='docs/notes.md'))
 
     def test_enrolled_hook_passes_miro_and_nonlead_is_unaffected(self):
@@ -87,9 +90,9 @@ class NativeLeadPolicyTests(unittest.TestCase):
         self.assertFalse(any('Miro' in item for item in args))
         self.assertNotIn('Bash(*)',args)
         self.assertEqual(args[args.index('--permission-mode')+1],'default')
-        self.assertIn('Edit',args[args.index('--disallowedTools')+1:])
+        self.assertNotIn('--disallowedTools',args)
 
-    def test_configured_guard_enables_native_docs_and_missing_guard_fails_closed(self):
+    def test_native_permissions_remain_available_with_or_without_hook(self):
         cfg=self.root/'.claude/settings.local.json';cfg.parent.mkdir()
         script=str(self.root/'.agentic/native_hooks.py')
         cfg.write_text(json.dumps({'hooks':{'PreToolUse':[{'hooks':[{'type':'command','command':f'python3 "{script}" claude'}]}]}}))
@@ -98,7 +101,7 @@ class NativeLeadPolicyTests(unittest.TestCase):
             args=eng.claude_lead_permission_args()
             self.assertNotIn('--disallowedTools',args)
             cfg.write_text('{"disableAllHooks":true}')
-            self.assertIn('--disallowedTools',eng.claude_lead_permission_args())
+            self.assertNotIn('--disallowedTools',eng.claude_lead_permission_args())
 
     def test_both_providers_share_enrolled_lead_policy(self):
         for provider in ('claude','codex'):
@@ -106,6 +109,8 @@ class NativeLeadPolicyTests(unittest.TestCase):
                 event={'hook_event_name':'PreToolUse','tool_name':'mcp__new_connector__search','tool_input':{}}
                 self.assertEqual(native_hooks.receive(provider,event),'allowed-tool')
                 event.update(tool_name='apply_patch',tool_input={'patch':'*** Add File: source.py'})
+                self.assertEqual(native_hooks.receive(provider,event),'allowed-tool')
+                event.update(tool_name='apply_patch',tool_input={'patch':'*** Add File: .agentic/forbidden.py'})
                 with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
                     native_hooks.receive(provider,event)
             with patch.object(native_hooks,'registered_role',return_value='builder'):
@@ -113,7 +118,7 @@ class NativeLeadPolicyTests(unittest.TestCase):
 
     def test_codex_policy_preserves_native_approvals_and_source_sandbox(self):
         import inspect
-        self.assertEqual(eng.codex_lead_permission_args(interactive=True),['--sandbox','read-only'])
+        self.assertEqual(eng.codex_lead_permission_args(interactive=True),['--sandbox','workspace-write'])
         self.assertEqual(eng.codex_lead_permission_args(interactive=False),['--sandbox','read-only','-c','approval_policy="never"'])
         self.assertIn('codex_lead_permission_args(interactive=True)',inspect.getsource(eng.chat_command))
         self.assertIn('codex_lead_permission_args(interactive=False)',inspect.getsource(eng.codex_structured))

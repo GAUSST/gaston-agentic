@@ -70,7 +70,7 @@ class BuilderAutonomyTests(unittest.TestCase):
                 self.assertEqual(args[args.index('resume')+1],SID)
                 self.assertNotIn('--ignore-user-config',args)
                 self.assertFalse(any('mcp_servers.gaston_verify' in a for a in args))
-                self.assertIn('Do not run tests',kw['stdin'])
+                self.assertIn('Run focused self-tests',kw['stdin'])
                 self.assertNotIn('GASTON_LEAD_TOKEN',kw['env'])
                 self.assertEqual(kw['env']['USER_PLUGIN_SETTING'],'retained')
 
@@ -139,9 +139,10 @@ class BuilderAutonomyTests(unittest.TestCase):
 
     def test_implementation_contract_no_autonomous_verification(self):
         prompt=eng.build_prompt({'goal':'Implement payment integration'},{'steps':[]})
-        for text in ('necessary non-test implementation commands','Do not run test or acceptance commands','Do not autonomously repair','Never stage, commit, stash'):
+        for text in ('self-test','Never stage, commit, stash'):
             self.assertIn(text,prompt)
-        self.assertIn('Do not run tests',eng.builder_runtime_brief())
+        self.assertIn('Run focused self-tests',eng.builder_runtime_brief())
+        self.assertIn('Your own self-test is not acceptance',eng.builder_runtime_brief())
         self.assertIn('private Lead verifier',eng.builder_runtime_brief())
 
 

@@ -208,7 +208,19 @@ def block_native_reviewer_tool(event: dict, provider=None):
         for value in paths:
             if tool in ('Edit','Write','MultiEdit') and _claude_memory_target(value,event,provider):
                 continue
-            target=orch.path_for(ROOT,value,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file'))
+            root=ROOT.resolve()
+            raw=Path(value)
+            lexical=raw if raw.is_absolute() else root/raw
+            rel=lexical.relative_to(root)
+            if '..' in rel.parts or any(part.startswith('.') and part not in ('.github','.gitignore','.gitattributes','.editorconfig','.dockerignore') for part in rel.parts):
+                raise ValueError('Protected or unsafe path: '+value)
+            if any((root.joinpath(*rel.parts[:i])).is_symlink() for i in range(1,len(rel.parts)+1)):
+                raise ValueError('Linked path: '+value)
+            for setting,default in (('CLAUDE_CONFIG_DIR','.claude'),('CODEX_HOME','.codex')):
+                profile=Path(os.environ.get(setting,str(Path.home()/default))).expanduser().resolve()
+                if lexical.resolve().is_relative_to(profile):
+                    raise ValueError('Protected provider state: '+value)
+            target=orch.path_for(root,value,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file'))
             names.append(target.relative_to(ROOT.resolve()).as_posix())
         if names:
             with orch.mutation_guard(ROOT):
@@ -222,7 +234,7 @@ def claude_write_guard_configured(root: Path) -> bool:
     """Check whether the exact project's Claude PreToolUse hook is configured.
 
     This is configuration evidence, not a guarantee that provider hooks run.
-    If missing, launch with native file mutation tools disabled instead.
+    Native provider permissions remain authoritative when hooks are unavailable.
     """
     root = Path(root).resolve()
     try:
