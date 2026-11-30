@@ -297,8 +297,8 @@ class PrepareJavaRetryTests(unittest.TestCase):
              patch('time.sleep') as sleep:
             prepare_java(tmp)
         self.assertEqual(run.call_count,3)
-        self.assertEqual([c.args[0][c.args[0].index('-Dmaven.wagon.http.retryHandler.count=8')] for c in run.call_args_list],
-                         ['-Dmaven.wagon.http.retryHandler.count=8']*3)
+        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=8' in c.args[0]
+                            for c in run.call_args_list))
         self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])
 
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
