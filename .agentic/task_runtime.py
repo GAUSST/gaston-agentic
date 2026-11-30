@@ -68,7 +68,7 @@ def read_record(path: Path) -> dict:
         backup = path.with_name('.' + path.name + '.last-good')
         if status == 'corrupt' or (status == 'missing' and kind == 'task state' and backup.exists()):
             raise ValueError('Unreadable ' + kind + ': ' + str(path)
-                             + '. Close Gaston and run dev recover; do not edit internal files.')
+                             + '. Close all Gaston/provider/test processes, restart the host, then restart Gaston with dev; do not edit internal files.')
         return row or {}
     try:
         value=json.loads(path.read_text(encoding='utf-8'))

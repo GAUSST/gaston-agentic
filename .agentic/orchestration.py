@@ -95,7 +95,7 @@ def put(path, value, *, repair_corrupt=False):
         backup = path.with_name('.' + path.name + '.last-good')
         lost_primary = status == 'missing' and kind == 'task state' and (backup.exists() or backup.is_symlink())
         if (status == 'corrupt' or lost_primary) and not repair_corrupt:
-            raise ValueError('Unreadable ' + kind + ': ' + str(path) + '. Run dev recover.')
+            raise ValueError('Unreadable ' + kind + ': ' + str(path) + '. Close all Gaston/provider/test processes, restart the host, then restart Gaston with dev.')
         if status == 'valid':
             # A previous complete generation is forensic evidence, never an
             # automatically replayed acceptance or process-ownership record.

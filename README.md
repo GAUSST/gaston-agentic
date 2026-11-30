@@ -55,14 +55,13 @@ The installed engine is independent of the source checkout. Application-specific
 
 ## Use
 
-There are seven public commands, including `dev recover` and `dev update`. The Builder and Engineering Lead invoke tools,
+The approved commands are `dev`, `dev init`, `dev sessions`, `dev models`, `dev uninstall`, and `dev update`. Public command or argument changes require explicit product-owner approval. The Builder and Engineering Lead invoke tools,
 MCPs and verification internally; the developer does not run test or handoff subcommands.
 
 
 ```bash
 dev             # Engineering Lead
 dev sessions    # Agent connections and recent activity
-dev recover     # Diagnose corrupt task/reservation records without changing them
 dev models      # Choose models, reasoning and Claude Lead Advisor
 dev init        # Finish or revisit setup
 dev uninstall   # Preview and remove Gaston Agentic
@@ -113,9 +112,9 @@ Automated toolkit tests do not prove actual authenticated provider, device or ap
 
 ## Native interruption recovery
 
-**Power loss or corrupted JSON (Windows, Linux, macOS).** Close Gaston, Claude/Codex and any managed test processes, and restart the host. Run `dev recover` from the project to discover corrupted task IDs and the verification reservation status. For the affected task run `dev recover TASK_ID --confirm-restarted`, then `dev` to resume. The confirmation is a statement that the host restarted and all old processes are closed; Gaston additionally refuses live or uncertain known owners. The engine archives exact original bytes under the task's private crash-recovery directory, preserves task and correction identity, and reconstructs only from corroborating implementation/worker records. A missing completion receipt leaves the task interrupted and resumable, not accepted. Earlier checks and integration reviews cannot certify the recovered generation; rerun the required gates. A valid prior JSON generation is kept privately for diagnostics, never replayed as live ownership or acceptance. If required evidence is unreadable, repair fails closed. Do not edit or delete internal records, run fresh initialization, or share the private archive publicly.
+**Power loss or corrupted JSON (Windows, Linux, macOS).** Close Gaston, Claude/Codex and any managed test processes, and restart the host. Run `dev` normally from the project. Startup diagnoses corrupted task IDs and verification reservations before opening the Lead. When task identity is ambiguous, Gaston asks the developer to identify the affected task. Repair requires confirmation that the host restarted and all old processes are closed; Gaston additionally refuses live or uncertain known owners. Declining or failed repair blocks provider startup and preserves records. The engine archives exact original bytes under the task's private crash-recovery directory, preserves task and correction identity, and reconstructs only from corroborating implementation/worker records. A missing completion receipt leaves the task interrupted and resumable, not accepted. Earlier checks and integration reviews cannot certify the recovered generation; rerun the required gates. A valid prior JSON generation is kept privately for diagnostics, never replayed as live ownership or acceptance. If required evidence is unreadable, repair fails closed. Do not edit or delete internal records, run fresh initialization, or share the private archive publicly.
 
-**FR :** Après une coupure, fermez les sessions et processus de test, redémarrez la machine, puis utilisez `dev recover` et `dev recover TASK_ID --confirm-restarted`. Gaston conserve les fichiers corrompus et l'identité de la tâche. Une reprise ne vaut pas validation : les contrôles requis doivent être rejoués. Ne modifiez pas manuellement les fichiers internes.
+**FR :** Après une coupure, fermez les sessions et processus de test, redémarrez la machine, puis lancez `dev` normalement. Gaston détecte les enregistrements corrompus avant de démarrer le pilote et demande confirmation avant réparation. Gaston conserve les fichiers corrompus et l'identité de la tâche. Une reprise ne vaut pas validation : les contrôles requis doivent être rejoués. Ne modifiez pas manuellement les fichiers internes.
 
 
 Gaston reconciles stale managed session locks and matching activity markers before opening a chat. It checks PID birth identity on Linux and preserves genuinely live or uncertain provider processes. Unfinished jobs with a proven-dead worker are persisted as blocked/resumable; an existing completion wait automatically retries a proven pre-provider lease refusal at most once per revision. For other interruptions, the Lead uses `resume_builder` to continue the same task/revision, not a new delegation. Recovery does not terminate discovered processes or restart cancelled work. A gracefully interrupted worker stops its own isolated provider process group; hard-killed workers with live or unverifiable provider children remain protected. The fallback feedback worker uses a crash-releasing kernel lease; interrupted feedback is quarantined rather than replayed. `runtime_recovery_status` reports interrupted jobs and deduplicated internal-exception incidents. An active Lead investigates and links a candidate to an incident via `stage_evolution`; candidates still require regression, compatibility and safe activation. No autonomous extra model request is made.
