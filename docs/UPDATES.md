@@ -1,5 +1,15 @@
 # Publishing and updating Gaston
 
+## v1.9.2
+
+- Keep JVM-created Unix-domain IPC available to isolated Java test processes while masking host Unix sockets from the worker.
+- Route Docker-backed verification through a private worker-local socket proxy, including tools that use the default Docker endpoint and Playwright web-server subprocesses.
+- Preserve the offline boundary for PostgreSQL, Docker, backend/API and browser verification; add regression coverage for host-socket isolation and the scoped Docker gateway.
+- Retry transient Maven Central rate-limit responses while preparing disposable Docker test fixtures.
+- Expose bounded verification timeout controls and clarify the scope of host socket masking.
+- Pin macOS CI to the stable macOS 15 runner image.
+
+
 ## v1.7.8
 
 - Make Maven/Gradle backend acceptance and managed API startup offline by default. On Linux, the managed worker uses a private network/PID namespace, loopback, and socket restrictions in addition to dependency-manager offline flags. Missing isolation prerequisites block execution; the current Windows/macOS candidate also blocks these offline operations until native isolation is available. This boundary is not a filesystem sandbox.

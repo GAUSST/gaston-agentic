@@ -13,14 +13,18 @@ from urllib.parse import urlparse
 import workspace_checks
 
 
-def _environment():
+def _environment(*, allow_docker=False):
     allowed = {'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE',
-               'TMPDIR','XDG_RUNTIME_DIR','SYSTEMROOT','WINDIR','SYSTEMDRIVE',
-               'HOMEDRIVE','HOMEPATH','USERPROFILE','TEMP','TMP','APPDATA',
-               'LOCALAPPDATA','PROGRAMFILES','PLAYWRIGHT_BROWSERS_PATH',
-               'DISPLAY','WAYLAND_DISPLAY','XAUTHORITY'}
+               'TMPDIR','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH',
+               'USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES',
+               'PLAYWRIGHT_BROWSERS_PATH'}
     env = {k:v for k,v in os.environ.items() if k in allowed}
     env.update(CI='true', GSETTINGS_BACKEND='memory', GASTON_E2E='true')
+    if allow_docker:
+        # Never inherit the host's Docker endpoint. Only the scoped in-namespace
+        # gateway is forwarded to the Playwright webServer and its descendants.
+        import docker_gateway
+        docker_gateway.environment(env, True)
     return env
 
 
@@ -100,7 +104,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False):
     root = Path(root).resolve()
     try:
         if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:raise ValueError('Invalid browser timeout')
@@ -130,7 +134,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
     def run(url=None):
-        env = _environment()
+        env = _environment(allow_docker=allow_docker)
         if url:
             env['AGENTIC_TEST_API_BASE_URL']=url
             if split:
