@@ -73,6 +73,29 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(orch.read_record(f/'state.json')['stage'],'slice_reviewed');self.assertFalse(review['release_verified'])
         self.assertEqual(self.delegate(pid,'later')['status'],'queued')
 
+    def test_native_backend_evidence_links_current_task_without_fake_full_coverage(self):
+        import network_isolation
+        tid=self.delegate()['task_id'];folder=self.finish_worker(tid)
+        evidence={'status':'pass','project':'backend','native_tests':True,'tests':2,
+                  'network_allowed':False,'network_enforced':True}
+        args={'project':'backend','argv':['./gradlew','test'],'reports':['build/test-results/test/*.xml'],'task_id':tid}
+        with patch.object(network_isolation,'run_worker',return_value=evidence) as run:
+            result=self.call('run_native_project_tests',**args)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertEqual(audit.current(folder)[-1]['parameters']['test_filter'],'native-focused')
+            self.assertEqual(self.call('run_native_project_tests',**args,kind='web_verify')['status'],'blocked')
+            self.assertEqual(self.call('run_native_project_tests',**args,full_suite=True,test_filter='Focused')['status'],'blocked')
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(self.call('run_native_project_tests',**args,full_suite=True)['status'],'pass')
+            self.assertIsNone(audit.current(folder)[-1]['parameters']['test_filter'])
+        with patch.object(network_isolation,'run_worker',return_value={**evidence,'network_enforced':False}):
+            self.assertEqual(self.call('run_native_project_tests',**args)['status'],'blocked')
+        def changed(*a,**kw):
+            self.write(self.source,'class IdentityService { int changed; }')
+            return evidence
+        with patch.object(network_isolation,'run_worker',side_effect=changed):
+            self.assertEqual(self.call('run_native_project_tests',**args)['status'],'blocked')
+
     def test_idle_gate_is_dependency_ready_but_not_executable(self):
         gate={**self.item('lead-driver-api','lead'),'requires_idle_workspace':True}
         pid=self.plan(self.item('admin','builder',self.source),gate)

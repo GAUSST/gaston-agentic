@@ -55,13 +55,15 @@ class NativeLeadPolicyTests(unittest.TestCase):
         self.denied('Edit')
         self.assertIsNone(self.call('apply_patch',patch='*** Add File: main.py'))
 
-    def test_doc_path_symlinks_hardlinks_and_hidden_paths_blocked(self):
+    def test_doc_path_symlinks_hardlinks_and_private_paths_blocked(self):
         app=self.root/'src/main.py';app.write_text('x')
         (self.root/'docs/link.md').symlink_to(app)
         os.link(app,self.root/'docs/hard.md')
         (self.root/'docs/alias').symlink_to(self.root/'src',target_is_directory=True)
-        for path in ['docs/link.md','docs/hard.md','docs/alias/new.md','docs/.hidden.md','.agentic/docs/notes.md']:
+        for path in ['docs/link.md','docs/hard.md','docs/alias/new.md','.agentic/docs/notes.md','.env','.aws/credentials','.npmrc']:
             self.denied('Write',file_path=path)
+        self.assertIsNone(self.call('Write',file_path='.mvn/maven.config'))
+        self.assertIsNone(self.call('Write',file_path='docs/.hidden.md'))
 
     def test_known_local_filesystem_mcp_does_not_bypass_direct_edit_guard(self):
         self.assertIsNone(self.call('mcp__filesystem__write_file',path='src/main.py'))
