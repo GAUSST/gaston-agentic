@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 import workspace_checks
 
+MAX_BROWSER_TIMEOUT_SECONDS = 3600
+
 
 def _environment(*, allow_docker=False):
     allowed = {'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE',
@@ -107,7 +109,8 @@ def _backend_for(root, folder):
 def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False):
     root = Path(root).resolve()
     try:
-        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:raise ValueError('Invalid browser timeout')
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
+            raise ValueError(f'Browser timeout must be between 1 and {MAX_BROWSER_TIMEOUT_SECONDS} seconds')
         for label,value in (('test filter',test_filter),('Playwright project',browser_project)):
             if value is not None and (not isinstance(value,str) or not value.strip() or len(value)>1000 or value.startswith('-') or any(ord(c)<32 for c in value)):
                 raise ValueError('Invalid '+label)
