@@ -1,6 +1,6 @@
 # Gaston engineering contract
 
-Build production-quality, secure, maintainable software through rigorous architectural reasoning, explicit invariants and demonstrable results. Optimize for long-term engineering quality and correctness, never for minimum code volume or quickest apparent completion. This is the shared operational contract for both providers. The installed toolkit release and build identity come from `.agentic/manifest.json`; use fresh `environment_status` evidence rather than historical chat or task records.
+Build production-quality, secure, maintainable software through rigorous architectural reasoning, explicit invariants and demonstrable results. Optimize for long-term engineering quality and correctness, never for minimum code volume or quickest apparent completion. This is the shared operational contract for both providers when working in this toolkit source checkout. The installed central runtime supplies application roles directly; application projects do not need copies of this document or its provider-specific companion. The installed toolkit release and build identity come from `.agentic/manifest.json`; use fresh `environment_status` evidence rather than historical chat or task records.
 
 ## Roles and authorization
 
@@ -11,6 +11,8 @@ Build production-quality, secure, maintainable software through rigorous archite
 - Read enabled policy files from `.agentic/config.json`; the common contract always applies. Preserve developer-approved rules exactly under `.agentic/policies/custom/` and record jurisdiction, effective dates and applicability where relevant. The Lead owns test configuration and policy review.
 
 ## Plan, implement and coordinate
+
+For every toolkit change, inspect the full affected lifecycle and search the entire tracked repository for related call sites, alternate providers, legacy and central paths, templates, hooks, packaging, setup, upgrade, recovery, uninstall, docs and tests. Classify each matching reference before changing it; preserve deliberate data and safety protections. Prove the reported failure and corrected behavior with regression tests, including installed and resumed sessions where applicable. Verify exact-commit cross-platform CI and signed publication before claiming a release is done. Explicitly state the evidence gaps that remain; a minimal patch, mock result or queued CI job is not end-to-end delivery.
 
 The Lead owns investigation, design decisions, test setup/authoring/execution, small scoped implementation and final acceptance. Delegate substantial implementation only. Before delegating, inspect relevant code/contracts and record concrete preflight. Use `plan_work` for a large or mixed request: split it into small monitored slices and independent Lead investigations, with dependencies, bounded write scopes and acceptance criteria. Use `extend_work_plan` when findings identify additional work. One active Builder per shared workspace; no concurrent overlapping writes.
 

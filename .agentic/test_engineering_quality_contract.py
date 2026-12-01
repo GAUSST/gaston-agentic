@@ -69,34 +69,69 @@ class EngineeringQualityContractTests(unittest.TestCase):
                             self.assertEqual(path.read_text(encoding='utf8'),
                                              'Developer-owned project convention')
 
-    def test_codex_startup_guidance_only_for_registered_central_sessions(self):
-        for source in ('startup', 'resume', 'compact'):
-            for result, role, central in (('registered', 'reviewer', True),
-                                          ('registered', 'builder', True),
-                                          ('ignored', None, True),
-                                          ('conflicting-lead-lease', 'reviewer', True),
-                                          ('registered', 'reviewer', False)):
-                with self.subTest(source=source, result=result, role=role, central=central):
-                    event = {'hook_event_name': 'SessionStart', 'source': source,
-                             'session_id': 'fixture-session'}
-                    terminal = io.StringIO()
-                    with (patch.object(native_hooks.sys, 'argv', ['native_hooks.py', 'codex']),
-                          patch.object(native_hooks.sys, 'stdin', io.StringIO(json.dumps(event))),
-                          patch.object(native_hooks, 'receive', return_value=result),
-                          patch.object(native_hooks, 'registered_role', return_value=role),
-                          patch.object(native_hooks, 'central_mode', return_value=central),
-                          redirect_stdout(terminal)):
-                        native_hooks.command_line()
-                    if result == 'registered' and role and central:
-                        context = json.loads(terminal.getvalue())['hookSpecificOutput']
-                        self.assertEqual(context['hookEventName'], 'SessionStart')
-                        self.assertIn('not a blocker', context['additionalContext'])
-                        self.assertNotRegex(context['additionalContext'].lower(), r'\b(?:agents?|claude)\.md\b')
-                        self.assertIn('supersedes earlier Gaston guidance', context['additionalContext'])
-                        self.assertIn('Do not search for, request or create', context['additionalContext'])
-                        self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
-                    else:
-                        self.assertEqual(terminal.getvalue(), '')
+    def test_startup_guidance_for_both_providers_and_registered_roles(self):
+        for provider in ('codex','claude'):
+            for source in ('startup', 'resume', 'compact'):
+                for result, role, central in (('registered', 'reviewer', True),
+                                              ('registered', 'builder', True),
+                                              ('ignored', None, True),
+                                              ('conflicting-lead-lease', 'reviewer', True),
+                                              ('registered', 'reviewer', False),
+                                              ('registered', 'builder', False)):
+                    with self.subTest(provider=provider,source=source,result=result,role=role,central=central):
+                        event={'hook_event_name':'SessionStart','source':source,'session_id':'fixture-session'}
+                        terminal=io.StringIO()
+                        with (patch.object(native_hooks.sys,'argv',['native_hooks.py',provider]),
+                              patch.object(native_hooks.sys,'stdin',io.StringIO(json.dumps(event))),
+                              patch.object(native_hooks,'receive',return_value=result),
+                              patch.object(native_hooks,'registered_role',return_value=role),
+                              patch.object(native_hooks,'central_mode',return_value=central),
+                              patch('project_continuity.startup_context',return_value='approved fixture'),
+                              patch('token_intelligence.checkpoint_context',return_value='checkpoint fixture'),
+                              patch('efficiency_runtime.bound_plan_context',return_value='plan fixture'),
+                              redirect_stdout(terminal)):
+                            native_hooks.command_line()
+                        if result=='registered' and role and (central or (provider=='claude' and role=='reviewer')):
+                            context=json.loads(terminal.getvalue())['hookSpecificOutput']
+                            self.assertEqual(context['hookEventName'],'SessionStart')
+                            self.assertIn('not a blocker',context['additionalContext'])
+                            self.assertNotRegex(context['additionalContext'].lower(),r'\b(?:agents?|claude)\.md\b')
+                            self.assertIn('supersedes earlier Gaston guidance',context['additionalContext'])
+                            self.assertIn('Do not search for, request or create',context['additionalContext'])
+                            self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
+                            self.assertEqual('approved fixture' in context['additionalContext'],provider=='claude' and role=='reviewer')
+                        else:
+                            self.assertEqual(terminal.getvalue(),'')
+
+    def test_generated_context_and_task_prompts_use_central_or_legacy_paths(self):
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            for mode,state_name in (('central','.gaston'),('legacy','.agentic')):
+                with self.subTest(mode=mode),patch.dict(os.environ,{'GASTON_ENGINE_MODE':mode}):
+                    state=root/state_name
+                    local=state/'local'
+                    local.mkdir(parents=True,exist_ok=True)
+                    context=local/'PROJECT_CONTEXT.md'
+                    context.write_text('Read AGENTS.md and CLAUDE.md',encoding='utf8')
+                    with (patch.object(eng,'ROOT',root),
+                          patch.object(eng,'LOCAL',local),
+                          patch.object(eng,'RUNS',state/'runs'),
+                          patch.object(eng,'load_config',return_value={})):
+                        fresh=eng.ensure_local_context()
+                        self.assertEqual(fresh,context)
+                        task={'goal':'Inspect an actual defect'}
+                        plan=eng.planning_prompt(task)
+                        review=eng.review_prompt(task,state,{})
+                    for prompt in (fresh.read_text(encoding='utf8'),plan,review):
+                        self.assertNotRegex(prompt.lower(),r'\b(?:agents?|claude)\.md\b')
+                        self.assertIn('not a blocker',prompt)
+                    for prompt in (plan,review):
+                        self.assertIn(state_name+'/local/PROJECT_CONTEXT.md',prompt)
+                        other='.agentic' if mode=='central' else '.gaston'
+                        self.assertNotIn(other+'/local/PROJECT_CONTEXT.md',prompt)
+            self.assertFalse((root/'AGENTS.md').exists())
+            self.assertFalse((root/'CLAUDE.md').exists())
 
     def test_independent_reviewer_enforces_architecture(self):
         review = (self.root / '.claude/skills/independent-review/SKILL.md').read_text(encoding='utf-8')

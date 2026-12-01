@@ -344,12 +344,13 @@ def startup_context(root):
     """Inject approved facts from the developer's own documents, without guessing."""
     found = status(root)
     if found['status'] != 'ready':
-        candidates = found.get('candidates', [])
-        candidates_line = (' Potential existing documents: ' + ', '.join(candidates[:6]) +
-                           '. Ask which are authoritative; do not silently select.') if candidates else ''
-        return ('No approved project context source registered. Check existing project docs, '
-                'task records and developer decisions; do not invent future work.' + candidates_line +
-                ' Use register_project_context_sources for any developer-approved files.')
+        # Context registration is a continuity capability, not a prerequisite
+        # for understanding or executing the current developer request.
+        return ('No approved external project context registered (optional). Continue the current developer request '
+                'using actual repository evidence, task records and developer decisions; do not invent future work. '
+                'Automatic Lead rotation requires approved context. Only discuss external context registration '
+                'when the developer requests it or a real continuity need arises. Do not search for or create '
+                'instruction documents as a setup prerequisite.')
     paths = found.get('paths', [found['path']])
     if not paths:
         return ('Developer explicitly chose not to register an external roadmap. ' +
