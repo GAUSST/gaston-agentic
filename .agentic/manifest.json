@@ -103,7 +103,7 @@
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "9d199eb2f9e86ca3ae087986118ac2b0247235b1f8a49f3da6c6f9156fceabf4",
-    "docs/UPDATES.md": "b3b49098ad9aa72c0776f3017e3eb89f95df28516e50dd71680aaf0478e2177b",
+    "docs/UPDATES.md": "185ce82b667325839ddca83bddd68148d6c3b37f2022b30138d4ca231e19b232",
     ".agentic/test_engineering_quality_contract.py": "114a3332d0ace26d88c38c3fd4598a22d7bb7733954127dba116629447b44b34",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -141,8 +141,8 @@
     ".agentic/test_network_isolation.py": "d9975cdab282744a4b4ff94dd0cd861e5700efda964a4a7799f112a5b4e2acc3",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "3721caa209a9a6dfcab30272db5594eba406b7b1f4752c70a8df1afeb1b97b66",
-    ".agentic/docker_gateway.py": "1ea6cd0359736a3e475de7bd93bc4179da7a2d09496ace53ac6771a9dea1db50",
-    ".agentic/test_docker_gateway.py": "648320562f3cd6834e9ecf909ebd64f499f834cdae9f03e3d870e8a20b43328d",
+    ".agentic/docker_gateway.py": "db30bcdcd54a48ba85690c351d2536e681ebef1caa57ba68027c09fd361d6afa",
+    ".agentic/test_docker_gateway.py": "646f8d597d91dc92cb6175c1761ece22f1b6a5beb52bc7e54e9656b1b363695f",
     ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039"
   },
   "build": "1.9.4"

@@ -31,6 +31,9 @@ MAX_BODY=4*1024*1024
 MAX_RESPONSE=32*1024*1024
 MAX_PORTS=2048
 FIRST_VIRTUAL_PORT=30000
+# Docker wait/log streams may be silent for the full bounded browser run.
+# The worker's overall deadline and owned-container cleanup still apply.
+API_STREAM_IDLE_SECONDS=4200
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -257,10 +260,10 @@ def greeting(sock):
     if received!=GREETING:raise GatewayError('Unexpected Docker relay endpoint')
 
 
-def pipe(a,b):
+def pipe(a,b,*,idle_timeout=120):
     a.settimeout(None);b.settimeout(None)
     while True:
-        ready,_,_=select.select([a,b],[],[],120)
+        ready,_,_=select.select([a,b],[],[],idle_timeout)
         if not ready:return
         for src in ready:
             data=src.recv(65536)
@@ -416,7 +419,7 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         if size<0 or size>MAX_BODY:raise Denied('Docker request exceeds bound')
         return parsed(self.rfile.read(size)) if size else {}
     def upstream(self,method,target,*,stream=False,data=None):
-        conn=UnixHTTP(self.server.broker.docker,timeout=120 if stream else 30)
+        conn=UnixHTTP(self.server.broker.docker,timeout=API_STREAM_IDLE_SECONDS if stream else 30)
         try:
             conn.request(method,target,body=None if data is None else json.dumps(data).encode(),headers={'Content-Type':'application/json'} if data is not None else {})
             reply=conn.getresponse();self.send_response(reply.status)
@@ -545,7 +548,7 @@ def unix_proxy(path, *, stop_event=None):
         def handle(self):
             try:
                 with socket.create_connection((HOST,API_PORT),timeout=10) as remote:
-                    pipe(self.request,remote)
+                    pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS)
             except OSError:
                 pass
     # Apply the restrictive mode before bind makes the socket path visible.
@@ -597,7 +600,7 @@ def relay(directory):
     class API(socketserver.BaseRequestHandler):
         def handle(self):
             try:
-                with connect('api.sock') as remote:pipe(self.request,remote)
+                with connect('api.sock') as remote:pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS)
             except (OSError,GatewayError):pass
     server=background(TCPServer((HOST,API_PORT),API));listeners={}
     try:
