@@ -74,15 +74,16 @@ jobs:
             sudo sysctl -w "$key=0"
           fi
           unshare --user --map-root-user --net --pid --fork --kill-child -- true
-      - name: Install JDK for JVM Attach API isolation regression
-        if: runner.os == 'Linux'
+      - name: Install JDK for native Java and JVM Attach API regressions
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify JDK for JVM Attach API isolation regression
-        if: runner.os == 'Linux'
-        run: java -version && javac -version
+      - name: Verify native JDK and managed launcher
+        run: python -m unittest discover -s .agentic -p 'test_network_policy.py' -v
+        env:
+          PYTHONPATH: .agentic
+          GASTON_REAL_JDK: '1'
       - name: Real subprocess network isolation regression
         run: python -m unittest discover -s .agentic -p 'test_network_isolation.py' -v
         env:
