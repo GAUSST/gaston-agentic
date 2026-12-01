@@ -2,6 +2,8 @@
 
 ## v1.9.11
 
+- Harden hosted Java fixture dependency preparation against changing Maven plugin defaults and cached missing-artifact results. Managed backend cleanup now verifies loopback endpoint closure after owned process termination, with bounded retries and fail-closed evidence; no unrelated process is terminated.
+
 - Remove explicit optional provider instruction filenames from Gaston-generated bootstrap, role, planning, build, generated context, registered-session refresh and independent-review guidance. Source-free projects need no additional instruction documents. Existing native provider instruction discovery and developer documents are unchanged; historical provider transcripts remain intact. Regression tests reject those filename references rather than merely checking that they are optional. The complete tracked-source audit also corrects the end-to-end feature skill, README, maintainer scope, source-free context registration and central/legacy context paths. Both providers receive refreshed guidance on registered startup/resume/compaction, and release integrity scans distributed operational code and skills for reintroduced filenames while retaining precise protection exceptions. Installed-engine and staged-update fixtures verify that application projects require no maintainer documents.
 
 ## v1.9.10

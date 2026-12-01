@@ -264,6 +264,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.assertEqual(result['status'],'pass',(result,evidence,(project/'fixture-port.txt').exists()))
             self.assertEqual(result['api_test_counts'],{'passed':1,'total':1})
             self.assertEqual(result['process_cleanup'],'complete')
+            self.assertEqual(result['endpoint_cleanup'],'confirmed_closed')
             self.assertIn('not OS-network-isolated',result['network_scope'])
             port=int((project/'fixture-port.txt').read_text())
             with self.assertRaises(OSError):
@@ -305,8 +306,10 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
                  patch.object(backend_runner,'installed_jdks',return_value=[]),\
                  patch.object(managed_backend,'_launch',side_effect=launch),\
                  patch.object(managed_backend.subprocess,'run',side_effect=results),\
-                 patch.object(managed_backend,'_stop',return_value=None):
+                 patch.object(managed_backend,'_stop',return_value=None),\
+                 patch.object(managed_backend,'_confirm_endpoint_closed') as closed:
                 result=managed_backend._run(root,'backend')
+            closed.assert_called_once()
             self.assertEqual(result['status'],'pass',result)
             self.assertIn('-o',calls[0])
             self.assertFalse(result['network_allowed'])
@@ -318,6 +321,27 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             log=root/result['log_path']
             self.assertTrue(log.is_file())
             self.assertIn('API assertions passed',log.read_text(encoding='utf8'))
+
+    def test_managed_endpoint_cleanup_waits_for_refusal(self):
+        import errno
+        from unittest.mock import MagicMock
+        probe=MagicMock()
+        probe.__enter__.return_value.connect_ex.side_effect=[0,errno.ETIMEDOUT,10061]
+        with patch.object(managed_backend.socket,'socket',return_value=probe), \
+             patch.object(managed_backend.time,'sleep') as sleep:
+            managed_backend._confirm_endpoint_closed(12345)
+        self.assertEqual(probe.__enter__.return_value.connect_ex.call_count,3)
+        self.assertEqual(sleep.call_count,2)
+
+    def test_managed_endpoint_cleanup_never_treats_timeout_as_closure(self):
+        import errno
+        from unittest.mock import MagicMock
+        probe=MagicMock()
+        for code in (0,errno.ETIMEDOUT,errno.EACCES):
+            with self.subTest(code=code),patch.object(managed_backend.socket,'socket',return_value=probe):
+                probe.__enter__.return_value.connect_ex.return_value=code
+                with self.assertRaisesRegex(RuntimeError,'closure could not be confirmed'):
+                    managed_backend._confirm_endpoint_closed(12345,timeout=0)
 
     def test_managed_application_lifetime_tracks_only_owned_descendants(self):
         from unittest.mock import Mock

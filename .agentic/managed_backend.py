@@ -6,7 +6,7 @@ The launch process and all its children belong to this one invocation.
 """
 from __future__ import annotations
 from project_layout import project_root, project_state, project_state_name, runtime_script, runtime_manifest, central_mode
-import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import errno, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 import backend_runner
 
@@ -127,6 +127,28 @@ def _stop(proc,job=None):
         job.stop()
         proc.wait(timeout=5)
     finally:job.close()
+
+def _confirm_endpoint_closed(port, *, timeout=10):
+    """Owned process exit and loopback listener closure are separate evidence.
+
+    Windows may report zero job processes before the TCP endpoint is torn
+    down. Only a refused connection establishes closure; timeouts and other
+    socket errors do not. Never terminate a process discovered by port.
+    """
+    deadline=time.monotonic()+timeout
+    while True:
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+            probe.settimeout(.25)
+            try:
+                result=probe.connect_ex(('127.0.0.1',port))
+            except OSError as exc:
+                result=exc.errno
+        if result in (errno.ECONNREFUSED,10061):
+            return
+        if time.monotonic()>=deadline:
+            raise RuntimeError('Managed loopback endpoint closure could not be confirmed')
+        time.sleep(.05)
+
 
 def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
@@ -266,8 +288,14 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
                 result['network_usage']='unknown'
                 result['network_attempted']=None
             if proc:
-                try:_stop(proc,job);result['process_cleanup']='complete'
-                except (OSError,RuntimeError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
+                try:
+                    _stop(proc,job)
+                    _confirm_endpoint_closed(port)
+                    result['process_cleanup']='complete'
+                    result['endpoint_cleanup']='confirmed_closed'
+                except (OSError,RuntimeError,subprocess.TimeoutExpired):
+                    result.update(status='blocked',process_cleanup='failed',endpoint_cleanup='unconfirmed',
+                                  reason='Could not confirm owned application termination and loopback endpoint closure')
             if result['status']!='pass':
                 # Preserve private synthetic-test diagnostics for the Lead to
                 # inspect locally; never dump raw fixture OTPs/tokens into MCP.
