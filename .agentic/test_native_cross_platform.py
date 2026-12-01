@@ -15,6 +15,60 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_fresh_local_git_setup_with_consent_and_no_source_staging(self):
+        import setup_wizard as wizard
+        with tempfile.TemporaryDirectory(prefix='Gaston new local project ') as td:
+            root=Path(td).resolve()/'Voice Agent Business'
+            root.mkdir()
+            private=root/'.gaston';private.mkdir()
+            secret=private/'config.json';secret.write_text('private fixture',encoding='utf-8')
+            source=root/'notes.txt';source.write_text('existing source',encoding='utf-8')
+            with patch.object(wizard,'yesno',return_value=False) as ask:
+                self.assertEqual(wizard.prepare_local_git(root,{},interactive=True,lang='en'),([],[]))
+                ask.assert_called_once()
+            self.assertFalse((root/'.git').exists())
+            with patch.object(wizard,'yesno') as ask:
+                self.assertEqual(wizard.prepare_local_git(root,{},interactive=False,lang='en'),([],[]))
+                ask.assert_not_called()
+            with patch.object(wizard,'yesno',return_value=True) as ask:
+                repos,missing=wizard.prepare_local_git(root,{},interactive=True,lang='fr')
+                self.assertEqual(ask.call_count,2)
+            self.assertEqual(repos,[root]);self.assertEqual(missing,[])
+            self.assertTrue(workspace_git.baseline_ready(repos))
+            def git(*args):
+                return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
+            self.assertEqual(git('ls-tree','-r','--name-only','HEAD'),'')
+            self.assertEqual(git('ls-files'),'')
+            self.assertEqual(git('remote'),'')
+            head=git('rev-parse','HEAD')
+            with patch.object(wizard,'yesno') as ask:
+                wizard.prepare_local_git(root,{},interactive=True,lang='en')
+                ask.assert_not_called()
+            self.assertEqual(git('rev-parse','HEAD'),head)
+            self.assertEqual(source.read_text(encoding='utf-8'),'existing source')
+            self.assertEqual(secret.read_text(encoding='utf-8'),'private fixture')
+
+    def test_local_git_setup_preserves_staged_files_and_parent_repositories(self):
+        with tempfile.TemporaryDirectory(prefix='Gaston Git safety ') as td:
+            root=Path(td).resolve()
+            repo=root/'repo';repo.mkdir()
+            workspace_git.initialize_local_repository(root,repo)
+            source=repo/'staged.txt';source.write_text('user staged data',encoding='utf-8')
+            subprocess.run(['git','-C',str(repo),'add','staged.txt'],check=True)
+            with self.assertRaisesRegex(ValueError,'staged files are preserved'):
+                workspace_git.create_empty_baseline(root,repo)
+            self.assertFalse(workspace_git.baseline_ready([repo]))
+            self.assertEqual(subprocess.check_output(['git','-C',str(repo),'ls-files'],text=True).strip(),'staged.txt')
+            nested=repo/'nested';nested.mkdir()
+            with self.assertRaisesRegex(ValueError,'already covered'):
+                workspace_git.initialize_local_repository(nested,nested)
+            self.assertFalse((nested/'.git').exists())
+            redirected=root/'redirected';redirected.mkdir()
+            with patch.dict(os.environ,{'GIT_DIR':str(repo/'.git')}):
+                with self.assertRaisesRegex(ValueError,'environment redirects'):
+                    workspace_git.initialize_local_repository(root,redirected)
+            self.assertFalse((redirected/'.git').exists())
+
     def test_codex_foreground_capability_keeps_role_and_resume_arguments(self):
         import model_menu
         command=['codex','-c','model_reasoning_effort="high"','resume','saved-session']
