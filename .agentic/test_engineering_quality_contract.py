@@ -90,6 +90,7 @@ class EngineeringQualityContractTests(unittest.TestCase):
                         self.assertEqual(context['hookEventName'], 'SessionStart')
                         self.assertIn('not a blocker', context['additionalContext'])
                         self.assertIn('if present', context['additionalContext'])
+                        self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
                     else:
                         self.assertEqual(terminal.getvalue(), '')
 

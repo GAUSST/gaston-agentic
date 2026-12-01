@@ -21,7 +21,7 @@ TEST_PATTERN = re.compile(r'\.(?:spec|test)\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$'
 
 
 def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
-    """Find web projects with package.json, without traversing dependencies."""
+    """Find package-based web projects and standalone static HTML sites."""
     root = Path(root).resolve()
     found: set[str] = set()
     count = 0
@@ -34,6 +34,10 @@ def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
         dirs[:] = sorted(d for d in dirs if d not in SKIP_SCAN_DIRS and
                          not (here/d).is_symlink()) if depth < max_depth else []
         if 'package.json' not in files:
+            # Avoid nested public/index.html and fixtures inside known web apps.
+            if ('index.html' in files and not (here/'index.html').is_symlink()
+                    and not any(here.is_relative_to(root/rel) for rel in found)):
+                found.add(here.relative_to(root).as_posix())
             continue
         # package.json by itself is not proof of a web UI or Playwright tests.
         try:

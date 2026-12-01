@@ -102,6 +102,46 @@ class NativeLeadTests(unittest.TestCase):
         self.assertIn('git_inspect',brief)
         self.assertIn('Bash',brief)
 
+    def test_codex_interactive_forwards_scoped_browser_servers(self):
+        config={'mcpServers':{
+            'gaston_verify':{'command':'python','args':['verify.py'],'timeout':120000,
+                             'env':{'GASTON_LEAD_TOKEN':'fixture','GASTON_SESSION_LEASE':'fixture',
+                                    'GASTON_LEAD_PROVIDER':'codex','GASTON_ENGINE_MODE':'central',
+                                    'GASTON_ENGINE_PROJECT':'fixture-root'}},
+            'gaston_browser':{'command':'node','args':['cli.js','--headless']},
+            'gaston_browser_visible':{'command':'node','args':['cli.js'],'env':{'DISPLAY':':1'}},
+            'maestro':{'command':'maestro','args':['mcp']},
+            'unrelated':{'command':'bad','args':[]}}}
+        with patch.object(eng,'lead_verification_mcp_config',return_value=self.root/'fixture.json'), \
+             patch.object(eng,'load_json',return_value=config):
+            live=eng.codex_lead_mcp_args(interactive=True)
+            scripted=eng.codex_lead_mcp_args()
+        self.assertIn('mcp_servers.gaston_browser.command="node"',live)
+        self.assertIn('mcp_servers.gaston_browser_visible.command="node"',live)
+        self.assertIn('mcp_servers.gaston_verify.env.GASTON_ENGINE_MODE="central"',live)
+        self.assertFalse(any('maestro.' in x or 'unrelated.' in x or 'approval_policy=' in x for x in live))
+        self.assertFalse(any('gaston_browser' in x for x in scripted))
+
+    def test_private_mcp_entry_is_separate_from_test_harness(self):
+        import playwright_tools as tools
+        package=self.root/tools.MCP_HARNESS/'node_modules/@playwright/mcp'
+        package.mkdir(parents=True)
+        (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'cli.js'}}),encoding='utf8')
+        (package/'cli.js').write_text('// fixture',encoding='utf8')
+        with patch.object(tools.shutil,'which',return_value='node'):
+            self.assertEqual(tools.local_mcp_command(self.root),['node',str((package/'cli.js').resolve())])
+            self.assertFalse((self.root/tools.HARNESS).exists())
+            (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'../../../../outside.js'}}),encoding='utf8')
+            (self.root/'outside.js').write_text('// outside',encoding='utf8')
+            self.assertIsNone(tools.local_mcp_command(self.root))
+
+    def test_declared_never_policy_is_diagnostic_not_overridden(self):
+        home=self.root/'codex-home';home.mkdir()
+        (home/'config.toml').write_text('approval_policy = "never"\n',encoding='utf8')
+        with patch.dict('os.environ',{'CODEX_HOME':str(home)}):
+            self.assertIn('declares approval_policy=never',eng.codex_approval_notice(self.root))
+        self.assertFalse(any('approval_policy' in arg for arg in eng.codex_lead_permission_args(interactive=True)))
+
 class LauncherContractTests(unittest.TestCase):
     def test_existing_lead_session_gets_live_mcp_bash_and_updated_prompt(self):
         from unittest.mock import patch

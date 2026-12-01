@@ -8,6 +8,8 @@ from __future__ import annotations
 from project_layout import project_root, project_state, project_state_name, runtime_script, runtime_manifest, central_mode
 
 import json
+import os
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -20,6 +22,7 @@ def speak(english: str, french: str) -> str:
 
 
 HARNESS = Path(project_state_name()) / 'local/playwright-tests'
+MCP_HARNESS = Path(project_state_name()) / 'local/playwright-mcp'
 
 
 def node_major():
@@ -117,13 +120,40 @@ def chromium_installed(root: Path) -> bool:
         return False
 
 
+def desktop_display_available() -> bool:
+    return os.name=='nt' or sys.platform=='darwin' or bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+def desktop_display_environment() -> dict:
+    """Only forward display transport to explicitly headed local processes."""
+    return {key:os.environ[key] for key in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR')
+            if os.environ.get(key)}
+
+
+def local_mcp_command(root: Path):
+    """Use the private installed package's declared executable, without npm."""
+    node=shutil.which('node')
+    root=Path(root).resolve()
+    package=root/MCP_HARNESS/'node_modules/@playwright/mcp'
+    try:
+        if not node or not package.resolve().is_relative_to(root):return None
+        metadata=json.loads((package/'package.json').read_text(encoding='utf8'))
+        entry=metadata.get('bin')
+        if isinstance(entry,dict):entry=entry.get('playwright-mcp')
+        if not isinstance(entry,str) or Path(entry).is_absolute():return None
+        target=(package/entry).resolve()
+        if not target.is_relative_to(package.resolve()) or not target.is_file():return None
+        return [node,str(target)]
+    except (OSError,ValueError,TypeError,AttributeError):return None
+
+
 def environment_ready(root: Path, active_agents=()) -> bool:
     """Only skip when Test, Chromium, and Lead MCP are all ready."""
     major = node_major()
     return (major is not None and major >= 20 and
             bool(shutil.which('npm')) and bool(shutil.which('npx')) and
             package_installed(root) and chromium_installed(root) and
-            all(mcp_registered(a, root=Path(root).resolve()) for a in active_agents))
+            bool(local_mcp_command(root)))
 
 
 def describe(root: Path, active_agents: tuple[str,...]):
@@ -133,8 +163,7 @@ def describe(root: Path, active_agents: tuple[str,...]):
     print('  npm:', speak('available','disponible') if shutil.which('npm') else speak('missing','absent'))
     print('  Playwright Test:', speak('installed','installé') if package_installed(root) else speak('not installed','non installé'))
     print(speak('  Executable Playwright tests:', '  Tests Playwright exécutables :'), len(test_files(root)))
-    for agent in active_agents:
-        print(f'  {agent} Playwright MCP:', speak('registered','enregistré') if mcp_registered(agent,root=root) else speak('not registered','non enregistré'))
+    print(speak('  Private Lead Playwright MCP:', '  MCP Playwright privé du Lead :'), speak('installed','installé') if local_mcp_command(root) else speak('not installed','non installé'))
 
 
 def configure(root: Path, *, active_agents=(), interactive=True,
@@ -153,18 +182,20 @@ def configure(root: Path, *, active_agents=(), interactive=True,
         print(speak('  Node.js 20+, npm and npx must be installed before web E2E setup can finish.',
                     '  Node.js 20+, npm et npx sont nécessaires pour terminer la configuration web E2E.'))
         return
-    for agent in active_agents:
-        if agent != 'claude':
-            print(speak('  Codex user-scoped MCP registration skipped to protect Builder isolation.',
-                        '  MCP global Codex ignoré pour préserver l’isolation du développeur IA.'))
-            continue
-        if not shutil.which(agent) or mcp_registered(agent, root=root):
-            continue
-        cmd=['claude','mcp','add','--scope','local','playwright','--','npx','@playwright/mcp@latest']
-        result=visible_run(cmd,label='Register Claude Playwright MCP',timeout=60,cwd=root)
-        if result.returncode or not mcp_registered(agent,root=root):
-            print(speak('  Claude Playwright MCP registration could not be verified.',
-                        '  Enregistrement du MCP Playwright Claude non vérifié.'))
+    # Both providers use the same private MCP; install only during approved setup.
+    if allow_test_setup and not local_mcp_command(root):
+        # Keep MCP's Playwright dependency version separate from Playwright Test.
+        # Direct Node execution needs no npm bin links, preserving safe uninstall.
+        folder=root/MCP_HARNESS
+        folder.mkdir(parents=True,exist_ok=True)
+        package=folder/'package.json'
+        if not package.exists():
+            package.write_text(json.dumps({'name':'gaston-agentic-browser-mcp','private':True},indent=2)+'\n')
+        result=visible_run(['npm','install','--save-exact','--no-bin-links','--no-audit','--no-fund','@playwright/mcp'],
+                           label='Install private Playwright MCP',timeout=600,cwd=folder)
+        if result.returncode or not local_mcp_command(root):
+            print(speak('  Private Playwright MCP unavailable; browser registration is incomplete.',
+                        '  MCP Playwright privé indisponible ; configuration incomplète.'))
     if allow_test_setup and not package_installed(root):
         folder=root/HARNESS
         folder.mkdir(parents=True,exist_ok=True)

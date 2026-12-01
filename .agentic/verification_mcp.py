@@ -129,7 +129,7 @@ _schema('plan_work','Decompose a substantial task into small coherent implementa
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
 _schema('supersede_work_item','Retire a pending or stopped unaccepted obsolete item with an auditable replacement and reason. Preserve partial edits, task history and unresolved review paths. Rewire pending dependents; never mark old work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
-_schema('inspect_web_application','Launch the actual local Vite application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'}},['project'])
+_schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'}},['project'])
 _schema('verification_reservation_status','Inspect the current managed verification reservation and process ownership; do not poll repeatedly.',{},[])
 _schema('recover_verification_reservation','Clear an interrupted reservation only after developer explicitly confirms all owned test processes have terminated. Never terminate arbitrary processes or mark evidence passed.',{'developer_confirmed':{'type':'boolean'}},['developer_confirmed'])
 _schema('work_plan_usage','Show observed per-slice and checkpoint usage, handoff bytes, corrections, tests and provider interruptions. Missing usage remains unknown.',{'plan_id':_str},['plan_id'])
@@ -322,8 +322,8 @@ def browser_diagnose():
 
 def run_web_smoke(visible=False):
     if not isinstance(visible,bool): return response('blocked',reason='visible must be a boolean')
-    if visible and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        return response('blocked',reason='Visible browser requires a desktop display; headless remains available')
+    if visible and not __import__('playwright_tools').desktop_display_available():
+        return response('blocked',reason='Visible browser requires a desktop display; no headless substitution performed')
     folder=playwright_folder()
     if not folder: return response('blocked',reason='Playwright Test not installed; no test executed')
     if not shutil.which('node') or not shutil.which('npm'):
@@ -2531,8 +2531,10 @@ def handle(request, *, cancel_event=None, progress=None):
                 'serverInfo':{'name':'gaston-verify','version':TOOLKIT_BUILD}}
     if method=='ping':return {}
     if method=='tools/list':
-        if central_mode():return {'tools':[x for x in TOOLS if x.get('name') not in CENTRAL_DISABLED_TOOLS]}
-        return {'tools':TOOLS}
+        entries=[x for x in TOOLS if not central_mode() or x.get('name') not in CENTRAL_DISABLED_TOOLS]
+        # Accurate logical read-only metadata; native approval remains authoritative.
+        return {'tools':[{**x,'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False}}
+                          if x['name']=='git_inspect' else x for x in entries]}
     if method=='tools/call':
         tool_started=time.monotonic()
         params=request.get('params',{})
