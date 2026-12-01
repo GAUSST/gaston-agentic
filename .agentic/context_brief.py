@@ -8,6 +8,15 @@ import json
 import re
 
 
+PROJECT_INSTRUCTION_GUIDANCE = (
+    'Gaston supplies its role instructions independently of application instruction files. '
+    'Read applicable developer-owned AGENTS.md, CLAUDE.md and scoped instructions if present. '
+    'A missing AGENTS.md or CLAUDE.md is normal in a source-free central project and is not a blocker. '
+    'Do not ask the developer to create either file or create it merely for Gaston setup. '
+    'Preserve existing instructions; ask only about actual missing project requirements.'
+)
+
+
 def make(task: dict, cfg: dict, preexisting: dict, *, max_paths: int=30) -> dict:
     goal=str(task.get('goal',''))
     project=cfg.get('project',{}) if isinstance(cfg.get('project',{}),dict) else {}
