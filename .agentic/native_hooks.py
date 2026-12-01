@@ -20,7 +20,16 @@ import tempfile
 try:
     import tomllib
 except ImportError:
-    tomllib = None
+    try:
+        import tomli as tomllib
+    except ImportError:
+        # Existing source-overlay updates retain their original bootstrap.
+        # Its pip may already include a compatible TOML parser. Never install
+        # dependencies or attempt online access merely to inspect hook trust.
+        try:
+            from pip._vendor import tomli as tomllib
+        except ImportError:
+            tomllib = None
 
 ROOT = project_root()
 LOCAL = project_state(ROOT) / 'local' / 'native-hooks'
@@ -559,34 +568,68 @@ def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
 
 
 def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
-    """Read-only inspection of Codex's OWN persisted hook trust decisions.
+    """Read only Codex's persisted decisions for the exact Gaston handlers.
 
-    Never edits trust state or calculates/forges provider trust hashes. A
-    recorded hash is evidence of a decision, not a proof the running Codex
-    instance has loaded it; Codex itself makes that final determination.
+    Positional records are evidence of prior decisions, not proof that their
+    hashes still match the current hook declarations. Only Codex can establish
+    current trust and runtime activation. Never write its configuration.
     """
     root = Path(root).resolve()
     path = root/'.codex/hooks.json'
+    def result(status, recorded=0):
+        return {'status':status,'trusted_recorded':recorded,'expected':4}
     if not path.is_file():
-        return {'status':'not_installed','trusted_recorded':0,'expected':4}
-    cfg = (home or Path.home())/'.codex/config.toml'
-    if tomllib is None or not cfg.is_file():
-        return {'status':'needs_provider_review','trusted_recorded':0,'expected':4}
+        return result('not_installed')
+    if tomllib is None:
+        return result('unknown')
+    override=os.environ.get('CODEX_HOME')
+    profile=Path(home)/'.codex' if home is not None else (
+        Path(override).expanduser() if override else Path.home()/'.codex')
+    # The provider is launched in the workspace, including when CODEX_HOME
+    # is relative. An explicit home argument remains a test/profile override.
+    if not profile.is_absolute():profile=root/profile
+    cfg=profile/'config.toml'
+    if not cfg.is_file():
+        return result('needs_provider_review')
     try:
-        data=tomllib.loads(cfg.read_text(encoding='utf8'))
-        states=data.get('hooks',{}).get('state',{})
-        # Key formats can evolve. Restrict this read-only detection to the
-        # exact project hooks filename, and never count unrelated hooks.
-        relevant={str(k).lower():v for k,v in states.items()
-                  if str(path).lower() in str(k).lower() and isinstance(v,dict)}
-        expected_labels=('pre_tool_use','session_start','session_end','stop')
-        recorded=sum(any((':'+event+':') in k and isinstance(v.get('trusted_hash'),str)
-                         and bool(v['trusted_hash']) and v.get('enabled',True) is not False
-                         for k,v in relevant.items()) for event in expected_labels)
-        return {'status':'trust_recorded' if recorded==4 else 'needs_provider_review',
-                'trusted_recorded':recorded,'expected':4}
+        states=tomllib.loads(cfg.read_text(encoding='utf8')).get('hooks',{}).get('state',{})
+        hooks=json.loads(path.read_text(encoding='utf8')).get('hooks',{})
+        if not isinstance(states,dict) or not isinstance(hooks,dict):
+            return result('unknown')
+        script=runtime_script('native_hooks.py') if central_mode() else root/'.agentic/native_hooks.py'
+        # Parse from the right: Windows drive letters and POSIX workspace
+        # names may contain colons. Match the entire source, not a substring.
+        source=os.path.normcase(os.path.normpath(str(path)))
+        relevant={}
+        for key,value in states.items():
+            if not isinstance(key,str) or not isinstance(value,dict):continue
+            parts=key.rsplit(':',3)
+            if len(parts)!=4:continue
+            name,event,group,index=parts
+            if os.path.normcase(os.path.normpath(name))!=source:continue
+            if not group.isascii() or not group.isdecimal() or not index.isascii() or not index.isdecimal():continue
+            position=(event,group,index)
+            relevant.setdefault(position,[]).append(value)
+        recorded=0
+        for event,label in (('PreToolUse','pre_tool_use'),('SessionStart','session_start'),
+                            ('SessionEnd','session_end'),('Stop','stop')):
+            positions=[]
+            for group_index,group in enumerate(hooks.get(event,[])):
+                for handler_index,handler in enumerate(group.get('hooks',[])):
+                    if handler.get('type')=='command' and _managed_hook_command(
+                            handler.get('command',''),'codex',script):
+                        positions.append((label,str(group_index),str(handler_index)))
+            def approved(position):
+                rows=relevant.get(position,[])
+                if len(rows)!=1:return False
+                value=rows[0]
+                digest=value.get('trusted_hash')
+                return (isinstance(digest,str) and re.fullmatch(r'sha256:[a-fA-F0-9]{64}',digest) is not None
+                        and value.get('enabled',True) is True)
+            if positions and all(approved(position) for position in positions):recorded+=1
+        return result('trust_recorded' if recorded==4 else 'needs_provider_review',recorded)
     except (OSError,ValueError,TypeError,AttributeError):
-        return {'status':'unknown','trusted_recorded':0,'expected':4}
+        return result('unknown')
 
 def selected_providers(root: Path) -> set[str]:
     try:

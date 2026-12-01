@@ -15,6 +15,71 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_codex_trust_reads_exact_managed_positions_and_custom_profile(self):
+        import json
+        import native_hooks as hooks
+        events={'SessionStart':'session_start','SessionEnd':'session_end',
+                'PreToolUse':'pre_tool_use','Stop':'stop'}
+        with tempfile.TemporaryDirectory(prefix='Gaston trust ') as td:
+            root=Path(td).resolve()/'frontend with spaces'
+            root.mkdir()
+            path=root/'.codex/hooks.json';path.parent.mkdir()
+            profile=root/'profile with spaces';profile.mkdir()
+            cfg=profile/'config.toml'
+            script=root/'.agentic/native_hooks.py'
+            # Unrelated handler in the same file and event must not count.
+            declaration={'hooks':{event:[{'hooks':[{'type':'command','command':'unrelated'}]},
+                {'hooks':[hooks.hook_def('codex',event,str(script))]}] for event in events}}
+            path.write_text(json.dumps(declaration),encoding='utf-8')
+            digest='sha256:'+'a'*64
+            def records(source,group,disabled=None):
+                return '\n'.join('[hooks.state.'+json.dumps(str(source)+':'+label+':'+str(group)+':0')+']\n'
+                    +'trusted_hash = '+json.dumps(digest)+'\n'
+                    +('enabled = false\n' if label==disabled else '') for label in events.values())
+            with patch.dict(os.environ,{'CODEX_HOME':'profile with spaces'}),patch.object(hooks,'central_mode',return_value=False):
+                self.assertIsNotNone(hooks.tomllib,'TOML parser missing on supported Python')
+                cfg.write_text(records(path,0),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],0)
+                cfg.write_text(records(str(path)+'.other',1),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],0)
+                cfg.write_text(records(path,1,'stop'),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],3)
+                cfg.write_text(records(path,1),encoding='utf-8')
+                original=cfg.read_bytes()
+                self.assertEqual(hooks.codex_trust_status(root),
+                    {'status':'trust_recorded','trusted_recorded':4,'expected':4})
+                self.assertEqual(cfg.read_bytes(),original)
+                cfg.write_text('invalid = [',encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['status'],'unknown')
+
+    @unittest.skipIf(os.name=='nt','Real POSIX PTY child terminal lifecycle')
+    def test_hook_review_restores_terminal_after_real_child_exit(self):
+        import io,pty,termios
+        import setup_wizard,terminal_ui
+        master,slave=pty.openpty()
+        original=termios.tcgetattr(slave)
+        real_popen=subprocess.Popen
+        try:
+            with tempfile.TemporaryDirectory(prefix='Gaston actual terminal ') as td, \
+                 os.fdopen(os.dup(slave),'r') as terminal, \
+                 patch.object(terminal_ui.sys,'stdin',terminal), \
+                 patch.object(terminal_ui.sys,'stdout',io.StringIO()), \
+                 patch.object(terminal_ui.sys,'stderr',io.StringIO()):
+                for code in (0,19):
+                    child=[sys.executable,'-c','import tty,sys; tty.setraw(0); sys.exit('+str(code)+')']
+                    def launch(command,**kwargs):
+                        return real_popen(command,stdin=slave,stdout=slave,stderr=slave,**kwargs)
+                    with patch.object(pc,'prepare_subprocess',return_value=(child,None,False)), \
+                         patch.object(setup_wizard.subprocess,'Popen',side_effect=launch):
+                        self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),code)
+                    saved=termios.tcgetattr(slave)
+                    if sys.platform=='darwin':
+                        saved[3]&=~termios.PENDIN
+                        original[3]&=~termios.PENDIN
+                    self.assertEqual(saved,original)
+        finally:
+            os.close(slave);os.close(master)
+
     def test_codex_hook_review_waits_for_native_exit(self):
         import setup_wizard
         import native_hooks
