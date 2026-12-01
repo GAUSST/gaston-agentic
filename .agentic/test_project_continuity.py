@@ -128,6 +128,18 @@ class DurableProjectContextTests(unittest.TestCase):
             self.assertFalse(self.checkpoint()['rotation_eligible'])
             self.assertFalse(ti.maybe_rotate_lead(self.root, self.store, 'claude'))
 
+    def test_unregistered_documents_do_not_trigger_setup_questions(self):
+        self.doc('docs/team-plan.md')
+        found=pc.status(self.root)
+        self.assertEqual(found['status'],'missing')
+        self.assertIn('docs/team-plan.md',found['candidates'])
+        startup=pc.startup_context(self.root)
+        self.assertIn('Continue the current developer request',startup)
+        self.assertIn('optional',startup)
+        self.assertNotIn('docs/team-plan.md',startup)
+        self.assertNotIn('Ask which',startup)
+        self.assertFalse((self.root / pc.REGISTRY_PATH).exists())
+
     def test_no_assumed_title_for_custom_plan(self):
         self.doc('notes/epics.txt', 'Initiative Alpha then Beta\n')
         result = self.register('notes/epics.txt')

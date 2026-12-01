@@ -1183,13 +1183,13 @@ def active_policy_context(cfg: dict) -> str:
 def planning_prompt(task: dict) -> str:
     return (
       'You are a staff engineer performing a READ-ONLY planning gate. Do not modify files. '
-      'Inspect only relevant code, project instructions and dependencies. '
+      'Inspect the relevant code, dependencies and requirements already provided. '
       'Ask questions ONLY when a missing requirement materially affects architecture, money movement, security, '
       'regulatory scope, the user-facing result, or acceptance criteria. '
       'Do not invent assumptions about payment providers, ledger posting, compliance, test credentials or workflows. '
       'For minor details use established repository conventions. For substantial work, reason deeply about architecture: responsibilities, interface/data contracts, concurrency, security, reliability, observability, migration and integration effects; evaluate alternatives and justify significant decisions. Do not choose a design merely because it is the smallest patch. Avoid speculative layers not justified by the project. '
       'Return schema-valid JSON. Set status needs_input when there are blocking questions. '
-      'Consult .agentic/local/PROJECT_CONTEXT.md if present. '
+      f'Consult {project_state_name()}/local/PROJECT_CONTEXT.md if present. '
       'Flag money movement, PII, auth, schema changes, production access and external integrations. '
       'Project roots and real test gates are rediscovered automatically at each task, including later-added Java, Flutter and web repos; never require the user to rerun init just to register tests. '
       'Choose verification_areas for the smallest sufficient suite; include other affected sections whenever a changed contract, DB schema, identity flow, shared data, or client integration can change their observable behavior. '
@@ -1230,12 +1230,12 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
 def review_prompt(task: dict, rundir: Path, verify: dict) -> str:
     return (
       'You are a skeptical independent staff-level reviewer. NEVER edit files. '
-      'Inspect the labeled per-repository Git diffs, changed source code, tests and relevant project requirements. For kind=policy or verification, also independently inspect .agentic/config.json and relevant .agentic/policies/custom/ files because the shared workspace itself may not be a Git repository. '
+      'Inspect the labeled per-repository Git diffs, changed source code, tests and relevant project requirements. For kind=policy or verification, also independently inspect the current runtime configuration and enabled custom policies; the shared workspace may not be a Git repository. '
       'Do NOT trust implementer summary. Validate each acceptance criterion and flag unsupported claims. Assess architectural coherence, responsibility boundaries, coupling, data ownership, integration contracts, migration/compatibility and failure modes, not just local correctness or cosmetic readability. Challenge shortcuts that create long-term debt and abstractions without demonstrated value; request concrete design fixes. '
       'Review business invariants (amounts/precision, currency, idempotency, ledger invariants, concurrency), '
       'authz, API contracts, data migrations, privacy, failure handling, maintenance and performance regressions. '
       'Assess only the enabled policies: ' + active_policy_context(load_config()) + '. Never claim legal certification. '
-      'Review .agentic/local/PROJECT_CONTEXT.md, the task changes.diff and changes_manifest.txt; '
+      f'Review {project_state_name()}/local/PROJECT_CONTEXT.md if present, the task changes.diff and changes_manifest.txt; '
       'the diff omits untracked file contents, so inspect them explicitly. '
       'Distinguish verified observations from checks requiring a running backend or device. '
       'An absent E2E device/test is a coverage gap, never a pass. '
@@ -1243,7 +1243,7 @@ def review_prompt(task: dict, rundir: Path, verify: dict) -> str:
       'Challenge unnecessary duplicate tests and gates that pass without checking behavior; demand actual curl/API responses and DB assertions when applicable. '
       'Provide precise file references, severity and actionable fixes. If any critical/high issue exists, '
       'verdict must be changes_requested. If unable to inspect evidence, verdict blocked. '
-      'Return schema-valid JSON.\nTASK:\n' + json.dumps(task, indent=2) +
+      + PROJECT_INSTRUCTION_GUIDANCE + ' Return schema-valid JSON.\nTASK:\n' + json.dumps(task, indent=2) +
       '\nTEST RESULTS:\n' + json.dumps(verify, indent=2) +
       f'\nEVIDENCE FOLDER: {rundir.relative_to(ROOT)}\n'
     )
@@ -2029,7 +2029,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             label=('; next: '+title) if title else ''
             print('Approved project context: '+(', '.join(roadmap.get('paths',[])) or '(no external plan selected)')+label,flush=True)
         else:
-            print('Project context not registered; inspect existing developer-owned documents. Automatic Lead rotation requires approved sources.',flush=True)
+            print('No approved external project context registered (optional). Continue current work; automatic Lead rotation requires approved context.',flush=True)
     model=cfg.get('models',{}).get(agent+'_'+role,'')
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
@@ -2127,7 +2127,7 @@ def handoff_from_reviewer(description: str='',image: str | None=None, *, auto_fi
         'Do not edit files, run commands, authorize payments or claim tests you did not execute. '
         'Keep screenshots as evidence, not as proof of backend state. '
         'Developer feedback: '+description + context +
-        ' Project context: .agentic/local/PROJECT_CONTEXT.md')
+        f' Project context, if available: {project_state_name()}/local/PROJECT_CONTEXT.md. ' + PROJECT_INSTRUCTION_GUIDANCE)
     HANDOFFS.mkdir(parents=True,exist_ok=True)
     stub=HANDOFFS/(stamp().replace(':','').replace('+','-')+'-'+uuid.uuid4().hex[:8])
     report=(claude_structured(prompt,FEEDBACK_SCHEMA,stub.with_suffix('.reviewer.json'),

@@ -20,7 +20,9 @@ def candidate(tag="v7.8.9"):
     files = {
         ".agentic/__init__.py": b"# package\n",
         ".agentic/eng.py": b"# engine\n",
-        "gaston_cli.py": b"def main():\n    return 57\n"
+        "gaston_cli.py": b"def main():\n    return 57\n",
+        "AGENTS.md": b"Source-checkout maintainer fixture\n",
+        "CLAUDE.md": b"Source-checkout provider fixture\n"
     }
     manifest = {
         "version":1, "release":tag, "build":tag[1:],
@@ -47,6 +49,9 @@ class CentralUpdaterTests(unittest.TestCase):
             os.environ.pop("GASTON_ACTIVE_VERSION", None)
             self.assertEqual(gaston_cli._managed_bootstrap(), 57)
         self.assertTrue((target / "gaston_engine/eng.py").is_file())
+        for document in ("AGENTS.md","CLAUDE.md"):
+            self.assertFalse((target/document).exists())
+            self.assertFalse((target/"gaston_engine"/document).exists())
 
     def test_corrupt_engine_fails_closed(self):
         manifest, payload = candidate()
