@@ -2,7 +2,7 @@
 
 ## v1.9.10
 
-- Forward installed role-local headed/headless Playwright MCP servers to interactive Codex Leads as well as Claude, including central verifier context. Structured review and Builders retain their existing boundaries. Install the private browser MCP only during approved setup; no implicit npm download on Lead startup.
+- Forward installed role-local headed/headless Playwright MCP servers to interactive Codex Leads as well as Claude, including central verifier context. Structured review and Builders retain their existing boundaries. Install the private browser MCP only during approved setup, separately from Playwright Test and without npm bin links; no implicit npm download on Lead startup.
 - Report declared native never-approval settings without changing provider policy; add read-only Git inspection metadata and task-relevant browser and approval guidance to registered Lead sessions. Actual native approval and authenticated tool delivery remain host-dependent.
 - Discover standalone HTML sites, inspect them with the managed loopback static server and real Playwright, and preserve desktop transport for explicitly visible inspection. Static inspection is not formal E2E acceptance; project-owned Playwright specs still require an installed project runner. Private paths and directory listings are not served.
 
