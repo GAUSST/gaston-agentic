@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v1.9.7
+
+- Offer local Git initialization and a separate empty baseline commit during interactive setup, including a new project with no application stack or remote. Each action requires consent. No user files are staged, committed, uploaded or overwritten. Preserve existing staged changes and configured Git signing/identity; non-interactive setup does not create repositories or commits.
+- Discover all selected application roots before checking Git readiness, and translate the missing-Git diagnostic into French.
+
 ## v1.9.6
 
 - Recognize the exact installed Codex 0.172.0 managed Unix app-server command, including its `--managed-daemon` flag, without classifying it as an unmanaged interactive client. Preserve narrow executable, terminal and argument checks, unknown-client blocking and read-only diagnostics.

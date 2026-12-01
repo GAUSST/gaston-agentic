@@ -114,6 +114,80 @@ def tracked_roots(root: Path, project: dict | None = None) -> tuple[list[Path], 
     return repos, missing
 
 
+def _check_git_write_scope(root: Path, directory: Path) -> Path:
+    """Never let inherited Git overrides redirect a local setup write."""
+    root=Path(root).resolve()
+    directory=Path(directory).resolve()
+    if not directory.is_relative_to(root) or not directory.is_dir():
+        raise ValueError('Git setup directory is outside the workspace')
+    overrides=('GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE',
+               'GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES',
+               'GIT_NAMESPACE','GIT_CONFIG_PARAMETERS','GIT_CONFIG_COUNT',
+               'GIT_TEMPLATE_DIR','GIT_QUARANTINE_PATH')
+    if any(os.environ.get(key) for key in overrides):
+        raise ValueError('Git environment redirects repository setup; use a normal project terminal')
+    if (directory/'.git').is_symlink():
+        raise ValueError('Refusing linked Git metadata')
+    return directory
+
+
+def initialize_local_repository(root: Path, directory: Path) -> None:
+    """Create only a local repository, after explicit caller consent.
+
+    Do not initialize a parent checkout, nest inside an existing repository,
+    overwrite damaged metadata, configure a remote, or stage source files.
+    """
+    directory=_check_git_write_scope(root,directory)
+    probe=_run(['rev-parse','--show-toplevel'],cwd=directory,timeout=10)
+    if probe is None:
+        raise ValueError('Cannot inspect existing Git repository')
+    if probe.returncode==0:
+        actual=Path(os.fsdecode(probe.stdout.strip())).resolve()
+        if actual==directory:return
+        raise ValueError('Directory is already covered by another Git repository')
+    if (directory/'.git').exists():
+        raise ValueError('Existing Git metadata is unreadable; preserve it')
+    if repositories(directory):
+        raise ValueError('Directory contains another Git repository; choose its application root')
+    # Use an empty template so global templates cannot install hooks for a new
+    # empty setup repository. Do not change any existing Git configuration.
+    result=_run(['init','--template=','.'],cwd=directory)
+    if result is None or result.returncode:
+        raise ValueError('Local git init failed; check Git and directory permissions')
+    probe=_run(['rev-parse','--show-toplevel'],cwd=directory,timeout=10)
+    if probe is None or probe.returncode or Path(os.fsdecode(probe.stdout.strip())).resolve()!=directory:
+        raise ValueError('Git did not initialize the selected local directory')
+
+
+def create_empty_baseline(root: Path, directory: Path) -> None:
+    """Record an empty initial commit without staging or committing user files."""
+    directory=_check_git_write_scope(root,directory)
+    probe=_run(['rev-parse','--show-toplevel'],cwd=directory,timeout=10)
+    if probe is None or probe.returncode or Path(os.fsdecode(probe.stdout.strip())).resolve()!=directory:
+        raise ValueError('Git baseline requires the exact local repository root')
+    if baseline_ready([directory]):
+        return
+    index=_run(['ls-files','-z'],cwd=directory,timeout=10)
+    if index is None or index.returncode:
+        raise ValueError('Cannot inspect the initial Git index')
+    if index.stdout:
+        raise ValueError('Existing staged files are preserved; review and commit them yourself')
+    # Explicitly identify an automated empty baseline if Git identity is not
+    # configured. Never change global/local identity or signing settings.
+    identity=[]
+    for var in ('GIT_AUTHOR_IDENT','GIT_COMMITTER_IDENT'):
+        ident=_run(['var',var],cwd=directory,timeout=10)
+        if ident is None or ident.returncode:
+            identity=['-c','user.name=Gaston local baseline','-c','user.email=gaston-baseline@localhost']
+            break
+    if baseline_ready([directory]):
+        return
+    result=_run([*identity,'commit','--allow-empty','--only','-m',
+                 'Initialize local Gaston review baseline'],cwd=directory)
+    if result is None or result.returncode or not baseline_ready([directory]):
+        raise ValueError('Initial empty Git commit failed; check Git identity, signing or hooks')
+
+
 def baseline_ready(repos: list[Path]) -> bool:
     return bool(repos) and all(
         (p := _run(['rev-parse', '--verify', 'HEAD'], cwd=repo, timeout=10)) is not None
