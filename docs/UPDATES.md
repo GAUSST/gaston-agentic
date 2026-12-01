@@ -2,7 +2,7 @@
 
 ## v1.9.4
 
-- Restore terminal modes after Codex hook review and wait for normal provider exit; report the precise incomplete setup or role-model condition.
+- Restore terminal modes after Codex hook review and wait for normal provider exit; report the precise incomplete setup or role-model condition. Inspect read-only trust records from the selected `CODEX_HOME`, including Python 3.10, and match only the exact installed Gaston hook positions. Recorded decisions do not prove current hash validity or runtime activation.
 - Normalize only harmless Docker CLI defaults, and support fixed readiness ports scoped to the isolated worker without publishing real host ports.
 - Recognize quoted and unquoted Playwright webServer configuration properties; exercise Docker-hosted desktop and mobile layouts with an isolated fixture.
 - Reuse the pinned Maven wrapper and project dependency cache for native Maven tests without online fallback.
