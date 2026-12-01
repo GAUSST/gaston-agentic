@@ -1,5 +1,12 @@
 # Publishing and updating Gaston
 
+## v1.9.5
+
+- Make `dev sessions` usable during incomplete setup, including missing configuration, without enrolling sessions, reconciling ownership records, launching providers or contacting databases.
+- On Linux, recognize the dedicated Codex App Server and updater package by executable location, detached terminal identity and exact supported service arguments. A background service's working directory does not prove an active CLI chat. Unrecognized processes, actual clients and legacy orphan ownership checks remain conservative. Remote app-server thread activity is not verified; close any concurrent external workspace chats normally.
+- Use the local Codex CLI's advertised `--no-daemon` option for Gaston-owned interactive review and role sessions, preserving their role-specific environment and process ancestry. Older CLI versions without the option retain their previous command.
+- No change to native Windows/macOS offline isolation availability, provider trust or developer approval requirements.
+
 ## v1.9.4
 
 - Restore terminal modes after Codex hook review and wait for normal provider exit; report the precise incomplete setup or role-model condition. Inspect read-only trust records from the selected `CODEX_HOME`, including Python 3.10, and match only the exact installed Gaston hook positions. Recorded decisions do not prove current hash validity or runtime activation.

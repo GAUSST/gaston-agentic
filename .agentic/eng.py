@@ -1662,7 +1662,45 @@ def context_command(operation: str, message: str | None = None):
     fail('Unsupported context command')
 
 
+def show_native_process_diagnostics():
+    for conflict in SESSIONS.unmanaged_native(include_services=True):
+        if conflict.get('kind') in ('codex-app-server','codex-daemon-updater'):
+            print(f"  SERVICE: {conflict['kind']} PID {conflict['pid']} (background infrastructure; remote thread activity not verified).")
+        else:
+            print(f"  WARNING: unmanaged {conflict['provider']} PID {conflict['pid']} in this workspace. Close or investigate; never kill automatically.")
+
+
+def show_incomplete_session_diagnostics(reason):
+    # This path deliberately avoids load_config(), session reconciliation,
+    # provider commands, database probes and any session enrollment.
+    print('GASTON AGENTIC')
+    print('Workspace:', ROOT)
+    print(str(reason))
+    print('Setup diagnostics (read-only)')
+    status = LOCAL/'setup-status.json'
+    try:
+        if not status.is_symlink() and status.is_file():
+            report = json.loads(status.read_text(encoding='utf-8'))
+            if isinstance(report,dict) and report.get('project')==str(ROOT):
+                for blocker in report.get('blockers',[]) if isinstance(report.get('blockers'),list) else ():
+                    if isinstance(blocker,str):
+                        print('  Blocker:',blocker)
+    except (OSError,ValueError):
+        print('  Setup status is unreadable; preserved.')
+    for provider in ('codex','claude'):
+        for role in ('builder','reviewer'):
+            if (SESSIONS.locks/f'{provider}-{role}').exists() or SESSIONS.marker(provider,role).exists():
+                print(f'  Ownership record: {provider}/{role} (preserved; not reconciled)')
+    show_native_process_diagnostics()
+    print('Close active external chats normally, then run dev init. No process was terminated.')
+
+
 def show_sessions():
+    try:
+        require_setup_complete()
+    except SystemExit as exc:
+        show_incomplete_session_diagnostics(exc)
+        return
     prefs = load_config().get('preferences', {})
     print('GASTON AGENTIC')
     print('Workspace:', ROOT)
@@ -1685,8 +1723,7 @@ def show_sessions():
         print(' '*19 + ('Registered' if hooks_ok else 'Hooks not configured') + ' | '+
               f'Last used: {entry.get("last_used_at","unknown")}')
     print('')
-    for conflict in SESSIONS.unmanaged_native():
-        print(f"  WARNING: unmanaged {conflict['provider']} PID {conflict['pid']} in this workspace. Close or investigate; never kill automatically.")
+    show_native_process_diagnostics()
     for provider in ('claude','codex'):
         if provider != prefs.get('reviewer') and SESSIONS.active(provider,'reviewer'):
             print(f'  WARNING: inactive-provider Lead {provider} still owns a session or its ownership is uncertain.')
@@ -1869,6 +1906,9 @@ def claude_session_display_name(role: str, session_id: str, project: Path | None
 def run_interactive_provider(cmd, **kwargs):
     """Track the native child separately from its wrapper for crash recovery."""
     from platform_compat import prepare_subprocess
+    if cmd and cmd[0]=='codex':
+        from model_menu import codex_foreground_command
+        cmd=codex_foreground_command(cmd,cwd=kwargs.get('cwd',ROOT))
     cmd,child_env,_=prepare_subprocess(cmd,kwargs.pop('env',None))
     if child_env is not None:kwargs['env']=child_env
     with subprocess.Popen(cmd, **kwargs) as child:
@@ -2384,10 +2424,10 @@ def main(argv: list[str] | None = None) -> None:
             fail('Setup has not started. Run dev init first.')
         models_command('show')
         return
-    require_setup_complete()
     if args.command=='sessions':
         sessions_command('show',None,None,False,None)
         return
+    require_setup_complete()
     recover_before_lead_start()
     cfg=load_config()
     lead=cfg.get('preferences',{}).get('reviewer')
