@@ -32,39 +32,49 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(contract[3],package)
 
     def test_static_server_serves_public_asset_not_private_state(self):
-        import socket
+        import http.client
         import subprocess
         import time
-        import urllib.request
-        import urllib.error
         site=self.root/'plain';site.mkdir()
         (site/'index.html').write_text('<h1>Static fixture</h1>',encoding='utf8')
+        (site/'style.css').write_text('h1 { color: navy; }',encoding='utf8')
         (site/'.gaston').mkdir()
         (site/'.gaston/secret.txt').write_text('private',encoding='utf8')
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        process=subprocess.Popen([sys.executable,'-I','-c',visual_web.STATIC_SERVER,str(site),str(port)],
-                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        try:
-            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            base=f'http://127.0.0.1:{port}'
-            deadline=time.monotonic()+10
-            while True:
-                try:
-                    with opener.open(base+'/',timeout=1) as response:
-                        self.assertIn(b'Static fixture',response.read())
-                    break
-                except OSError:
-                    if process.poll() is not None or time.monotonic()>deadline:raise
-                    time.sleep(.05)
-            for path in ('/.gaston/secret.txt','/%2e%2e/admin/package.json','/missing/'):
-                with self.assertRaises(urllib.error.HTTPError) as caught:
-                    opener.open(base+path,timeout=2)
-                self.assertEqual(caught.exception.code,404)
-        finally:
-            process.terminate()
-            try:process.wait(timeout=5)
-            except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+        ready=self.root/'static-port'
+        with (self.root/'static.log').open('w+b') as log:
+            process=subprocess.Popen([sys.executable,'-I','-c',visual_web.STATIC_SERVER,str(site),str(ready)],
+                                     stdout=log,stderr=subprocess.STDOUT)
+            try:
+                port=visual_web._static_ready_port(process,ready,time.monotonic()+30)
+                for path,status,expected in (('/',200,b'Static fixture'),
+                    ('/style.css',200,b'color: navy'),('/.gaston/secret.txt',404,b''),
+                    ('/%2e%2e/admin/package.json',404,b''),('/missing/',404,b'')):
+                    client=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+                    try:
+                        client.request('GET',path)
+                        response=client.getresponse()
+                        self.assertEqual(response.status,status,path)
+                        body=response.read()
+                        if expected:self.assertIn(expected,body)
+                        self.assertNotIn(b'private',body)
+                    finally:client.close()
+            finally:
+                process.terminate()
+                try:process.wait(timeout=5)
+                except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_static_site_responsive_screenshots(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        (site/'index.html').write_text('<!doctype html><html><body><h1>Actual static site</h1></body></html>')
+        result=visual_web.run(self.root,'plain',widths=[390,1440])
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['frontend_kind'],'static')
+        self.assertTrue(result['visual_only'])
+        self.assertEqual(result['process_cleanup'],'complete')
+        self.assertEqual({row['width'] for row in result['screenshots']},{390,1440})
 
     def test_external_navigation_rejected(self):
         result=visual_web.run(self.root,'admin',routes=['//example.com'])
