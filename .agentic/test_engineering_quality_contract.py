@@ -1,9 +1,14 @@
 """Regression tests: both providers enforce architectural quality without changing the CLI."""
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import eng
+import native_hooks
 
 
 class EngineeringQualityContractTests(unittest.TestCase):
@@ -37,6 +42,56 @@ class EngineeringQualityContractTests(unittest.TestCase):
         self.assertIn('reason deeply about architecture', plan)
         self.assertIn('architecturally coherent', build)
         self.assertIn('architectural coherence', review)
+
+    def test_missing_project_instructions_are_not_a_setup_requirement(self):
+        with tempfile.TemporaryDirectory(prefix='gaston source-free ') as td:
+            root = Path(td)
+            for has_instructions in (False, True):
+                with self.subTest(has_instructions=has_instructions):
+                    agents = root / 'AGENTS.md'
+                    if has_instructions:
+                        agents.write_text('Developer-owned project convention', encoding='utf8')
+                    with (patch.object(eng, 'ROOT', root),
+                          patch.object(eng.workspace_git, 'repositories', return_value=[]),
+                          patch.object(eng, 'load_config', return_value={})):
+                        prompts = (eng.codex_bootstrap_prompt('reviewer'),
+                                   eng.codex_bootstrap_prompt('builder'),
+                                   eng.lead_runtime_brief(), eng.builder_runtime_brief(),
+                                   eng.planning_prompt({'goal': 'Implement feature'}),
+                                   eng.build_prompt({'goal': 'Implement feature'}, {}))
+                    for prompt in prompts:
+                        self.assertIn('not a blocker', prompt)
+                        self.assertNotIn('Read AGENTS.md.', prompt)
+                    self.assertEqual(agents.exists(), has_instructions)
+                    if has_instructions:
+                        self.assertEqual(agents.read_text(encoding='utf8'),
+                                         'Developer-owned project convention')
+
+    def test_codex_startup_guidance_only_for_registered_central_sessions(self):
+        for source in ('startup', 'resume', 'compact'):
+            for result, role, central in (('registered', 'reviewer', True),
+                                          ('registered', 'builder', True),
+                                          ('ignored', None, True),
+                                          ('conflicting-lead-lease', 'reviewer', True),
+                                          ('registered', 'reviewer', False)):
+                with self.subTest(source=source, result=result, role=role, central=central):
+                    event = {'hook_event_name': 'SessionStart', 'source': source,
+                             'session_id': 'fixture-session'}
+                    terminal = io.StringIO()
+                    with (patch.object(native_hooks.sys, 'argv', ['native_hooks.py', 'codex']),
+                          patch.object(native_hooks.sys, 'stdin', io.StringIO(json.dumps(event))),
+                          patch.object(native_hooks, 'receive', return_value=result),
+                          patch.object(native_hooks, 'registered_role', return_value=role),
+                          patch.object(native_hooks, 'central_mode', return_value=central),
+                          redirect_stdout(terminal)):
+                        native_hooks.command_line()
+                    if result == 'registered' and role and central:
+                        context = json.loads(terminal.getvalue())['hookSpecificOutput']
+                        self.assertEqual(context['hookEventName'], 'SessionStart')
+                        self.assertIn('not a blocker', context['additionalContext'])
+                        self.assertIn('if present', context['additionalContext'])
+                    else:
+                        self.assertEqual(terminal.getvalue(), '')
 
     def test_independent_reviewer_enforces_architecture(self):
         review = (self.root / '.claude/skills/independent-review/SKILL.md').read_text(encoding='utf-8')

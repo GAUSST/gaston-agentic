@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -126,6 +127,52 @@ class CentralUninstallTests(unittest.TestCase):
         self.assertIn('symbolic links',result.stderr)
         self.assertTrue((outside/'secret').exists())
         self.assertTrue((self.root/'.gaston/project.json').exists())
+
+    def _playwright_link(self, name, target):
+        folder = self.root / '.gaston/local/playwright-tests/node_modules/.bin'
+        folder.mkdir(parents=True, exist_ok=True)
+        destination = folder / target
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text('npm fixture', encoding='utf8')
+        link = folder / name
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest('Symlinks unavailable')
+        return link
+
+    @unittest.skipUnless(shutil.rmtree.avoids_symlink_attacks,
+                         'Symlink-safe recursive deletion unavailable')
+    def test_erase_accepts_exact_playwright_npm_links_after_confirmation(self):
+        core = self._playwright_link('playwright-core', '../playwright-core/cli.js')
+        test = self._playwright_link('playwright', '../@playwright/test/cli.js')
+        cancelled = self.dev('erase\nWRONG\n', 'uninstall')
+        self.assertEqual(cancelled.returncode, 0, cancelled.stdout + cancelled.stderr)
+        self.assertTrue(core.is_symlink())
+        self.assertTrue(test.is_symlink())
+        result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n', 'uninstall')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / '.gaston').exists())
+        self.assertTrue(self.app.is_file())
+        self.assertTrue(self.legacy.is_file())
+
+    def test_redirected_playwright_link_still_blocks_erase(self):
+        link = self._playwright_link('playwright', '../@playwright/test/cli.js')
+        link.unlink()
+        link.symlink_to(self.app)
+        result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n', 'uninstall')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('node_modules/.bin/playwright', result.stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.app.read_text(), 'class Main {}\n')
+
+    def test_unknown_npm_link_still_blocks_erase(self):
+        link = self._playwright_link('unrecognized', '../playwright-core/cli.js')
+        result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n', 'uninstall')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('node_modules/.bin/unrecognized', result.stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(self.memory.is_file())
 
     def test_invalid_marker_is_never_deleted(self):
         marker=self.root/'.gaston/project.json'

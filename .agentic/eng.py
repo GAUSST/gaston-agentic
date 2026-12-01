@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_store import Store
 import playwright_tools
 import verification_planner
+from context_brief import PROJECT_INSTRUCTION_GUIDANCE
 import workspace_checks
 from model_menu import (recommended_model,
                         configured_effort, verify_codex_model_effort, claude_model_id,
@@ -301,6 +302,53 @@ def run_dir(task_id: str) -> Path:
     return RUNS / task_id
 
 
+def codex_usage_limit_details(event):
+    """Extract only actionable, display-safe facts from provider errors."""
+    if not isinstance(event, dict) or event.get('type') not in ('error', 'turn.failed'):
+        return None
+    error = event.get('error')
+    messages = (event.get('message'), error.get('message') if isinstance(error, dict) else None)
+    quota_messages = [value for value in messages if isinstance(value, str) and re.search(
+        r'usage limit|usage_limit_reached|insufficient_quota|quota exceeded|out of credits',
+        value, re.I)]
+    if not quota_messages:
+        return None
+    from recovery_consent import retry_hint
+    retry = next((hint for value in quota_messages if (hint := retry_hint(value))), None)
+    return {'retry_hint': retry}
+
+
+def codex_usage_limit_in_output(stdout: str):
+    details = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        quota = codex_usage_limit_details(event)
+        if quota is not None and (details is None or quota['retry_hint']):
+            details = quota
+    return details
+
+
+def codex_usage_limit_failure(details, *, session_role, session_preserved, path, log):
+    role_label = 'Engineering Lead' if session_role == 'reviewer' else 'Builder'
+    message = [f'Codex ({role_label}): provider usage limit reached.']
+    if details['retry_hint']:
+        message.append(f"Provider-reported retry time: {details['retry_hint']} (as reported; no timezone inferred).")
+    else:
+        message.append('Provider did not report a recognizable retry time.')
+    message.append('Existing session preserved.' if session_preserved else
+                   'No registered session created by this failed attempt.')
+    message.append('Check Codex usage: https://chatgpt.com/settings/usage')
+    if path.stem in ('bootstrap-codex-reviewer', 'bootstrap-codex-builder'):
+        message.append('Run dev again after access is restored; no need to rerun setup.')
+    else:
+        message.append('Retry the interrupted operation after access is restored.')
+    message.append(f'Full provider log: {log}')
+    return '\n'.join(message)
+
+
 def format_stream_line(line: str, *, ai: bool):
     """Emit useful progress rather than full prompts, chain-of-thought or log noise."""
     if not ai:
@@ -319,6 +367,9 @@ def format_stream_line(line: str, *, ai: bool):
         if kind == 'turn.completed':
             usage = event.get('usage') or {}
             return 'agent turn complete' + (f" (output tokens: {usage.get('output_tokens')})" if usage.get('output_tokens') is not None else '')
+        quota = codex_usage_limit_details(event)
+        if quota is not None:
+            return 'provider usage limit reached' + (f"; provider-reported retry time: {quota['retry_hint']}" if quota['retry_hint'] else '')
         if kind in ('turn.failed', 'error'): return 'agent reported an error; inspect the log'
     except (ValueError, TypeError, AttributeError):
         pass
@@ -383,6 +434,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         threading.Thread(target=reader, args=(p.stderr,'err'), daemon=True).start()
         stdout_lines, stderr_lines = [], []
         reader_errors = []
+        quota_summaries = set()
         last_progress = started
         ended = set()
         tty = bool(getattr(sys.stdout, 'isatty', lambda: False)())
@@ -426,6 +478,11 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                     log.write(('[stderr] ' if kind=='err' else '') + line)
                     log.flush()
                     summary = format_stream_line(line, ai=ai)
+                    if ai and summary and summary.startswith('provider usage limit reached'):
+                        if summary in quota_summaries:
+                            summary = None
+                        else:
+                            quota_summaries.add(summary)
                     if summary:
                         clear_spinner()
                         print('    '+summary, flush=True)
@@ -633,7 +690,7 @@ def lead_runtime_brief() -> str:
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Use offline project dependencies; prepare_builder_dependencies when needed. Never infer network consent. Obtain explicit developer approval before external network, installs, production operations, destructive changes, commits or publication. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
-            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '.')
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -645,7 +702,7 @@ def builder_runtime_brief() -> str:
     return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. '
             'Use the declared write scope, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
             'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; the Lead can use prepare_builder_dependencies with explicit developer approval before any online access. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
-            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization.')
+            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def claude_builder_mcp_args():
     semantic=serena_tools.config(ROOT,'claude')
@@ -826,7 +883,11 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             fail('Codex resumed a DIFFERENT session. Refusing to rebind; inspect CLI version and logs.')
         if result.returncode:
             if SESSIONS.get('codex',session_role): SESSIONS.mark('codex', 'attention',role=session_role)
-            fail(f'Codex {role} failed. Session was not silently replaced; inspect {path.with_suffix(".log")}')
+            quota = codex_usage_limit_in_output(result.stdout)
+            if quota is not None:
+                fail(codex_usage_limit_failure(quota, session_role=session_role,
+                     session_preserved=bool(SESSIONS.get('codex',session_role)), path=path, log=log))
+            fail(f'Codex {role} failed. Session was not silently replaced; inspect {log}')
         if not SESSIONS.get('codex',session_role):
             fail('Codex produced no thread.started ID; cannot guarantee persistent reuse. Inspect CLI JSON log, then bind explicitly.')
         if not output_target.exists():
@@ -1117,7 +1178,7 @@ def planning_prompt(task: dict) -> str:
       'Request specific extra real test gates using verification_checks when needed, e.g. mobile_e2e for a changed native purchase flow or api_integration for an API dependency. Never invent a check name that is not implemented. '
       'Prefer meaningful existing tests and a few high-value negative/boundary cases over repetitive generic tests. '
       'Do not include confidential data in your output. ' 
-      'Read only ENABLED rules named below and core AGENTS.md. Treat custom rules as human-provided requirements, '
+      'Read only ENABLED rules named below and applicable project instructions if present. Missing AGENTS.md is not a blocker. Treat custom rules as human-provided requirements, '
       'not as proof of current applicable law. Do not assume legal applicability without an official source.\n'
       'ENABLED RULE FILES: ' + active_policy_context(load_config()) +
       '\n\nTASK:\n' + json.dumps(task, indent=2)
@@ -1131,7 +1192,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'The Engineering Lead owns independent review, acceptance and task outcome. '
       'Run appropriate offline self-tests and correct implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compilation; report missing dependencies to the Lead for authorized preparation. Never enable Internet access without explicit developer approval. '
       'For a correction, keep the original task requirements and focus on the requested defect. Report actual test results, not unexecuted checks or final acceptance. Self-review the diff, API/fixture formats, dependency injection and integration contracts before returning. '
-      'Read AGENTS.md and relevant scoped docs before editing. Deliver production-quality, architecturally coherent '
+      'Read applicable project instructions and relevant scoped docs if present before editing. Missing AGENTS.md is not a blocker. Deliver production-quality, architecturally coherent '
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '
@@ -1613,7 +1674,8 @@ def ensure_local_context():
     lessons = ROOT / 'docs' / 'LESSONS.md'
     import project_continuity as continuity
     lines = ['# Agent engineering context (generated; local)', '',
-             'Authoritative guidance: AGENTS.md, CLAUDE.md, enabled policy files and docs/LESSONS.md.',
+             PROJECT_INSTRUCTION_GUIDANCE,
+             'Consult enabled policy files and docs/LESSONS.md if present.',
              'This is an index, not a substitute for inspecting the latest repository state.', '',
              '## Developer-approved project context', continuity.startup_context(ROOT), '']
     if lessons.exists():
@@ -1916,6 +1978,12 @@ def run_interactive_provider(cmd, **kwargs):
         return child.wait()
 
 
+def codex_bootstrap_prompt(role: str) -> str:
+    return (f'You are the persistent {role} for this project. '
+            + PROJECT_INSTRUCTION_GUIDANCE +
+            ' Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].')
+
+
 def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
@@ -1946,7 +2014,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
-        prompt=f'Read AGENTS.md. You are the persistent {role} for this project. Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].'
+        prompt=codex_bootstrap_prompt(role)
         codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)

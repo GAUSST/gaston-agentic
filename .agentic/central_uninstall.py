@@ -35,13 +35,37 @@ def _assert_no_active_workers(data: Path) -> None:
         raise RuntimeError('Managed Gaston feedback worker may be active; close it before uninstalling')
 
 
+_PLAYWRIGHT_BIN_LINKS = {
+    'local/playwright-tests/node_modules/.bin/playwright-core': '../playwright-core/cli.js',
+    'local/playwright-tests/node_modules/.bin/playwright': '../@playwright/test/cli.js',
+}
+
+
 def _assert_no_links(data: Path) -> None:
-    """Avoid following or removing linked user data during complete erase."""
+    """Permit only exact, internal npm links created by the Playwright harness.
+
+    The walk never descends through symlinks. rmtree removes file symlinks as
+    links, not their targets. All other links (including redirected targets
+    and linked ancestor directories) remain blockers.
+    """
     for current, dirs, files in os.walk(data, followlinks=False):
         folder = Path(current)
         for item in dirs + files:
-            if (folder / item).is_symlink():
-                raise RuntimeError('Full erase refused: symbolic links exist inside .gaston')
+            path = folder / item
+            if not path.is_symlink():
+                continue
+            relative = path.relative_to(data).as_posix()
+            expected = _PLAYWRIGHT_BIN_LINKS.get(relative)
+            # Require a symlink-attack-resistant recursive deletion and the
+            # exact relative npm target; never relax the guard on other hosts.
+            if (item in files and expected is not None
+                    and shutil.rmtree.avoids_symlink_attacks
+                    and os.readlink(path) == expected
+                    and path.resolve().is_relative_to(data.resolve())
+                    and path.is_file()):
+                continue
+            raise RuntimeError('Full erase refused: symbolic links exist inside .gaston; '
+                               'unrecognized link: .gaston/' + relative)
 
 
 def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:

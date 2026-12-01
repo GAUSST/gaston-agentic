@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v1.9.8
+
+- Distinguish Codex provider quota exhaustion from Gaston setup failures, preserve the enrolled role and actual attempt log, and display provider-reported retry guidance without inferring a timezone or scheduling a retry.
+- Permit complete local erase of the two exact internal Playwright npm executable links on platforms with symlink-safe recursive deletion. Unknown links and redirected targets remain blockers, with the offending relative path reported. Both erase confirmations and activity checks remain required.
+- Clarify that developer-owned AGENTS.md and CLAUDE.md are optional in source-free central projects. Keep role instructions in the runtime, preserve existing project instruction files, and correct fresh bootstrap, planning, Builder and local-context guidance. Registered central Codex session-start hooks supply the correction on supported provider interfaces; live authenticated delivery remains a field check.
+
 ## v1.9.7
 
 - Request normal automatic exit from a disposable native Codex hook-review chat on supported Linux terminals only after newly recorded exact provider evidence, observed native review/human input and the native idle composer. The second quit key is conditional on Codex's actual quit reminder. Never approve hooks automatically, write provider trust, terminate a daemon, or resume/close an enrolled engineering conversation. Unknown UI, unchanged decisions, non-Linux terminals and older CLI versions retain ordinary manual `/exit`; genuine authenticated approval remains a real-device acceptance check.
