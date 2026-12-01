@@ -430,7 +430,8 @@ JAVA_POM='''<project xmlns="http://maven.apache.org/POM/4.0.0">
 <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>1.7.36</version><scope>test</scope></dependency>
 <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
 </dependencies>
-<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
 <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin></plugins></build>
 </project>'''
 JAVA_TEST=r'''
@@ -481,7 +482,7 @@ def prepare_java(root):
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
     cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
-    command=['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),
+    command=['mvn','-B','-ntp','-U','-Dmaven.repo.local='+str(cache),
              '-Dmaven.wagon.http.retryHandler.count=8','-Dtest=CacheWarmupTest','test']
     for attempt in range(4):
         try:
@@ -491,7 +492,8 @@ def prepare_java(root):
             if attempt==3:
                 raise
             # Maven Central occasionally returns HTTP 429 during hosted CI.
-            # Keep the partial local repository and retry with increasing backoff.
+            # Keep successful downloads. -U forces a recheck of cached missing
+            # artifacts rather than repeating a stale negative lookup.
             time.sleep(30*(attempt+1))
 
 
@@ -551,6 +553,13 @@ class PrepareJavaRetryTests(unittest.TestCase):
              patch('time.sleep') as sleep:
             prepare_java(tmp)
         self.assertEqual(run.call_count,3)
+        self.assertTrue(all('-U' in c.args[0] and '-o' not in c.args[0]
+                            for c in run.call_args_list))
+        import xml.etree.ElementTree as ET
+        ns={'m':'http://maven.apache.org/POM/4.0.0'}
+        plugins={x.findtext('m:artifactId',namespaces=ns):x.findtext('m:version',namespaces=ns)
+                 for x in ET.fromstring(JAVA_POM).findall('m:build/m:plugins/m:plugin',ns)}
+        self.assertEqual(plugins['maven-resources-plugin'],'3.3.1')
         self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=8' in c.args[0]
                             for c in run.call_args_list))
         self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])

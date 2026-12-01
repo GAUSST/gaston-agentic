@@ -70,6 +70,23 @@ class ReleaseIntegrityTests(unittest.TestCase):
             self.assertEqual(result['status'],'fail')
             self.assertTrue(any('Historical release heading' in x for x in result['failures']))
 
+    def test_audit_rejects_reintroduced_provider_document_prompt_even_with_valid_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy=Path(tmp)/'copy'
+            manifest=evolution.manifest(ROOT)
+            evolution.snapshot(ROOT,copy,manifest)
+            for rel in ('.agentic/context_brief.py','.agents/skills/e2e-feature/SKILL.md'):
+                path=copy/rel
+                with path.open('a',encoding='utf8') as handle:
+                    handle.write('\n# Obsolete instruction: Read AGENTS.md\n')
+            evolution.rebuild(copy,manifest)
+            result=release_audit.audit(copy)
+            self.assertEqual(result['status'],'fail',result)
+            for rel in ('.agentic/context_brief.py','.agents/skills/e2e-feature/SKILL.md'):
+                self.assertTrue(any('Unexpected provider instruction filename in '+rel in failure
+                                    for failure in result['failures']),result)
+            self.assertFalse(any('Manifest hash mismatch' in failure for failure in result['failures']),result)
+
     def test_review_required_even_if_future_manifest_release_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); agent=root/'.agentic';agent.mkdir()
