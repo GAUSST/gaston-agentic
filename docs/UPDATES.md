@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v1.9.10
+
+- Forward installed role-local headed/headless Playwright MCP servers to interactive Codex Leads as well as Claude, including central verifier context. Structured review and Builders retain their existing boundaries. Install the private browser MCP only during approved setup, separately from Playwright Test and without npm bin links; no implicit npm download on Lead startup.
+- Report declared native never-approval settings without changing provider policy; add read-only Git inspection metadata and task-relevant browser and approval guidance to registered Lead sessions. Actual native approval and authenticated tool delivery remain host-dependent.
+- Discover standalone HTML sites, inspect them with the managed loopback static server and real Playwright, and preserve desktop transport for explicitly visible inspection. Static inspection is not formal E2E acceptance; project-owned Playwright specs still require an installed project runner. Private paths and directory listings are not served.
+
 ## v1.9.9
 
 - Recover cancelled and reverted Lead implementation tasks (including legacy records) through `abandon_empty_lead_task`, with scoped Git/index and recorded original-byte evidence, explicit developer confirmation for legacy or historical work, and preserved task history. Reopen the plan item without inventing edits, acceptance, or a replacement. Keep real remaining changes and active verification protected; report actionable recovery guidance for `workspace_not_idle`.

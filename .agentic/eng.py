@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_store import Store
 import playwright_tools
 import verification_planner
-from context_brief import PROJECT_INSTRUCTION_GUIDANCE
+from context_brief import PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE
 import workspace_checks
 from model_menu import (recommended_model,
                         configured_effort, verify_codex_model_effort, claude_model_id,
@@ -556,7 +556,7 @@ def valid_session_id(value):
     except (ValueError, TypeError): return False
 
 
-def lead_verification_mcp_config(*, include_maestro=False) -> Path:
+def lead_verification_mcp_config(*, include_maestro=False, include_browsers=True) -> Path:
     """Private, role-scoped verification tools for the Engineering Lead.
 
     Never installs MCP tools globally or grants an unrestricted shell.
@@ -578,30 +578,26 @@ def lead_verification_mcp_config(*, include_maestro=False) -> Path:
               'timeout':MCP_TOOL_TIMEOUT_SECONDS * 1000,
               'args':[str(runtime_script('verification_mcp.py'))],
               'env':{'GASTON_LEAD_TOKEN':token,'GASTON_SESSION_LEASE':lease,'GASTON_LEAD_PROVIDER':next((p for p in ('claude','codex') if SESSIONS._held_leases.get(lease)==(p,'reviewer')), 'claude')}}}
-    # The default Playwright MCP selects system Chrome, which may crash on
-    # mismatched GNOME settings. Prefer the Playwright-managed Chromium already
-    # installed for the workspace, with an isolated, headless Lead-only server.
+    # Use only the explicitly installed private MCP package. Never download
+    # executable packages merely because a Lead is opening.
     try:
-        folder=playwright_tools.test_workspace(ROOT)
-        if (playwright_tools.package_installed(ROOT) and
-                playwright_tools.chromium_installed(ROOT) and
-                shutil.which('node') and shutil.which('npx')):
+        command=playwright_tools.local_mcp_command(ROOT) if include_browsers else None
+        if command and playwright_tools.chromium_installed(ROOT):
+            folder=playwright_tools.test_workspace(ROOT)
             found=subprocess.run(['node','-e',
                  "console.log(require('@playwright/test').chromium.executablePath())"],
                  cwd=folder,capture_output=True,text=True,timeout=12,check=False)
             executable=found.stdout.strip()
-            if found.returncode == 0 and Path(executable).is_file():
-                base=['@playwright/mcp@latest','--isolated','--executable-path',executable]
+            if found.returncode == 0 and executable and Path(executable).is_file():
+                base=[*command[1:],'--isolated','--executable-path',executable]
                 servers['gaston_browser']={
-                    'type':'stdio','command':'npx',
-                    'args':[base[0],'--headless',*base[1:]],
+                    'type':'stdio','command':command[0],
+                    'args':[*base,'--headless'],
                     'env':{'GSETTINGS_BACKEND':'memory'}}
-                # A separate, isolated headed browser is available for visual
-                # debugging on desktops. Merely registering it does not launch it.
-                if os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+                if playwright_tools.desktop_display_available():
                     servers['gaston_browser_visible']={
-                        'type':'stdio','command':'npx','args':base,
-                        'env':{'GSETTINGS_BACKEND':'memory'}}
+                        'type':'stdio','command':command[0],'args':base,
+                        'env':{'GSETTINGS_BACKEND':'memory',**playwright_tools.desktop_display_environment()}}
     except (OSError,subprocess.TimeoutExpired):
         pass
     if include_maestro:
@@ -690,7 +686,7 @@ def lead_runtime_brief() -> str:
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Use offline project dependencies; prepare_builder_dependencies when needed. Never infer network consent. Obtain explicit developer approval before external network, installs, production operations, destructive changes, commits or publication. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
-            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE)
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE)
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -748,22 +744,46 @@ def codex_lead_permission_args(*, interactive: bool) -> list[str]:
     return args
 
 
-def codex_lead_mcp_args() -> list[str]:
-    """Role-local MCP override; never register the verifier for Codex Builder.
+def codex_lead_mcp_args(*, interactive=False, include_maestro=False) -> list[str]:
+    """Forward role-local servers without changing native approvals."""
+    servers=load_json(lead_verification_mcp_config(
+        include_browsers=interactive, include_maestro=interactive and include_maestro))['mcpServers']
+    names=['gaston_verify']
+    if interactive:
+        names+=['gaston_browser','gaston_browser_visible']
+        if include_maestro:names.append('maestro')
+    result=[]
+    for name in names:
+        if name not in servers:continue
+        conf=servers[name];prefix='mcp_servers.'+name+'.'
+        for key in ('command','args'):
+            result+=['-c',prefix+key+'='+json.dumps(conf[key])]
+        if 'timeout' in conf:
+            result+=['-c',prefix+'tool_timeout_sec='+str(conf['timeout']//1000)]
+        for key,value in sorted(conf.get('env',{}).items()):
+            result+=['-c',prefix+'env.'+key+'='+json.dumps(value)]
+        if name=='gaston_verify':
+            result+=['-c',prefix+'env_vars='+json.dumps(
+                ['GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA'])]
+    return result
 
-    -c accepts TOML literals. Avoid user-scope `codex mcp add`, which would
-    expose the Lead-only delegate tool to unrelated sessions/projects.
-    """
-    conf = load_json(lead_verification_mcp_config())['mcpServers']['gaston_verify']
-    return [
-        '-c', 'mcp_servers.gaston_verify.command=' + json.dumps(conf['command']),
-        '-c', 'mcp_servers.gaston_verify.args=' + json.dumps(conf['args']),
-        '-c', 'mcp_servers.gaston_verify.tool_timeout_sec=' + str(conf['timeout'] // 1000),
-        '-c', 'mcp_servers.gaston_verify.env.GASTON_LEAD_TOKEN=' + json.dumps(conf['env']['GASTON_LEAD_TOKEN']),
-        '-c', 'mcp_servers.gaston_verify.env.GASTON_SESSION_LEASE=' + json.dumps(conf['env'].get('GASTON_SESSION_LEASE','')),
-        '-c', 'mcp_servers.gaston_verify.env.GASTON_LEAD_PROVIDER=' + json.dumps(conf['env'].get('GASTON_LEAD_PROVIDER','codex')),
-        '-c', 'mcp_servers.gaston_verify.env_vars=' + json.dumps(['GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA']),
-    ]
+
+def codex_approval_notice(root: Path) -> str:
+    """Read declared simple settings, never infer the effective policy."""
+    home=Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')
+    for config in (home/'config.toml',Path(root)/'.codex/config.toml'):
+        try:
+            if config.is_symlink() or config.stat().st_size>1024*1024:continue
+            for line in config.read_text(encoding='utf8').splitlines():
+                if line.lstrip().startswith('['):break
+                if re.fullmatch(r"""\s*approval_policy\s*=\s*["']never["']\s*(?:#.*)?""",line):
+                    return ('Codex config declares approval_policy=never. Effective policy can differ; '
+                            'check /status. Gaston tools requiring approval may be blocked. '
+                            'Use a native approval-enabled session if your policy permits; Gaston will not override it.')
+        except (OSError,UnicodeError):
+            continue
+    return ('Codex native approval policy is inherited; check /status if a Gaston tool needs approval. '
+            'Registration alone does not establish tool execution or browser access.')
 
 
 def recover_claude_session(role: str):
@@ -2019,9 +2039,10 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
         if agent=='codex':
+            if role=='reviewer':print(codex_approval_notice(ROOT),flush=True)
             cmd=['codex',*(codex_lead_permission_args(interactive=True) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
-                 *(codex_lead_mcp_args() if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
+                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
