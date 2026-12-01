@@ -590,7 +590,7 @@ def codex_review_fingerprint(root: Path) -> str | None:
         return None
 
 
-def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
+def codex_trust_status(root: Path = ROOT, *, home: Path | None = None, include_evidence=False) -> dict:
     """Read only Codex's persisted decisions for the exact Gaston handlers.
 
     Positional records are evidence of prior decisions, not proof that their
@@ -599,8 +599,11 @@ def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
     """
     root = Path(root).resolve()
     path = root/'.codex/hooks.json'
-    def result(status, recorded=0):
-        return {'status':status,'trusted_recorded':recorded,'expected':4}
+    def result(status, recorded=0, evidence=None):
+        value={'status':status,'trusted_recorded':recorded,'expected':4}
+        if include_evidence:
+            value['record_digest']=evidence
+        return value
     if not path.is_file():
         return result('not_installed')
     if tomllib is None:
@@ -634,6 +637,7 @@ def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
             position=(event,group,index)
             relevant.setdefault(position,[]).append(value)
         recorded=0
+        evidence_rows=[]
         for event,label in (('PreToolUse','pre_tool_use'),('SessionStart','session_start'),
                             ('SessionEnd','session_end'),('Stop','stop')):
             positions=[]
@@ -649,8 +653,14 @@ def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
                 digest=value.get('trusted_hash')
                 return (isinstance(digest,str) and re.fullmatch(r'sha256:[a-fA-F0-9]{64}',digest) is not None
                         and value.get('enabled',True) is True)
-            if positions and all(approved(position) for position in positions):recorded+=1
-        return result('trust_recorded' if recorded==4 else 'needs_provider_review',recorded)
+            if positions and all(approved(position) for position in positions):
+                recorded+=1
+                for position in positions:
+                    evidence_rows.append((position,relevant[position][0]['trusted_hash']))
+        # This fingerprint detects a change in exact provider records only.
+        # It is NOT a Codex current-trust hash or a permission grant.
+        evidence=hashlib.sha256(json.dumps(sorted(evidence_rows),separators=(',',':')).encode()).hexdigest() if evidence_rows else None
+        return result('trust_recorded' if recorded==4 else 'needs_provider_review',recorded,evidence)
     except (OSError,ValueError,TypeError,AttributeError):
         return result('unknown')
 

@@ -900,39 +900,74 @@ def remember_codex_review(root: Path, progress: dict, trust: dict, *, exit_code:
 
 
 def open_codex_hook_review(root: Path) -> int:
-    """Let native Codex own its foreground terminal until the user exits.
+    """Open a disposable native review, never a saved engineering session.
 
-    A recorded trust decision does not mean the interactive provider has
-    finished. Terminating its launcher at that moment can strand the actual
-    Codex process and leave the terminal in raw/alternate-screen mode.
-    Never edit the provider's trust records or signal unrelated sessions.
+    On supported Linux terminals, request a normal quit only after observing
+    the native review, human interaction and newly persisted provider evidence.
+    Otherwise keep the foreground chat available for ordinary human exit.
     """
-    from session_store import Store
-    from native_hooks import session_active
-    store = Store(root)
-    command = ['codex']
-    for role in ('builder', 'reviewer'):
-        entry = store.get('codex', role)
-        if entry and not session_active('codex', role):
-            command = ['codex', 'resume', entry['id']]
-            break
     from model_menu import codex_foreground_command
     from platform_compat import prepare_subprocess
-    command = codex_foreground_command(command,cwd=root)
-    command, child_env, _ = prepare_subprocess(command)
-    # Retain the controlling terminal; a detached process cannot provide
-    # a reliable native consent UI. Give Codex its normal shutdown path.
+    from native_hooks import codex_review_fingerprint, codex_trust_status
+    import hook_review_terminal
+    native=codex_foreground_command(['codex'],cwd=root)
+    command, child_env, _ = prepare_subprocess(native)
     with ui.preserve_terminal_modes():
+        if '--no-daemon' in native and hook_review_terminal.available():
+            presented=codex_review_fingerprint(root)
+            if presented is not None:
+                return hook_review_terminal.run_native_review(command,cwd=root,env=child_env,
+                    snapshot=lambda:codex_trust_status(root,include_evidence=True),
+                    declaration_matches=lambda:codex_review_fingerprint(root)==presented)
         process = subprocess.Popen(command, cwd=root, env=child_env)
         while True:
             try:
                 return process.wait()
             except KeyboardInterrupt:
-                # Both processes share the foreground console. Codex may
-                # consume Ctrl-C without exiting; do not resume the wizard
-                # (or kill its wrapper) while the native chat is still live.
                 if process.poll() is not None:
                     return 130
+
+
+def prepare_local_git(root: Path, project: dict, *, interactive: bool, lang: str):
+    """Offer explicit local-only Git setup; never stage application files."""
+    from workspace_git import (tracked_roots, baseline_ready, initialize_local_repository,
+                               create_empty_baseline)
+    repos,missing=tracked_roots(root,project)
+    if not interactive or not ok_bin('git'):
+        return repos,missing
+    candidates=[root] if not repos else [root/relative for relative in missing]
+    for candidate in dict.fromkeys(candidates):
+        # Recheck after each approved initialization to avoid nested repos.
+        repos,missing=tracked_roots(root,project)
+        if any(candidate.resolve().is_relative_to(repo) for repo in repos):
+            continue
+        relative=candidate.relative_to(root).as_posix()
+        question=tr(lang,
+            f'Initialize a local Git repository in {relative}? No remote or source files will be added.',
+            f'Initialiser un dépôt Git local dans {relative} ? Aucun dépôt distant ni fichier source ne sera ajouté.')
+        if not yesno(question,default=True,interactive=True,lang=lang):
+            continue
+        try:
+            initialize_local_repository(root,candidate)
+            ui.result(tr(lang,'Local Git repository','Dépôt Git local'),'OK',detail=relative)
+        except (OSError,ValueError,RuntimeError) as exc:
+            ui.note(tr(lang,'Git initialization not completed: ','Initialisation Git non terminée : ')+str(exc),indent=4)
+    repos,missing=tracked_roots(root,project)
+    for repo in repos:
+        if baseline_ready([repo]):
+            continue
+        relative=repo.relative_to(root).as_posix()
+        question=tr(lang,
+            f'Create an empty initial Git commit in {relative} for review? No project files will be staged or committed.',
+            f'Créer un premier commit Git vide dans {relative} pour la revue ? Aucun fichier du projet ne sera indexé ni commité.')
+        if not yesno(question,default=True,interactive=True,lang=lang):
+            continue
+        try:
+            create_empty_baseline(root,repo)
+            ui.result(tr(lang,'Initial Git baseline','Commit Git initial'),'OK',detail=relative)
+        except (OSError,ValueError,RuntimeError) as exc:
+            ui.note(tr(lang,'Git baseline not completed: ','Commit Git initial non terminé : ')+str(exc),indent=4)
+    return tracked_roots(root,project)
 
 
 def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, playwright_setup, write_json,
@@ -1001,8 +1036,11 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         mark('Java project selection', False, 'Choose which Java project to manage on the next dev init run')
     if len(candidates['flutter']) > 1 and flutter is None:
         mark('Flutter project selection', False, 'Choose which Flutter project to manage on the next dev init run')
-    from workspace_git import tracked_roots, baseline_ready
-    repos, missing_roots = tracked_roots(root, current['project'])
+    # Include web and nested roots before checking the Git baseline.
+    import workspace_checks
+    current,_=workspace_checks.refresh(root,current)
+    from workspace_git import baseline_ready
+    repos, missing_roots = prepare_local_git(root,current['project'],interactive=interactive,lang=lang)
     if repos:
         print(tr(lang,'    Detected application Git repositories:',
                       '    Dépôts Git applicatifs détectés :'))
@@ -1011,8 +1049,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         print(tr(lang,'    No Git repositories found inside this workspace.',
                       '    Aucun dépôt Git trouvé dans cet espace de travail.'))
     mark('Selected code roots tracked by Git', bool(repos) and not missing_roots,
-         'Track the selected application directories with Git.'
-         + (' Untracked code roots: ' + ', '.join(missing_roots) if missing_roots else ''))
+         tr(lang,'Track the selected application directories with Git.','Suivre les dossiers applicatifs sélectionnés avec Git.')
+         + (tr(lang,' Untracked code roots: ',' Dossiers non suivis : ') + ', '.join(missing_roots) if missing_roots else ''))
     mark('Git baseline commits', baseline_ready(repos),
          'Create an initial commit inside each application Git repository; required for reliable diff review')
     for kind, value, filename in [('Java',java,'pom.xml'),('Flutter',flutter,'pubspec.yaml')]:
@@ -1338,8 +1376,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
                 f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
             ui.note(tr(lang,
-                'After reviewing the hooks, exit the native Codex chat normally. Setup resumes when Codex exits; no extra Gaston commands are needed.',
-                'Après avoir vérifié les hooks, quittez normalement le chat natif Codex. L’installation reprend à sa fermeture, sans autre commande Gaston.'), indent=6)
+                'On supported Linux terminals, Gaston requests a normal exit after newly recorded approval. If Codex stays open, exit it normally using /exit. Setup resumes only after Codex exits.',
+                'Sur les terminaux Linux compatibles, Gaston demande une fermeture normale après un nouvel accord enregistré. Si Codex reste ouvert, quittez-le normalement avec /exit. La configuration reprend uniquement à sa fermeture.'), indent=6)
             if yesno(tr(lang, 'Open Codex to review these hooks?',
                             'Ouvrir Codex pour vérifier ces hooks ?'),
                      default=True, interactive=True, lang=lang):
