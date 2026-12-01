@@ -22,6 +22,7 @@ def speak(english: str, french: str) -> str:
 
 
 HARNESS = Path(project_state_name()) / 'local/playwright-tests'
+MCP_HARNESS = Path(project_state_name()) / 'local/playwright-mcp'
 
 
 def node_major():
@@ -133,7 +134,7 @@ def local_mcp_command(root: Path):
     """Use the private installed package's declared executable, without npm."""
     node=shutil.which('node')
     root=Path(root).resolve()
-    package=root/HARNESS/'node_modules/@playwright/mcp'
+    package=root/MCP_HARNESS/'node_modules/@playwright/mcp'
     try:
         if not node or not package.resolve().is_relative_to(root):return None
         metadata=json.loads((package/'package.json').read_text(encoding='utf8'))
@@ -183,13 +184,14 @@ def configure(root: Path, *, active_agents=(), interactive=True,
         return
     # Both providers use the same private MCP; install only during approved setup.
     if allow_test_setup and not local_mcp_command(root):
-        folder=root/HARNESS
+        # Keep MCP's Playwright dependency version separate from Playwright Test.
+        # Direct Node execution needs no npm bin links, preserving safe uninstall.
+        folder=root/MCP_HARNESS
         folder.mkdir(parents=True,exist_ok=True)
         package=folder/'package.json'
         if not package.exists():
-            package.write_text(json.dumps({'name':'gaston-agentic-browser-tests','private':True,
-                                           'type':'module','scripts':{'test':'playwright test'}},indent=2)+'\n')
-        result=visible_run(['npm','install','--save-dev','--no-audit','--no-fund','@playwright/mcp'],
+            package.write_text(json.dumps({'name':'gaston-agentic-browser-mcp','private':True},indent=2)+'\n')
+        result=visible_run(['npm','install','--save-exact','--no-bin-links','--no-audit','--no-fund','@playwright/mcp'],
                            label='Install private Playwright MCP',timeout=600,cwd=folder)
         if result.returncode or not local_mcp_command(root):
             print(speak('  Private Playwright MCP unavailable; browser registration is incomplete.',

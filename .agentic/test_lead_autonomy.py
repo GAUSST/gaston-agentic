@@ -122,6 +122,19 @@ class NativeLeadTests(unittest.TestCase):
         self.assertFalse(any('maestro.' in x or 'unrelated.' in x or 'approval_policy=' in x for x in live))
         self.assertFalse(any('gaston_browser' in x for x in scripted))
 
+    def test_private_mcp_entry_is_separate_from_test_harness(self):
+        import playwright_tools as tools
+        package=self.root/tools.MCP_HARNESS/'node_modules/@playwright/mcp'
+        package.mkdir(parents=True)
+        (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'cli.js'}}),encoding='utf8')
+        (package/'cli.js').write_text('// fixture',encoding='utf8')
+        with patch.object(tools.shutil,'which',return_value='node'):
+            self.assertEqual(tools.local_mcp_command(self.root),['node',str((package/'cli.js').resolve())])
+            self.assertFalse((self.root/tools.HARNESS).exists())
+            (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'../../../../outside.js'}}),encoding='utf8')
+            (self.root/'outside.js').write_text('// outside',encoding='utf8')
+            self.assertIsNone(tools.local_mcp_command(self.root))
+
     def test_declared_never_policy_is_diagnostic_not_overridden(self):
         home=self.root/'codex-home';home.mkdir()
         (home/'config.toml').write_text('approval_policy = "never"\n',encoding='utf8')
