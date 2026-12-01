@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v1.9.6
+
+- Recognize the exact installed Codex 0.172.0 managed Unix app-server command, including its `--managed-daemon` flag, without classifying it as an unmanaged interactive client. Preserve narrow executable, terminal and argument checks, unknown-client blocking and read-only diagnostics.
+- Reproduce the field-reported command line with a real native-shaped Linux process fixture; keep the earlier marker-free command supported. Do not terminate services or alter existing sessions, credentials or Git state.
+
 ## v1.9.5
 
 - Make `dev sessions` usable during incomplete setup, including missing configuration, without enrolling sessions, reconciling ownership records, launching providers or contacting databases.
