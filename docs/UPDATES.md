@@ -2,6 +2,8 @@
 
 ## v1.9.7
 
+- Request normal automatic exit from a disposable native Codex hook-review chat on supported Linux terminals only after newly recorded exact provider evidence, observed native review/human input and the native idle composer. The second quit key is conditional on Codex's actual quit reminder. Never approve hooks automatically, write provider trust, terminate a daemon, or resume/close an enrolled engineering conversation. Unknown UI, unchanged decisions, non-Linux terminals and older CLI versions retain ordinary manual `/exit`; genuine authenticated approval remains a real-device acceptance check.
+
 - Offer local Git initialization and a separate empty baseline commit during interactive setup, including a new project with no application stack or remote. Each action requires consent. No user files are staged, committed, uploaded or overwritten. Preserve existing staged changes and configured Git signing/identity; non-interactive setup does not create repositories or commits.
 - Discover all selected application roots before checking Git readiness, and translate the missing-Git diagnostic into French.
 
