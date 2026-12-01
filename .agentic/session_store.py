@@ -15,6 +15,7 @@ import shutil
 import platform
 import subprocess
 import shlex
+import re
 from platform_compat import file_lock, identity as windows_identity, process_status as windows_process_status, WINDOWS
 import socket
 import stat
@@ -298,7 +299,67 @@ def possible_native_chat(root, provider, session_id):
     return False
 
 
-def native_processes(root, *, exclude=()):
+def _codex_service_kind(executable, argv, *, root, tty_nr):
+    """Recognize only the dedicated Codex background service, not its clients.
+
+    The 0.172 daemon launches a Unix app-server and a pid-update-loop from
+    CODEX_HOME/packages/app-server-daemon/releases/<release>/bin/codex.
+    The service's inherited cwd is not evidence of an interactive chat.
+    Unknown commands, terminals, binaries and paths remain blockers.
+    This does not establish the idleness of remote app-server threads.
+    """
+    if tty_nr != 0 or not argv or Path(argv[0]).name != 'codex':
+        return None
+    executable = Path(executable)
+    homes = [Path.home()/'.codex']
+    if os.environ.get('CODEX_HOME'):
+        selected = Path(os.environ['CODEX_HOME']).expanduser()
+        homes.append(selected if selected.is_absolute() else Path(root)/selected)
+    matched = False
+    for home in homes:
+        try:
+            relative = executable.relative_to((home/'packages/app-server-daemon').resolve())
+        except (ValueError, OSError, RuntimeError):
+            continue
+        parts = relative.parts
+        if (len(parts)==4 and parts[0]=='releases' and parts[2:]==('bin','codex')
+                and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._+-]+)?',parts[1])):
+            matched = True
+            break
+    if not matched:
+        return None
+    args = list(argv[1:])
+    if args[:3] == ['app-server','daemon','pid-update-loop']:
+        tail = args[3:]
+        if not tail or (len(tail)==2 and tail[0]=='--restore-release'
+                        and re.fullmatch(r'[A-Za-z0-9._+-]+',tail[1])):
+            return 'codex-daemon-updater'
+        return None
+    if not args or args.pop(0) != 'app-server':
+        return None
+    if args[:1] == ['--remote-control']:
+        args.pop(0)
+    if args[:2] != ['--listen','unix://']:
+        return None
+    args = args[2:]
+    if args[:1] == ['--analytics-default-enabled']:
+        args.pop(0)
+    while len(args)>=2 and args[0]=='-c' and re.fullmatch(r'features\.[A-Za-z0-9_]+=(?:true|false)',args[1]):
+        args = args[2:]
+    return 'codex-app-server' if not args else None
+
+
+def _linux_codex_service(entry, argv, root):
+    try:
+        tty_nr = int((entry/'stat').read_text().rsplit(')',1)[1].split()[4])
+        executable = (entry/'exe').resolve(strict=True)
+        return _codex_service_kind(executable, [os.fsdecode(a) for a in argv if a],
+                                   root=root, tty_nr=tty_nr)
+    except (OSError, ValueError, IndexError, RuntimeError):
+        return None
+
+
+def native_processes(root, *, exclude=(), include_services=False):
     """Same-workspace Linux provider processes, excluding proven managed trees.
 
     Only report PID/provider (never argv, prompts or credentials). A native CLI
@@ -376,6 +437,11 @@ def native_processes(root, *, exclude=()):
                 continue
             cwd = (entry/'cwd').resolve(strict=True)
             if cwd == root or root in cwd.parents:
+                kind = _linux_codex_service(entry, argv, root) if provider=='codex' else None
+                if kind:
+                    if include_services:
+                        result.append({'pid':pid,'provider':provider,'kind':kind})
+                    continue
                 result.append({'pid':pid,'provider':provider})
         except (FileNotFoundError, ProcessLookupError):
             continue
@@ -595,7 +661,7 @@ class Store:
         with file_lock(path):
             yield
 
-    def unmanaged_native(self, *, include_managed=False):
+    def unmanaged_native(self, *, include_managed=False, include_services=False):
         known = []
         if not include_managed:
             for provider in PROVIDERS:
@@ -607,7 +673,7 @@ class Store:
                             known.append(child['pid'])
                     except (RuntimeError, OSError, ValueError):
                         continue
-        return native_processes(self.root,exclude=known)
+        return native_processes(self.root,exclude=known, **({'include_services':True} if include_services else {}))
 
     def lead_caller(self, lease, provider, pid):
         """Check lease and nearest provider ancestor; an inherited token is insufficient."""
