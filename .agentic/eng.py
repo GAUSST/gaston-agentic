@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_store import Store
 import playwright_tools
 import verification_planner
+from context_brief import PROJECT_INSTRUCTION_GUIDANCE
 import workspace_checks
 from model_menu import (recommended_model,
                         configured_effort, verify_codex_model_effort, claude_model_id,
@@ -689,7 +690,7 @@ def lead_runtime_brief() -> str:
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Use offline project dependencies; prepare_builder_dependencies when needed. Never infer network consent. Obtain explicit developer approval before external network, installs, production operations, destructive changes, commits or publication. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
-            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '.')
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -701,7 +702,7 @@ def builder_runtime_brief() -> str:
     return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. '
             'Use the declared write scope, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
             'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; the Lead can use prepare_builder_dependencies with explicit developer approval before any online access. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
-            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization.')
+            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def claude_builder_mcp_args():
     semantic=serena_tools.config(ROOT,'claude')
@@ -1177,7 +1178,7 @@ def planning_prompt(task: dict) -> str:
       'Request specific extra real test gates using verification_checks when needed, e.g. mobile_e2e for a changed native purchase flow or api_integration for an API dependency. Never invent a check name that is not implemented. '
       'Prefer meaningful existing tests and a few high-value negative/boundary cases over repetitive generic tests. '
       'Do not include confidential data in your output. ' 
-      'Read only ENABLED rules named below and core AGENTS.md. Treat custom rules as human-provided requirements, '
+      'Read only ENABLED rules named below and applicable project instructions if present. Missing AGENTS.md is not a blocker. Treat custom rules as human-provided requirements, '
       'not as proof of current applicable law. Do not assume legal applicability without an official source.\n'
       'ENABLED RULE FILES: ' + active_policy_context(load_config()) +
       '\n\nTASK:\n' + json.dumps(task, indent=2)
@@ -1191,7 +1192,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'The Engineering Lead owns independent review, acceptance and task outcome. '
       'Run appropriate offline self-tests and correct implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compilation; report missing dependencies to the Lead for authorized preparation. Never enable Internet access without explicit developer approval. '
       'For a correction, keep the original task requirements and focus on the requested defect. Report actual test results, not unexecuted checks or final acceptance. Self-review the diff, API/fixture formats, dependency injection and integration contracts before returning. '
-      'Read AGENTS.md and relevant scoped docs before editing. Deliver production-quality, architecturally coherent '
+      'Read applicable project instructions and relevant scoped docs if present before editing. Missing AGENTS.md is not a blocker. Deliver production-quality, architecturally coherent '
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '
@@ -1673,7 +1674,8 @@ def ensure_local_context():
     lessons = ROOT / 'docs' / 'LESSONS.md'
     import project_continuity as continuity
     lines = ['# Agent engineering context (generated; local)', '',
-             'Authoritative guidance: AGENTS.md, CLAUDE.md, enabled policy files and docs/LESSONS.md.',
+             PROJECT_INSTRUCTION_GUIDANCE,
+             'Consult enabled policy files and docs/LESSONS.md if present.',
              'This is an index, not a substitute for inspecting the latest repository state.', '',
              '## Developer-approved project context', continuity.startup_context(ROOT), '']
     if lessons.exists():
@@ -1976,6 +1978,12 @@ def run_interactive_provider(cmd, **kwargs):
         return child.wait()
 
 
+def codex_bootstrap_prompt(role: str) -> str:
+    return (f'You are the persistent {role} for this project. '
+            + PROJECT_INSTRUCTION_GUIDANCE +
+            ' Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].')
+
+
 def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
@@ -2006,7 +2014,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
-        prompt=f'Read AGENTS.md. You are the persistent {role} for this project. Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].'
+        prompt=codex_bootstrap_prompt(role)
         codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
