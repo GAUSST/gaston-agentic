@@ -13,6 +13,64 @@ from unittest.mock import patch
 import network_isolation
 
 class IsolationTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='darwin','macOS Seatbelt capability characterization')
+    def test_macos_port_scope_is_not_private_loopback_ownership(self):
+        """Real OS probe: an allowed port may belong to an unrelated host.
+
+        This is deliberately not an offline-worker acceptance test. It
+        demonstrates why merely allowing selected localhost ports cannot
+        substitute for a worker-owned private network namespace.
+        """
+        sandbox=Path('/usr/bin/sandbox-exec')
+        if not sandbox.is_file():
+            self.skipTest('macOS Seatbelt launcher unavailable; native worker remains disabled')
+        with socket.socket() as allowed, socket.socket() as unrelated:
+            for listener in (allowed,unrelated):
+                listener.bind(('127.0.0.1',0));listener.listen(8);listener.settimeout(3)
+            a,b=allowed.getsockname()[1],unrelated.getsockname()[1]
+            for listener in (allowed,unrelated):
+                with socket.create_connection(listener.getsockname(),timeout=2):
+                    peer,_=listener.accept();peer.close()
+            profile='(version 1)(allow default)(deny network*)'+(
+                '(allow network-outbound (remote ip "localhost:%d"))'%a)
+            probe="""import json,socket,sys
+def connects(port):
+    try:
+        with socket.create_connection(('127.0.0.1',int(port)),timeout=2):return True
+    except OSError:return False
+print(json.dumps([connects(port) for port in sys.argv[1:]]))
+"""
+            child="""import json,subprocess,sys
+source,*ports=sys.argv[1:]
+one=subprocess.run([sys.executable,'-I','-c',source,*ports],capture_output=True,text=True,check=True,timeout=8)
+two=subprocess.run([sys.executable,'-I','-c',source,*ports],capture_output=True,text=True,check=True,timeout=8)
+print(json.dumps([json.loads(one.stdout),json.loads(two.stdout)]))
+"""
+            observed=subprocess.run([str(sandbox),'-p',profile,sys.executable,'-I','-c',child,probe,str(a),str(b)],
+                capture_output=True,text=True,timeout=25)
+            if observed.returncode!=0:
+                self.skipTest('Seatbelt capability probe could not run; no native worker enabled')
+            evidence=json.loads(observed.stdout)
+            self.assertEqual(len(evidence),2)
+            self.assertTrue(all(isinstance(row,list) and len(row)==2 and all(type(x) is bool for x in row) for row in evidence))
+            print('macOS Seatbelt host port reachability (allowed,unrelated): '+json.dumps(evidence),flush=True)
+            # A successful connection to the explicitly allowed HOST listener
+            # proves port filtering alone does not establish ownership.
+            # If both connections are refused, this mechanism also cannot
+            # demonstrate the positive local service capability.
+            for row in evidence:
+                self.assertFalse(row[1],'Seatbelt profile admitted an unrelated host port')
+            for row in evidence:
+                if row[0]:
+                    peer,_=allowed.accept();peer.close()
+            unrelated.settimeout(.1)
+            with self.assertRaises(socket.timeout):unrelated.accept()
+            result=network_isolation.run_worker('api','.','.',options={},timeout=5)
+            self.assertEqual(result['status'],'blocked')
+            self.assertFalse(result['network_enforced'])
+            if not any(row[0] for row in evidence):
+                self.skipTest('Seatbelt did not demonstrate even the permitted local connection; native worker remains disabled')
+
     def test_unsupported_platform_fails_closed(self):
         for platform in ('win32', 'darwin'):
             with self.subTest(platform=platform), patch.object(network_isolation.sys, 'platform', platform):

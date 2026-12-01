@@ -10,7 +10,8 @@
 - Relay the ready managed backend to owned Docker containers on the same private isolated bridge via `GASTON_CONTAINER_API_BASE_URL`, without host port publication or arbitrary target selection.
 - Support explicitly declared read-only fixture folder snapshots in owned disposable Docker volumes, without forwarding host bind mounts. Live writable sharing remains unsupported.
 - Support observation of headed Linux browser verification through a private Xvfb and one-way raw-pixel host viewer, without forwarding host display sockets or input.
-- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. Native offline parity is not established by these changes.
+- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. A hosted macOS Seatbelt capability probe distinguishes host-port filtering from private worker ownership; it does not enable a new offline worker or establish native parity.
+- Reopen native Codex review when the local hook declarations or provider profile change, including version-pinned hook refreshes. Persist only completion of the review UI visit, never provider consent or trust hashes.
 
 ## v1.9.3
 

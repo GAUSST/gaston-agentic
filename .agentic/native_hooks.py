@@ -567,6 +567,29 @@ def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
 
 
 
+def codex_review_fingerprint(root: Path) -> str | None:
+    """Identify the local hook declarations presented for review.
+
+    This is a Gaston UI bookkeeping digest, NOT a Codex trust hash. It never
+    establishes trust or modifies provider records. A version-pinned hook
+    refresh, profile change or edited declaration requires a new review.
+    """
+    root = Path(root).resolve()
+    path = root/'.codex/hooks.json'
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > 1024*1024:
+            return None
+        override=os.environ.get('CODEX_HOME')
+        profile=Path(override).expanduser() if override else Path.home()/'.codex'
+        if not profile.is_absolute():profile=root/profile
+        scope=json.dumps([str(root),str(profile.resolve())],ensure_ascii=False).encode('utf-8')
+        return hashlib.sha256(scope+b'\0'+path.read_bytes()).hexdigest()
+    except (OSError,ValueError,RuntimeError):
+        return None
+
+
 def codex_trust_status(root: Path = ROOT, *, home: Path | None = None) -> dict:
     """Read only Codex's persisted decisions for the exact Gaston handlers.
 
