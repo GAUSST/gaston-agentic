@@ -255,7 +255,10 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 """
             (project/'fixture.py').write_text(script,encoding='utf-8')
-            result=managed_backend._run(root,'backend',startup_timeout=20,suite_timeout=20)
+            # Cold Windows PowerShell/module initialization took up to the
+            # previous 20-second fixture deadline on hosted CI. Retain a bounded
+            # startup budget, without changing production timeouts or assertions.
+            result=managed_backend._run(root,'backend',startup_timeout=120,suite_timeout=60)
             diagnostic=result.get('startup_diagnostic_log') or result.get('log_path')
             evidence=(root/diagnostic).read_text(encoding='utf-8',errors='replace')[-4000:] if diagnostic else ''
             self.assertEqual(result['status'],'pass',(result,evidence,(project/'fixture-port.txt').exists()))
