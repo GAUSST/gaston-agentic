@@ -125,9 +125,15 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         backend = _backend_for(root, folder)
         descriptor=folder/'gaston-web-e2e.json'
         split=False
+        container_backend_enabled=False
         if descriptor.is_file():
             data=json.loads(descriptor.read_text(encoding='utf-8'))
             split=data.get('frontend')=='playwright_webServer'
+            container_backend_enabled=data.get('container_backend',False)
+            if type(container_backend_enabled) is not bool:
+                raise ValueError('container_backend must be a boolean')
+            if container_backend_enabled and (not backend or not allow_docker or container_backend is None):
+                raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
         if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
@@ -150,7 +156,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         if browser_project is not None:argv.extend(['--project',browser_project])
         if test_filter is not None:argv.append(test_filter)
         try:
-            if url and allow_docker and container_backend is not None:
+            if url and container_backend_enabled:
                 with container_backend(url) as container_url:
                     env['GASTON_CONTAINER_API_BASE_URL']=container_url
                     result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
