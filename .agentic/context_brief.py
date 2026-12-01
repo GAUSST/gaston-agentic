@@ -9,11 +9,12 @@ import re
 
 
 PROJECT_INSTRUCTION_GUIDANCE = (
-    'Gaston supplies its role instructions independently of application instruction files. '
-    'Read applicable developer-owned AGENTS.md, CLAUDE.md and scoped instructions if present. '
-    'A missing AGENTS.md or CLAUDE.md is normal in a source-free central project and is not a blocker. '
-    'Do not ask the developer to create either file or create it merely for Gaston setup. '
-    'Preserve existing instructions; ask only about actual missing project requirements.'
+    'Gaston supplies the engineering role contract directly. Work from the current developer request, '
+    'approved project context and actual repository evidence. Respect applicable instructions already '
+    'provided through the native provider. Additional instruction documents are optional; their absence is not a blocker. '
+    'Do not search for, request or create missing instruction documents merely for Gaston setup. '
+    'This supersedes earlier Gaston guidance that asked for project instruction files. '
+    'Preserve existing developer-owned documents and ask only about actual missing project requirements.'
 )
 
 

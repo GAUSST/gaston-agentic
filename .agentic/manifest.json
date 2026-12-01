@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v1.9.10",
+  "release": "v1.9.11",
   "files": {
     ".agentic/hook_review_terminal.py": "dbc3683aaf77e68a0e0d111c726c7fefedbdcec844150aa8eb4fe5e35fd0997d",
     ".agentic/isolated_display.py": "d7757fdb1467fa2eccdb88b3f1581a1acd870ed5a689cb18cfd3e57823e58389",
@@ -11,11 +11,11 @@
     ".agentic/builder_compile.py": "a9a3ecd8fddca2cf719ad1d77bdec2c12e6be4c063b960defd66dd2e85748e3a",
     ".agentic/cli_bootstrap.py": "1ae060936ba9eb2100eb6ed0cbacd2aade143037d07153dea2a1802e263b6eab",
     ".agentic/code_quality.py": "51322efa2170e6ec22b5187a8cd95fb394459d1349f1e6d27cd5dbc24571b821",
-    ".agentic/context_brief.py": "0a8feaba423501894a0e09484944128209d56e5c7de236e252082037673c75a1",
+    ".agentic/context_brief.py": "c16f2bd1699163a8bbed34320d6ba59e8ae7487a944a5979533c171f5e3dfd50",
     ".agentic/development_db.py": "2b01233cec3bb0ba4819ce6dae7fb4a8897dcf046f09b200296ee9da8b455cc7",
     ".agentic/documentation_review.py": "dfaa39af711a1a23f0a509686713e452a0679a27390da11682d6f341a11c8fa2",
     ".agentic/efficiency_runtime.py": "4f57bf03c1951bbead799fae5809bf7a8ec7d9d5a0a36a1252351208a7496b11",
-    ".agentic/eng.py": "9323c58959d9e9de8da16dad932e0f9034b68bc161c8dc90f52111668c73b0a5",
+    ".agentic/eng.py": "1786bff27877b7ae8ef37c29a7dd80ff0db33c65a9f8dc4b4fc06808c35e3cf6",
     ".agentic/evidence_efficiency.py": "dfb8a3fd401dacc473f2a74fc938ab8f29ea7984b3ef37f4feb9983aa140a742",
     ".agentic/evolution.py": "cf4dd07b1609ebe22619eea0b33f131e24f0d8b2b0c6c9f7ef61bdfcdc012b7a",
     ".agentic/hook_worker.py": "3bd46d027ceabc616f83ee749daa1d5ce95ee12c357301adcb6d3f0be5f75dce",
@@ -89,7 +89,7 @@
     ".agents/skills/backend-assurance/SKILL.md": "82386ff20403de7adc0c8b099e80fa4bd9831f6a9bde60dc29a6a4c2417ac764",
     ".agents/skills/e2e-feature/SKILL.md": "7206232eb7be69e26e46649298b3978c26943ec6c69e26b2f95df280833d6ae6",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",
-    ".claude/skills/independent-review/SKILL.md": "8d47180b5fc2bcd704777fd4f52978e0b55bf0267f456f6c3ae2d46e0dc4fe9b",
+    ".claude/skills/independent-review/SKILL.md": "0d31e64e71012ddb307bb53b13daea49202b4752ed4245f4c6d70ef04d23c848",
     ".github/workflows/native-cli-validation.yml": "8326c49d753afb345078506e1a3ace3d9a4656ae4db56a0dff6457d94942a26b",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
     "AGENTS.md": "e78ea482582f35481f6dfd47b74f97d1e6b4cefa88427dd4be05fbc8949c8e6a",
@@ -101,12 +101,12 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "1826348b031caf64558f5150c7cf2d206caebd486025cc180fafd0d3d845b4fa",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "d2882a4a7cb682125644bd9db883c06a3aab6ce56b45f45dc0e47032489da815",
+    "pyproject.toml": "f36d2268fddb6b03d8bd93f15113db42935c0f56e7effc56c181d65b6d28425b",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "9d199eb2f9e86ca3ae087986118ac2b0247235b1f8a49f3da6c6f9156fceabf4",
-    "docs/UPDATES.md": "b0fd520f55e8f55ef2fb86399f61320f7c1f627c8b4a7f24b0f94e224e6682f0",
-    ".agentic/test_engineering_quality_contract.py": "d5be6d3a1e9e19bc696111baf0cbad898fdda0db8682fffc0b4afb0be5a53337",
+    "docs/UPDATES.md": "6497192e0ae16808524b8f4a87adeb43267c1eb51863a6b3e10231fc7a5bcac9",
+    ".agentic/test_engineering_quality_contract.py": "7284819d76dddb263609d81dcc6c594cb4dbda114158f1a22ad60f06b857d13e",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
     ".agentic/test_project_layout.py": "112815115d12d66de5833a4a2f73c8c0ada7adc99601cd323be7d79655f30edc",
@@ -147,5 +147,5 @@
     ".agentic/test_docker_gateway.py": "fc501b90b22787dedce601366957aa8465946febab03e76dde58e27b9fea8829",
     ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039"
   },
-  "build": "1.9.10"
+  "build": "1.9.11"
 }

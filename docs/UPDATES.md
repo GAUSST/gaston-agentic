@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v1.9.11
+
+- Remove explicit optional provider instruction filenames from Gaston-generated bootstrap, role, planning, build, generated context, registered-session refresh and independent-review guidance. Source-free projects need no additional instruction documents. Existing native provider instruction discovery and developer documents are unchanged; historical provider transcripts remain intact. Regression tests reject those filename references rather than merely checking that they are optional.
+
 ## v1.9.10
 
 - Forward installed role-local headed/headless Playwright MCP servers to interactive Codex Leads as well as Claude, including central verifier context. Structured review and Builders retain their existing boundaries. Install the private browser MCP only during approved setup, separately from Playwright Test and without npm bin links; no implicit npm download on Lead startup.
