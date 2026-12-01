@@ -463,10 +463,12 @@ def command_line():
                     event.get('hook_event_name')=='SessionStart' and result=='registered' and
                     event.get('source','startup') in ('startup','resume','compact') and
                     registered_role(args.provider,event) in ('reviewer','builder')):
-                from context_brief import PROJECT_INSTRUCTION_GUIDANCE
+                from context_brief import PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE
+                guidance=PROJECT_INSTRUCTION_GUIDANCE
+                if registered_role(args.provider,event)=='reviewer':guidance+=' '+LEAD_TOOL_GUIDANCE
                 print(json.dumps({'hookSpecificOutput':{
                     'hookEventName':'SessionStart',
-                    'additionalContext':PROJECT_INSTRUCTION_GUIDANCE}}))
+                    'additionalContext':guidance}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'
                     and registered_role(args.provider,event)=='reviewer'
                     and os.environ.get('GASTON_SESSION_LEASE')):

@@ -19,6 +19,53 @@ class VisualWebTests(unittest.TestCase):
         result=visual_web.run(self.root,'admin')
         self.assertEqual(result['status'],'blocked')
         self.assertIn('Vite',result['reason'])
+    def test_plain_html_is_discovered_and_uses_static_contract(self):
+        import workspace_checks
+        site=self.root/'plain';site.mkdir()
+        (site/'index.html').write_text('<h1>Static fixture</h1>',encoding='utf8')
+        package=site/'node_modules/@playwright/test';package.mkdir(parents=True)
+        (package/'package.json').write_text('{}',encoding='utf8')
+        self.assertIn('plain',workspace_checks.web_projects(self.root))
+        with patch.object(visual_web.shutil,'which',return_value='node'):
+            contract=visual_web._contract(self.root,'plain',['/'],[390],900,False)
+        self.assertIsNone(contract[2])
+        self.assertEqual(contract[3],package)
+
+    def test_static_server_serves_public_asset_not_private_state(self):
+        import socket
+        import subprocess
+        import time
+        import urllib.request
+        import urllib.error
+        site=self.root/'plain';site.mkdir()
+        (site/'index.html').write_text('<h1>Static fixture</h1>',encoding='utf8')
+        (site/'.gaston').mkdir()
+        (site/'.gaston/secret.txt').write_text('private',encoding='utf8')
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        process=subprocess.Popen([sys.executable,'-I','-c',visual_web.STATIC_SERVER,str(site),str(port)],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base=f'http://127.0.0.1:{port}'
+            deadline=time.monotonic()+10
+            while True:
+                try:
+                    with opener.open(base+'/',timeout=1) as response:
+                        self.assertIn(b'Static fixture',response.read())
+                    break
+                except OSError:
+                    if process.poll() is not None or time.monotonic()>deadline:raise
+                    time.sleep(.05)
+            for path in ('/.gaston/secret.txt','/%2e%2e/admin/package.json','/missing/'):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    opener.open(base+path,timeout=2)
+                self.assertEqual(caught.exception.code,404)
+        finally:
+            process.terminate()
+            try:process.wait(timeout=5)
+            except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+
     def test_external_navigation_rejected(self):
         result=visual_web.run(self.root,'admin',routes=['//example.com'])
         self.assertEqual(result['status'],'blocked')

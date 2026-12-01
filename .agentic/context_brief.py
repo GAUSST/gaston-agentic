@@ -17,6 +17,20 @@ PROJECT_INSTRUCTION_GUIDANCE = (
 )
 
 
+LEAD_TOOL_GUIDANCE = (
+    'Match tools to the actual task and application type. For a website, including a static HTML site, '
+    'use Playwright on the actual application, not Maestro, an Android emulator or a synthetic counter as acceptance. '
+    'If visible browser tests are required, request visible=true with inspect_web_application and run_project_web_tests; '
+    'distinguish a physical desktop from a private virtual display and never silently substitute headless tests. '
+    'Use real project-owned specs for end-to-end acceptance; screenshots are visual inspection only. '
+    'Before substantial implementation check that Gaston coordination tools are actually callable (git_inspect, then plan_work when needed). '
+    'An MCP approval denial under approval_policy=never is a native policy conflict, not a project defect. '
+    'Explain it once, preserve work, and request a compatible native approval-enabled session if needed; '
+    'do not bypass coordination or claim managed acceptance. Authorization to download public resources '
+    'is not evidence that native terminal network access is enabled; report actual access failures.'
+)
+
+
 def make(task: dict, cfg: dict, preexisting: dict, *, max_paths: int=30) -> dict:
     goal=str(task.get('goal',''))
     project=cfg.get('project',{}) if isinstance(cfg.get('project',{}),dict) else {}
