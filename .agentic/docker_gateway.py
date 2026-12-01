@@ -9,14 +9,17 @@ from contextlib import contextmanager
 import http.client
 import http.server
 import ipaddress
+import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import select
 import socket
 import socketserver
+import stat
+import tarfile
 import sys
 import tempfile
 import threading
@@ -35,6 +38,10 @@ FIRST_VIRTUAL_PORT=30000
 # The worker's overall deadline and owned-container cleanup still apply.
 API_STREAM_IDLE_SECONDS=4200
 CONTAINER_BACKEND_PORT=18080
+FIXTURE_DESCRIPTOR='gaston-docker-fixtures.json'
+MAX_FIXTURE_BYTES=16*1024*1024
+MAX_FIXTURE_ENTRIES=1024
+MAX_FIXTURE_FOLDERS=8
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -78,8 +85,9 @@ class UnixHTTP(http.client.HTTPConnection):
 def request(path,method,target,data=None,timeout=30):
     conn=UnixHTTP(path,timeout)
     try:
-        conn.request(method,target,body=None if data is None else json.dumps(data).encode(),
-                     headers={'Content-Type':'application/json'} if data is not None else {})
+        body=data if isinstance(data,bytes) else None if data is None else json.dumps(data).encode()
+        headers={'Content-Type':'application/x-tar' if isinstance(data,bytes) else 'application/json'} if data is not None else {}
+        conn.request(method,target,body=body,headers=headers)
         reply=conn.getresponse();raw=reply.read(MAX_RESPONSE+1)
         if len(raw)>MAX_RESPONSE:raise GatewayError('Docker response exceeds bound')
         return reply.status,dict(reply.getheaders()),raw
@@ -151,7 +159,147 @@ def _default_networking(value):
     return True
 
 
-def sanitized_create(data,network,image,token):
+def _fixture_part(part):
+    return (bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,127}',part))
+            and part.lower() not in {'credentials.json','secrets','id_rsa','id_ed25519','password','passwords'})
+
+
+def _fixture_archive(project, parts):
+    """Snapshot ordinary files by directory descriptors; never follow links."""
+    if sys.platform!='linux':
+        raise GatewayError('Docker fixture snapshots require Linux')
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    current=os.open(project,flags)
+    out=io.BytesIO()
+    count=total=0
+    try:
+        for part in parts:
+            child=os.open(part,flags,dir_fd=current)
+            os.close(current)
+            current=child
+        with tarfile.open(fileobj=out,mode='w',format=tarfile.PAX_FORMAT) as archive:
+            def walk(fd,prefix='',depth=0):
+                nonlocal count,total
+                if depth>20:raise Denied('Docker fixture directory is too deep')
+                for name in sorted(os.listdir(fd)):
+                    if not _fixture_part(name):raise Denied('Unsafe or private Docker fixture path')
+                    count+=1
+                    if count>MAX_FIXTURE_ENTRIES:raise Denied('Docker fixture has too many entries')
+                    rel=prefix+name
+                    info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                    entry=tarfile.TarInfo(rel);entry.mtime=0
+                    if stat.S_ISDIR(info.st_mode):
+                        child=os.open(name,flags,dir_fd=fd)
+                        try:
+                            actual=os.fstat(child)
+                            if (actual.st_dev,actual.st_ino)!=(info.st_dev,info.st_ino):
+                                raise Denied('Docker fixture directory changed')
+                            entry.type=tarfile.DIRTYPE;entry.mode=0o755
+                            archive.addfile(entry)
+                            walk(child,rel+'/',depth+1)
+                        finally:os.close(child)
+                    elif stat.S_ISREG(info.st_mode) and info.st_nlink==1:
+                        child=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+                        with os.fdopen(child,'rb') as stream:
+                            actual=os.fstat(stream.fileno())
+                            if (not stat.S_ISREG(actual.st_mode) or actual.st_nlink!=1 or
+                                (actual.st_dev,actual.st_ino,actual.st_size)!=(info.st_dev,info.st_ino,info.st_size)):
+                                raise Denied('Docker fixture file changed')
+                            total+=actual.st_size
+                            if total>MAX_FIXTURE_BYTES:raise Denied('Docker fixture exceeds size limit')
+                            content=stream.read(actual.st_size+1)
+                            if len(content)!=actual.st_size:raise Denied('Docker fixture file changed during snapshot')
+                            entry.size=len(content);entry.mode=0o755 if actual.st_mode&0o111 else 0o644
+                            archive.addfile(entry,io.BytesIO(content))
+                    else:raise Denied('Docker fixture links and special files are not supported')
+            walk(current)
+    finally:os.close(current)
+    if out.tell()>MAX_FIXTURE_BYTES+2*1024*1024:raise Denied('Docker fixture archive exceeds size limit')
+    return out.getvalue()
+
+
+def requested_fixtures(root, project, operation):
+    """Read only explicit selected-project fixture declarations before isolation."""
+    if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
+        return ()
+    root=Path(root).resolve();folder=(root/project).resolve()
+    if not folder.is_relative_to(root) or not folder.is_dir():return ()
+    folders=[folder]
+    if operation=='web_browser':
+        import web_acceptance
+        backend=web_acceptance._backend_for(root,folder)
+        if backend is not None:
+            other=(root/backend).resolve()
+            if other not in folders:folders.append(other)
+    specs=[];seen=set();total=0
+    for folder in folders:
+        descriptor=folder/FIXTURE_DESCRIPTOR
+        if descriptor.is_symlink():raise Denied('Linked Docker fixture descriptor forbidden')
+        if not descriptor.exists():continue
+        if not descriptor.is_file() or descriptor.stat().st_size>65536:
+            raise Denied('Invalid Docker fixture descriptor')
+        cfg=json.loads(descriptor.read_text(encoding='utf-8'))
+        if not isinstance(cfg,dict) or set(cfg)!={'folders'} or not isinstance(cfg['folders'],list):
+            raise Denied('Docker fixture descriptor must contain a folders list')
+        for item in cfg['folders']:
+            if len(specs)>=MAX_FIXTURE_FOLDERS:raise Denied('Too many declared Docker fixture folders')
+            if not isinstance(item,dict) or set(item)!={'source','target'}:
+                raise Denied('Docker fixture requires source and target')
+            source,target=item['source'],item['target']
+            if not isinstance(source,str) or not isinstance(target,str):raise Denied('Invalid Docker fixture paths')
+            rel=PurePosixPath(source);dest=PurePosixPath(target)
+            if rel.is_absolute() or not rel.parts or str(rel)!=source or any(not _fixture_part(x) for x in rel.parts):
+                raise Denied('Docker fixture source must be a safe project-relative folder')
+            if (not dest.is_absolute() or len(dest.parts)<2 or str(dest)!=target or
+                any(not _fixture_part(x) for x in dest.parts[1:]) or
+                dest.parts[1] in {'dev','proc','sys','run','etc'} or target.startswith('/var/run/')):
+                raise Denied('Invalid Docker fixture container target')
+            absolute=str(folder.joinpath(*rel.parts))
+            if (absolute,target) in seen:raise Denied('Duplicate Docker fixture declaration')
+            archive=_fixture_archive(folder,rel.parts);total+=len(archive)
+            if total>MAX_FIXTURE_BYTES+2*1024*1024:raise Denied('Combined Docker fixture archive limit exceeded')
+            seen.add((absolute,target));specs.append((absolute,target,archive))
+    return tuple(specs)
+
+
+def _fixture_mounts(hc,fixtures):
+    binds=hc.get('Binds') or [];mounts=hc.get('Mounts') or []
+    if not isinstance(binds,list) or not isinstance(mounts,list):
+        raise Denied('Invalid Docker fixture mount declarations')
+    if not binds and not mounts:return []
+    if not fixtures:raise Denied('Host mounts are forbidden; no declared Docker fixture matches')
+    requested=[]
+    for bind in binds:
+        if not isinstance(bind,str) or len(bind.split(':'))!=3:
+            raise Denied('Only declared read-only Docker fixture bindings are supported')
+        source,target,mode=bind.split(':')
+        if mode!='ro':raise Denied('Docker fixture mounts must be read-only')
+        requested.append((source,target))
+    for mount in mounts:
+        if (not isinstance(mount,dict) or set(mount)-{'Type','Source','Target','ReadOnly','BindOptions','Consistency'} or
+                mount.get('Type')!='bind' or mount.get('ReadOnly') is not True or
+                mount.get('Consistency') not in (None,'')):
+            raise Denied('Only declared read-only Docker fixture bindings are supported')
+        options=mount.get('BindOptions') or {}
+        if (not isinstance(options,dict) or set(options)-{'Propagation','NonRecursive','CreateMountpoint','ReadOnlyNonRecursive','ReadOnlyForceRecursive'} or
+                options.get('Propagation') not in (None,'','private','rprivate') or
+                any(options.get(k) not in (None,False) for k in options if k!='Propagation')):
+            raise Denied('Custom Docker fixture bind options forbidden')
+        requested.append((mount.get('Source'),mount.get('Target')))
+    targets=[];result=[]
+    for source,target in requested:
+        if not isinstance(source,str) or not isinstance(target,str) or (source,target) not in fixtures:
+            raise Denied('Docker fixture mount was not explicitly declared')
+        dest=PurePosixPath(target)
+        if any(dest==x or dest.is_relative_to(x) or x.is_relative_to(dest) for x in targets):
+            raise Denied('Overlapping Docker fixture mounts forbidden')
+        targets.append(dest)
+        result.append({'Type':'volume','Source':fixtures[(source,target)],'Target':target,
+                       'ReadOnly':True,'VolumeOptions':{'NoCopy':True}})
+    return result
+
+
+def sanitized_create(data,network,image,token,*,fixtures=None):
     if not isinstance(data,dict):raise Denied('Expected container configuration object')
     allowed={'Image','Cmd','Entrypoint','Env','Labels','ExposedPorts','WorkingDir','User',
              'Hostname','Domainname','Tty','AttachStdout','AttachStderr','AttachStdin',
@@ -161,6 +309,8 @@ def sanitized_create(data,network,image,token):
         raise Denied('Unsupported container configuration fields: '+', '.join(sorted(k for k,v in data.items() if k not in allowed and not empty(v))))
     hc=data.get('HostConfig') or {}
     if not isinstance(hc,dict):raise Denied('Invalid HostConfig')
+    fixture_mounts=_fixture_mounts(hc,fixtures)
+    hc={k:v for k,v in hc.items() if k not in ('Binds','Mounts')}
     safe={'PortBindings','NetworkMode','PublishAllPorts','AutoRemove','ShmSize','Memory',
           'MemorySwap','NanoCpus','CpuShares','CpuPeriod','CpuQuota','PidsLimit','ReadonlyRootfs','Init'}
     defaults = {'ConsoleSize', 'LogConfig', 'MemorySwappiness', 'RestartPolicy'}
@@ -204,6 +354,7 @@ def sanitized_create(data,network,image,token):
     result['HostConfig']={k:v for k,v in hc.items() if k in safe-{'PortBindings','NetworkMode','PublishAllPorts','AutoRemove'} and not empty(v)}
     result['HostConfig'].update(NetworkMode=network,AutoRemove=False,PublishAllPorts=False,
         CapDrop=['NET_RAW','NET_ADMIN'],SecurityOpt=['no-new-privileges'],DNS=['127.0.0.1'])
+    if fixture_mounts:result['HostConfig']['Mounts']=fixture_mounts
     return result,mappings
 
 def sanitized_exec(data,cid):
@@ -303,8 +454,9 @@ def background(server):
     return server
 
 class Broker:
-    def __init__(self,docker,directory):
+    def __init__(self,docker,directory,*,fixtures=()):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
+        self.fixture_specs=tuple(fixtures);self.fixture_volumes={}
         self.network='gaston-offline-'+self.token;self.network_id=None
         self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.backend_host=None;self.execs={}
         self.lock=threading.RLock();self.servers=[]
@@ -355,15 +507,37 @@ class Broker:
         endpoint=next(iter(networks.values()))
         if endpoint.get('NetworkID')!=self.network_id:
             raise GatewayError('Disposable relay is not attached to its private network')
-        self.backend_host=str(_private_relay_address(endpoint.get('IPAddress')))
+        try:self.backend_host=str(_private_relay_address(endpoint.get('IPAddress')))
+        except GatewayError:self.backend_host=None  # Existing fixture paths do not need reverse connectivity.
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             if (relaydir/'sidecar.sock').is_socket():break
             time.sleep(.1)
         else:raise GatewayError('Disposable port relay did not start')
+        self._stage_fixtures(image)
         for path,handler in [('api.sock',APIHandler),('ports.sock',PortHandler)]:
             server=UnixServer(str(self.directory/path),handler);server.broker=self
             self.servers.append(background(server))
+    def _stage_fixtures(self,image):
+        for index,(source,target,archive) in enumerate(self.fixture_specs):
+            name=f'gaston-fixture-{self.token}-{index}'
+            volume=self.call('POST','/volumes/create',{'Name':name,'Driver':'local','Labels':{LABEL:self.token}})
+            if (volume.get('Name')!=name or volume.get('Driver')!='local' or
+                volume.get('Labels',{}).get(LABEL)!=self.token or volume.get('Options') not in (None,{})):
+                raise GatewayError('Could not establish an owned local fixture volume')
+            created=self.call('POST','/containers/create',{'Image':image,'Cmd':['python','-c','import time;time.sleep(60)'],
+                'Labels':{LABEL:self.token},'HostConfig':{'NetworkMode':self.network_id,
+                'Mounts':[{'Type':'volume','Source':name,'Target':'/fixture','VolumeOptions':{'NoCopy':True}}],
+                'CapDrop':['ALL'],'SecurityOpt':['no-new-privileges'],'DNS':['127.0.0.1']}})
+            cid=created.get('Id')
+            if not ID_RE.fullmatch(cid or ''):raise GatewayError('Unverifiable fixture staging container')
+            try:
+                self.call('POST','/containers/'+cid+'/start')
+                self.call('PUT','/containers/'+cid+'/archive?'+urlencode({'path':'/fixture','noOverwriteDirNonDir':'1'}),archive,ok=(200,))
+            finally:
+                self.call('DELETE','/containers/'+cid+'?force=1&v=0',ok=(204,404))
+            self.fixture_volumes[(source,target)]=name
+
     def owned(self,cid):
         if not isinstance(cid,str) or not ID_RE.fullmatch(cid) or cid not in self.containers:
             raise Denied('Only containers created by this verification are accessible')
@@ -372,7 +546,7 @@ class Broker:
         with self.lock:
             if self.closing or len(self.containers)>=1024:raise Denied('Disposable container limit reached')
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
-            clean,ports=sanitized_create(data,self.network_id,image,self.token)
+            clean,ports=sanitized_create(data,self.network_id,image,self.token,fixtures=self.fixture_volumes)
             if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')
             # Reserve all explicit ports before allocating automatic ones.
             # No port is reused during this run, even after container removal.
@@ -427,6 +601,16 @@ class Broker:
                     raise GatewayError('Unverifiable disposable cleanup target')
                 self.call('DELETE','/containers/'+cid+'?force=1&v=1',ok=(204,404))
             if self.call('GET','/containers/json?'+query):raise GatewayError('Disposable containers remain')
+            if self.fixture_specs:
+                volume_query=urlencode({'filters':json.dumps({'label':[LABEL+'='+self.token]})})
+                volume_path='/volumes?'+volume_query
+                for volume in self.call('GET',volume_path).get('Volumes') or []:
+                    name=volume.get('Name','')
+                    if (not re.fullmatch('gaston-fixture-'+self.token+r'-[0-9]+',name) or
+                        volume.get('Labels',{}).get(LABEL)!=self.token or volume.get('Driver')!='local'):
+                        raise GatewayError('Unverifiable fixture volume cleanup target')
+                    self.call('DELETE','/volumes/'+name,ok=(204,404))
+                if self.call('GET',volume_path).get('Volumes'):raise GatewayError('Disposable fixture volumes remain')
             actual=self.call('GET','/networks/'+self.network_id)
             if actual.get('Labels',{}).get(LABEL)!=self.token:raise GatewayError('Unverifiable network ownership')
             self.call('DELETE','/networks/'+self.network_id,ok=(204,404))
@@ -599,7 +783,7 @@ def reverse_backend(directory, host, url):
 
 
 @contextmanager
-def session(directory_parent=None):
+def session(directory_parent=None,*,fixtures=()):
     docker=local_socket()
     if directory_parent is None:
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-')
@@ -609,7 +793,7 @@ def session(directory_parent=None):
             raise GatewayError('Project-local Docker relay directory is unavailable')
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-',dir=parent)
     with context as directory:
-        broker=Broker(docker,directory)
+        broker=Broker(docker,directory,fixtures=fixtures)
         try:broker.start();yield broker
         finally:broker.cleanup()
 

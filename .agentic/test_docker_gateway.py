@@ -30,6 +30,43 @@ class GatewayPolicyTests(unittest.TestCase):
         finally:
             left.close();right.close()
 
+    def test_only_declared_readonly_fixture_mounts_become_owned_volumes(self):
+        source='/example/project/fixture';target='/app/fixture'
+        fixtures={(source,target):'owned-volume'}
+        for request in ({'Binds':[source+':'+target+':ro']},
+                        {'Mounts':[{'Type':'bind','Source':source,'Target':target,'ReadOnly':True}]}):
+            body,_=dg.sanitized_create({'HostConfig':request},'net','cached','token',fixtures=fixtures)
+            self.assertNotIn('Binds',body['HostConfig'])
+            self.assertEqual(body['HostConfig']['Mounts'],[{'Type':'volume','Source':'owned-volume','Target':target,
+                                                          'ReadOnly':True,'VolumeOptions':{'NoCopy':True}}])
+        for request in ({'Binds':[source+':'+target+':rw']},{'Binds':['/etc:'+target+':ro']},
+                        {'Binds':[source+':/other:ro']},{'Mounts':[{'Type':'volume','Source':'host-volume','Target':target,'ReadOnly':True}]},
+                        {'Mounts':[{'Type':'bind','Source':source,'Target':target,'ReadOnly':True,'BindOptions':{'Propagation':'shared'}}]}):
+            with self.subTest(request=request),self.assertRaises(dg.Denied):
+                dg.sanitized_create({'HostConfig':request},'net','cached','token',fixtures=fixtures)
+
+    @unittest.skipUnless(sys.platform=='linux','Linux no-follow snapshot')
+    def test_declared_fixture_snapshot_rejects_symlink_hardlink_and_private_files(self):
+        import io,tarfile
+        with tempfile.TemporaryDirectory(prefix='Gaston fixture ') as tmp:
+            root=Path(tmp);folder=root/'fixture';folder.mkdir()
+            (folder/'data.txt').write_text('fixture data')
+            (root/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'folders':[{'source':'fixture','target':'/app/fixture'}]}))
+            specs=dg.requested_fixtures(root,'.','backend')
+            self.assertEqual(len(specs),1)
+            with tarfile.open(fileobj=io.BytesIO(specs[0][2]),mode='r:') as archive:
+                self.assertEqual(archive.getnames(),['data.txt'])
+                self.assertEqual(archive.extractfile('data.txt').read(),b'fixture data')
+            outside=root/'outside';outside.write_text('private')
+            for kind in ('symlink','hardlink','private'):
+                path=folder/('credentials.json' if kind=='private' else 'linked')
+                if kind=='symlink':path.symlink_to(outside)
+                elif kind=='hardlink':os.link(outside,path)
+                else:path.write_text('private')
+                with self.subTest(kind=kind),self.assertRaises(dg.Denied):
+                    dg.requested_fixtures(root,'.','backend')
+                path.unlink()
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
@@ -184,6 +221,10 @@ class RealDockerTests(unittest.TestCase):
             (front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}')
             (front/'e2e').mkdir()
+            fixture=front/'fixture';fixture.mkdir()
+            html=b'<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Hosted fixture</h1><p id="wide">desktop</p><p id="narrow">mobile</p>'
+            (fixture/'index.html').write_bytes(html)
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'folders':[{'source':'fixture','target':'/app/fixture'}]}))
             # Bind the same port on the actual host. The isolated webServer
             # must reach its own relay, not this socket or any published port.
             for port in range(dg.FIRST_VIRTUAL_PORT+100,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS):
@@ -193,18 +234,23 @@ class RealDockerTests(unittest.TestCase):
             host.listen()
             url=f'http://{dg.HOST}:{port}'
             server_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+try:
+    Path('/app/fixture/forbidden.txt').write_text('must not write')
+except OSError:pass
+else:raise RuntimeError('fixture volume is writable')
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.send_header('Content-Type','text/html')
         self.end_headers()
-        self.wfile.write(b'<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Hosted fixture</h1><p id="wide">desktop</p><p id="narrow">mobile</p>')
+        self.wfile.write(Path('/app/fixture/index.html').read_bytes())
 HTTPServer(('0.0.0.0',8000),Handler).serve_forever()
 """
             launcher=front/'launch.py'
             launcher.write_text(
                 'import subprocess\n'
-                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-v',str(fixture)+':/app/fixture:ro','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
                 'try: subprocess.run(["docker","wait",cid],check=True)\n'
                 'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n',encoding='utf-8')
             compile(launcher.read_bytes(), str(launcher), 'exec')
@@ -231,6 +277,9 @@ test('hosted desktop and mobile layouts', async ({page}) => {
             self.assertFalse(result['network_allowed'])
             self.assertEqual(result['docker_cleanup'],'complete')
             self.assertEqual(result['lifecycle'],'playwright_webServer')
+            self.assertEqual(result['docker_fixture_count'],1)
+            self.assertEqual((fixture/'index.html').read_bytes(),html)
+            self.assertFalse((fixture/'forbidden.txt').exists())
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
 
@@ -339,7 +388,7 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             front=root/'admin';front.mkdir();(front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
             (front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
-            (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend"}')
+            (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend","container_backend":true}')
             (front/'e2e/db.spec.ts').write_text('''
 import {test,expect} from '@playwright/test';
 import {execFileSync} from 'node:child_process';

@@ -8,7 +8,8 @@
 - Reuse the pinned Maven wrapper and project dependency cache for native Maven tests without online fallback.
 - Allow longer browser suites up to 3600 seconds on both standalone and task-linked checks, preserving the 600-second default and 1200-second backend limit. Keep scoped Docker API streams alive for the bounded browser worker budget; ordinary fixture TCP idle limits remain unchanged.
 - Relay the ready managed backend to owned Docker containers on the same private isolated bridge via `GASTON_CONTAINER_API_BASE_URL`, without host port publication or arbitrary target selection.
-- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. Native offline parity, arbitrary shared folders and visible-browser support are not established by these changes.
+- Support explicitly declared read-only fixture folder snapshots in owned disposable Docker volumes, without forwarding host bind mounts. Live writable sharing remains unsupported.
+- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. Native offline parity and visible-browser support are not established by these changes.
 
 ## v1.9.3
 

@@ -296,13 +296,15 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
         if operation=='backend' and options.get('goal')=='test-compile':
             return blocked('Compile-only checks do not require Docker')
         try:
+            fixtures=docker_gateway.requested_fixtures(root,relative_path,operation)
             local = _local_runtime_directory(root)
-            with docker_gateway.session(directory_parent=local) as broker:
+            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {})) as broker:
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 images=sorted(broker.image_ids)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
-                    'docker_images':images,'docker_cleanup':'complete'}
+                    'docker_images':images,'docker_cleanup':'complete',
+                    **({'docker_fixture_count':len(fixtures)} if fixtures else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
@@ -463,7 +465,7 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
             container_backend=lambda url: docker_gateway.reverse_backend(docker_directory,docker_backend_host,url)
         result = web_acceptance.run_browser(root, project, execute=execute,
                                             managed_run=managed_run, allow_docker=allow_docker,
-                                            container_backend=container_backend, **options)
+                                            **({'container_backend':container_backend} if container_backend else {}), **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
     return result
