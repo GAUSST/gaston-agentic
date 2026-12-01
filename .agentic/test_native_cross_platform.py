@@ -27,6 +27,27 @@ class NativePlatformTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'foreground capabilities'):
                 model_menu.codex_foreground_command(command,cwd=ROOT)
 
+    def test_codex_managed_daemon_marker_is_narrowly_scoped(self):
+        import session_store
+        with tempfile.TemporaryDirectory(prefix='Gaston daemon flags ') as td:
+            root=Path(td).resolve()
+            profile=root/'profile'
+            exe=profile/'packages/app-server-daemon/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex'
+            prefix=[str(exe),'app-server','--listen','unix://','--analytics-default-enabled']
+            with patch.dict(os.environ,{'CODEX_HOME':str(profile)}):
+                def kind(args, binary=exe, tty=0):
+                    return session_store._codex_service_kind(binary,args,root=root,tty_nr=tty)
+                for tail in ([],['--managed-daemon'],['-c','features.example=true','--managed-daemon'],
+                             ['--managed-daemon','-c','features.example=false']):
+                    self.assertEqual(kind(prefix+tail),'codex-app-server',tail)
+                for tail in (['--managed-daemon','--managed-daemon'],['--managed-daemon','resume'],
+                             ['--managed-daemon','-c','model=unknown'],['--managed-daemon=true']):
+                    self.assertIsNone(kind(prefix+tail),tail)
+                self.assertIsNone(kind(prefix+['--managed-daemon'],tty=1))
+                self.assertIsNone(kind(prefix+['--managed-daemon'],binary=root/'codex'))
+                self.assertIsNone(kind([str(exe),'resume','--managed-daemon']))
+                self.assertIsNone(kind([str(exe),'app-server','--listen','tcp://127.0.0.1:1234','--managed-daemon']))
+
     @unittest.skipUnless(sys.platform=='linux','Linux process identity fixture')
     def test_real_codex_daemon_processes_are_not_native_chat_clients(self):
         import shutil
@@ -44,7 +65,7 @@ class NativePlatformTests(unittest.TestCase):
             subprocess.run([cc,str(source),'-o',str(executable)],check=True,timeout=30,capture_output=True)
             other=base/'codex';shutil.copy2(executable,other)
             commands=[
-                [str(executable),'app-server','--listen','unix://','--analytics-default-enabled'],
+                [str(executable),'app-server','--listen','unix://','--analytics-default-enabled','--managed-daemon'],
                 [str(executable),'app-server','daemon','pid-update-loop'],
                 [str(executable),'resume','saved-session'],
                 [str(other),'app-server','--listen','unix://'],
