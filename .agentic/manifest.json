@@ -141,8 +141,8 @@
     ".agentic/test_network_isolation.py": "d9975cdab282744a4b4ff94dd0cd861e5700efda964a4a7799f112a5b4e2acc3",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "3721caa209a9a6dfcab30272db5594eba406b7b1f4752c70a8df1afeb1b97b66",
-    ".agentic/docker_gateway.py": "4151d23f9aaf29e81d689fd288951ec1f1e2cef87bd3480781283305632450a2",
-    ".agentic/test_docker_gateway.py": "21b3c34d6ac8acc6870e33c00a03395872d3f719cd0cb69a5656ceeb577d1053",
+    ".agentic/docker_gateway.py": "37f1cac94e558d74e55b2061064496eb4d0438757df3dd8b471413e074eef271",
+    ".agentic/test_docker_gateway.py": "a114105b932d474791b6bccd3a83bb497a42f7fdb0e108868952a0d1196cfd4e",
     ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039"
   },
   "build": "1.9.3"
