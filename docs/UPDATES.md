@@ -6,7 +6,7 @@
 - Normalize only harmless Docker CLI defaults, and support fixed readiness ports scoped to the isolated worker without publishing real host ports.
 - Recognize quoted and unquoted Playwright webServer configuration properties; exercise Docker-hosted desktop and mobile layouts with an isolated fixture.
 - Reuse the pinned Maven wrapper and project dependency cache for native Maven tests without online fallback.
-- Allow longer browser suites up to 3600 seconds on both standalone and task-linked checks, preserving the 600-second default and 1200-second backend limit.
+- Allow longer browser suites up to 3600 seconds on both standalone and task-linked checks, preserving the 600-second default and 1200-second backend limit. Keep scoped Docker API streams alive for the bounded browser worker budget; ordinary fixture TCP idle limits remain unchanged.
 - Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. Native offline parity, arbitrary shared folders, reverse service connectivity and visible-browser support are not established by these changes.
 
 ## v1.9.3

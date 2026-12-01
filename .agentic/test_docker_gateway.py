@@ -17,6 +17,19 @@ import network_isolation
 import verification_mcp as vm
 
 class GatewayPolicyTests(unittest.TestCase):
+    def test_api_stream_idle_budget_covers_full_browser_worker_budget(self):
+        from web_acceptance import MAX_BROWSER_TIMEOUT_SECONDS
+        self.assertGreaterEqual(dg.API_STREAM_IDLE_SECONDS,MAX_BROWSER_TIMEOUT_SECONDS+300)
+        left,right=socket.socketpair()
+        try:
+            with patch.object(dg.select,'select',return_value=([],[],[])) as select:
+                dg.pipe(left,right,idle_timeout=dg.API_STREAM_IDLE_SECONDS)
+                self.assertEqual(select.call_args.args[-1],dg.API_STREAM_IDLE_SECONDS)
+                dg.pipe(left,right)
+                self.assertEqual(select.call_args.args[-1],120)
+        finally:
+            left.close();right.close()
+
     def test_create_reconstructs_host_config_and_does_not_publish_host_ports(self):
         cfg={'Image':'postgres:16','Env':['POSTGRES_PASSWORD=test'],
              'HostConfig':{'NetworkMode':'default','PortBindings':{'5432/tcp':[{'HostPort':''}]}}}
