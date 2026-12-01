@@ -294,6 +294,54 @@ def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
             baseline[path.relative_to(root).as_posix()] = value
     return dict(sorted(baseline.items()))
 
+def lead_rollback_snapshot(root: Path, scope: list[str]) -> dict:
+    """Read scoped Git evidence without staging, resetting or changing source.
+
+    Check index and worktree separately: a staged change can be hidden by a
+    worktree edit that restores HEAD bytes. Untracked files retain byte hashes.
+    Refuse incomplete coverage, ignored source and failed Git inspection.
+    """
+    root = Path(root).resolve()
+    paths = [root / name for name in scope]
+    repos, missing = tracked_roots(root)
+    if (not paths or missing or not repos or not baseline_ready(repos)
+            or any(not any(path.is_relative_to(repo) for repo in repos) for path in paths)):
+        raise ValueError('Cannot prove rollback without a Git baseline covering the full Lead scope')
+    changes = existing_changes(root)
+    files = {name: value for name, value in changes.items()
+             if any((root / name).is_relative_to(path) for path in paths)}
+    records = {}
+    clean = not files
+    index_clean = True
+    for repo in repos:
+        selected = [path for path in paths if path.is_relative_to(repo) or repo.is_relative_to(path)]
+        if not selected:
+            continue
+        specs = ['.' if repo.is_relative_to(path) else ':(literal)' + path.relative_to(repo).as_posix()
+                 for path in selected]
+        specs += git_exclusion_pathspecs()
+        head = _run(['rev-parse', 'HEAD'], cwd=repo)
+        index = _run(['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames',
+                      '--ignore-submodules=none', '--binary', 'HEAD', '--', *specs], cwd=repo)
+        worktree = _run(['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+                         '--ignore-submodules=none', '--binary', 'HEAD', '--', *specs], cwd=repo)
+        ignored = _run(['ls-files', '--others', '--ignored', '--exclude-standard', '-z',
+                        '--', *specs], cwd=repo)
+        if any(result is None or result.returncode for result in (head, index, worktree, ignored)):
+            raise ValueError('Cannot inspect scoped rollback evidence in ' + repo.relative_to(root).as_posix())
+        if ignored.stdout:
+            raise ValueError('Ignored non-tool files in Lead scope prevent reliable rollback proof')
+        records[repo.relative_to(root).as_posix()] = {
+            'head': head.stdout.strip().decode('ascii'),
+            'index_sha256': hashlib.sha256(index.stdout).hexdigest(),
+            'worktree_sha256': hashlib.sha256(worktree.stdout).hexdigest(),
+        }
+        index_clean = index_clean and not index.stdout
+        clean = clean and not index.stdout and not worktree.stdout
+    return {'scope': sorted(scope), 'repositories': records, 'files': files,
+            'clean': clean, 'index_clean': index_clean}
+
+
 def changed_existing_files(root: Path, baseline: dict[str, str]) -> list[str]:
     """Report application files changed by this task, ignoring private runtime paths."""
     root = Path(root).resolve()
