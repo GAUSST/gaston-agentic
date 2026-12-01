@@ -143,9 +143,14 @@ class CentralInstallTests(unittest.TestCase):
                 'import json; from gaston_engine import eng; '
                 'task={"goal":"Inspect fixture"}; '
                 'context=eng.ensure_local_context().read_text(encoding="utf8"); '
-                'print(json.dumps([eng.codex_bootstrap_prompt("reviewer"),'
-                'eng.lead_runtime_brief(),eng.builder_runtime_brief(),'
-                'eng.planning_prompt(task),eng.build_prompt(task,{}),context]))')
+                'assert not eng.CFG_FILE.exists(); '
+                'prompts=[eng.codex_bootstrap_prompt("reviewer"),'
+                'eng.lead_runtime_brief(),eng.builder_runtime_brief(),context]; '
+                # An adapter alone is not configured for provider planning.
+                # Write an isolated, credential-free configuration fixture.
+                'eng.CFG_FILE.write_text(json.dumps({"policy_files":[]}),encoding="utf8"); '
+                'prompts.extend([eng.planning_prompt(task),eng.build_prompt(task,{})]); '
+                'print(json.dumps(prompts))')
             isolated={**env,'GASTON_ENGINE_MODE':'central','GASTON_ENGINE_PROJECT':str(project)}
             output=subprocess.run([str(native_python),'-I','-c',script],cwd=project,env=isolated,
                                   text=True,capture_output=True,timeout=30)
