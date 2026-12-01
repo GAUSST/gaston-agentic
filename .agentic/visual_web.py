@@ -74,7 +74,7 @@ STATIC_SERVER = r"""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
-import mimetypes, shutil, sys
+import mimetypes, shutil, socketserver, sys
 
 root = Path(sys.argv[1]).resolve()
 allowed = {'.html','.htm','.css','.js','.mjs','.svg','.png','.jpg','.jpeg',
@@ -119,8 +119,35 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):self.send_asset(True)
     def do_HEAD(self):self.send_asset(False)
 
-ThreadingHTTPServer(('127.0.0.1', int(sys.argv[2])), Handler).serve_forever()
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind performs reverse DNS even on loopback.
+        # This listener has a fixed address and needs no resolver at all.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = 'localhost'
+        self.server_port = self.server_address[1]
+
+with LocalServer(('127.0.0.1', 0), Handler) as server:
+    # Publish the actual port only after binding and listening. Avoid the
+    # race between reserving a port in a parent and binding in a child.
+    ready = Path(sys.argv[2])
+    temp = ready.with_suffix('.tmp')
+    temp.write_text(str(server.server_port), encoding='ascii')
+    temp.replace(ready)
+    server.serve_forever()
 """
+
+
+def _static_ready_port(process, ready, deadline):
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            port = int(ready.read_text(encoding='ascii'))
+            if 1 <= port <= 65535 and process.poll() is None:
+                return port
+        except (FileNotFoundError, ValueError):
+            pass
+        time.sleep(.05)
+    raise RuntimeError('Owned static server did not report its listening port')
 
 
 def _contract(root, project, routes, widths, height, visible):
@@ -191,14 +218,16 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
         if visible:
             from playwright_tools import desktop_display_environment
             env.update(desktop_display_environment())
-        try:
-            with socket.socket() as sock:
-                sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        except OSError as exc:
-            return {'status':'blocked','project':project,'visual_only':True,'visible':visible,
-                    'reason':'Local HTTP socket unavailable: '+str(exc)[:250]}
-        base=f'http://127.0.0.1:{port}'
-        env.update(PLAYWRIGHT_BASE_URL=base,GASTON_WEB_PORT=str(port))
+        port=None
+        if vite is not None:
+            try:
+                with socket.socket() as sock:
+                    sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+            except OSError as exc:
+                return {'status':'blocked','project':project,'visual_only':True,'visible':visible,
+                        'reason':'Local HTTP socket unavailable: '+str(exc)[:250]}
+        base=f'http://127.0.0.1:{port}' if port is not None else None
+        if base:env.update(PLAYWRIGHT_BASE_URL=base,GASTON_WEB_PORT=str(port))
         if api:
             env.update(GASTON_API_BASE_URL=api,AGENTIC_TEST_API_BASE_URL=api)
             if api_env:env[api_env]=api
@@ -208,11 +237,17 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
         frontend=browser=None
         try:
             with (output/'frontend.log').open('wb') as log:
-                command=([sys.executable,'-I','-c',STATIC_SERVER,str(folder),str(port)] if vite is None
+                ready_file=output/'static-port'
+                command=([sys.executable,'-I','-c',STATIC_SERVER,str(folder),str(ready_file)] if vite is None
                          else [node,str(vite),'--host','127.0.0.1','--port',str(port),'--strictPort'])
                 frontend=subprocess.Popen(command,cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**popen_kwargs())
                 opener=build_opener(ProxyHandler({}))
                 deadline=time.monotonic()+60
+                if vite is None:
+                    port=_static_ready_port(frontend,ready_file,deadline)
+                    base=f'http://127.0.0.1:{port}'
+                    env.update(PLAYWRIGHT_BASE_URL=base,GASTON_WEB_PORT=str(port))
+                    result['frontend_url']=base
                 ready=False
                 while frontend.poll() is None and time.monotonic()<deadline:
                     try:
@@ -238,7 +273,7 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
                               screenshots=[{**x,'path':(output/x['file']).relative_to(root).as_posix()} for x in captures if re.fullmatch(r'route-\d+-\d+\.png',x.get('file',''))],
                               page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
                               note='Actual application screenshots, not formal E2E acceptance. Inspect artifacts and real test contracts.')
-        except (OSError,ValueError,TypeError,subprocess.TimeoutExpired) as exc:
+        except (OSError,ValueError,TypeError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Visual runner failed: '+type(exc).__name__+'; inspect private logs')
         finally:
             try:
