@@ -879,6 +879,26 @@ def postgres_setup_check(*, interactive, lang, progress, save_progress):
     return result['status'] == 'pass', True, result['reason']
 
 
+def codex_review_needed(root: Path, progress: dict, trust: dict) -> bool:
+    from native_hooks import codex_review_fingerprint
+    fingerprint=codex_review_fingerprint(root)
+    return (trust.get('status')!='trust_recorded' or fingerprint is None
+            or progress.get('codex_reviewed_declarations')!=fingerprint)
+
+
+def remember_codex_review(root: Path, progress: dict, trust: dict, *, exit_code: int,
+                          presented_fingerprint: str | None) -> bool:
+    """Record completion of the local UI visit, never provider consent."""
+    from native_hooks import codex_review_fingerprint
+    fingerprint=codex_review_fingerprint(root)
+    if (type(exit_code) is int and exit_code==0 and fingerprint is not None
+            and fingerprint==presented_fingerprint and trust.get('status')=='trust_recorded'):
+        progress['codex_reviewed_declarations']=fingerprint
+        return True
+    progress.pop('codex_reviewed_declarations',None)
+    return False
+
+
 def open_codex_hook_review(root: Path) -> int:
     """Let native Codex own its foreground terminal until the user exits.
 
@@ -1305,14 +1325,16 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
          'Configure project hooks')
     if 'codex' in required and hooks_installed(root):
         trust=codex_trust_status(root)
-        if interactive and trust['status'] != 'trust_recorded':
+        if interactive and codex_review_needed(root,progress,trust):
             ui.section(tr(lang, 'Codex hook approval', 'Autorisation des hooks Codex'), indent=4)
             ui.note(tr(lang,
-                'Codex has four Gaston project hooks awaiting trust. They recognize registered sessions, enforce role permissions, and handle lifecycle events.',
-                'Codex attend votre autorisation pour quatre hooks Gaston. Ils reconnaissent les sessions, protègent les rôles et gèrent leur cycle de vie.'), indent=6, tone=None)
+                'Review the four Gaston project hooks in Codex, including any changes since your previous review. They recognize registered sessions, enforce role permissions, and handle lifecycle events.',
+                'Vérifiez les quatre hooks Gaston dans Codex, notamment les changements depuis votre dernière validation. Ils reconnaissent les sessions, protègent les rôles et gèrent leur cycle de vie.'), indent=6, tone=None)
+            from project_layout import runtime_script,central_mode
+            script=runtime_script('native_hooks.py') if central_mode() else root/'.agentic/native_hooks.py'
             ui.note(tr(lang,
-                'The wizard opens Codex for this one-time security decision. Check that the source is this workspace and the commands invoke .agentic/native_hooks.py codex. Approve only if they match.',
-                'L’assistant ouvre Codex pour cette validation de sécurité. Vérifiez que la source est ce projet et que les commandes appellent .agentic/native_hooks.py codex. N’approuvez que si elles correspondent.'), indent=6)
+                f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
+                f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
             ui.note(tr(lang,
                 'After reviewing the hooks, exit the native Codex chat normally. Setup resumes when Codex exits; no extra Gaston commands are needed.',
                 'Après avoir vérifié les hooks, quittez normalement le chat natif Codex. L’installation reprend à sa fermeture, sans autre commande Gaston.'), indent=6)
@@ -1321,6 +1343,11 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                      default=True, interactive=True, lang=lang):
                 # Keep the trust choice within init. Codex records its own
                 # approval; no bypass flag, writing provider trust or fake PASS.
+                from native_hooks import codex_review_fingerprint
+                presented=codex_review_fingerprint(root)
+                progress.pop('codex_reviewed_declarations',None)
+                save_progress()
+                code=None
                 try:
                     code = open_codex_hook_review(root)
                     if code:
@@ -1335,10 +1362,12 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 from session_store import Store
                 Store(root).assert_idle_for_setup()
                 trust=codex_trust_status(root)
-        if trust['status']=='trust_recorded':
+                remember_codex_review(root,progress,trust,exit_code=code,presented_fingerprint=presented)
+                save_progress()
+        if trust['status']=='trust_recorded' and not codex_review_needed(root,progress,trust):
             ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'OK',
-                      detail=tr(lang,'Provider trust decisions recorded; runtime activation unverified',
-                                'Décisions enregistrées ; activation réelle non vérifiée'))
+                      detail=tr(lang,'Prior provider decisions recorded and current declarations reviewed; current consent and runtime activation remain unverified',
+                                'Décisions antérieures enregistrées et déclarations actuelles vérifiées ; accord actuel et activation réelle non confirmés'))
         else:
             ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'WARNING',
                       detail=tr(lang,'Pending or unverified in Codex; core MCP delegation does not depend on these hooks',

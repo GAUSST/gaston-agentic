@@ -15,6 +15,35 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_codex_hook_review_checkpoint_is_not_provider_consent(self):
+        import native_hooks as hooks
+        import setup_wizard as wizard
+        import json
+        with tempfile.TemporaryDirectory(prefix='Gaston changed declarations ') as td:
+            root=Path(td).resolve()
+            path=root/'.codex/hooks.json';path.parent.mkdir()
+            path.write_text('{"hooks":{"Stop":[]}}',encoding='utf-8')
+            trust={'status':'trust_recorded','trusted_recorded':4,'expected':4}
+            progress={}
+            with patch.dict(os.environ,{'CODEX_HOME':'profile one'}):
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                first=hooks.codex_review_fingerprint(root)
+                self.assertTrue(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=first))
+                self.assertFalse(wizard.codex_review_needed(root,progress,trust))
+                path.write_text('{"hooks":{"Stop":[{"hooks":[]}]}}',encoding='utf-8')
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertFalse(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=first))
+                second=hooks.codex_review_fingerprint(root)
+                self.assertFalse(wizard.remember_codex_review(root,progress,trust,exit_code=130,presented_fingerprint=second))
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertTrue(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=second))
+                self.assertFalse(wizard.codex_review_needed(root,progress,trust))
+                with patch.dict(os.environ,{'CODEX_HOME':'profile two'}):
+                    self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertTrue(wizard.codex_review_needed(root,progress,{'status':'needs_provider_review'}))
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')),{'hooks':{'Stop':[{'hooks':[]}]}})
+                self.assertFalse((root/'profile one').exists())
+
     def test_codex_trust_reads_exact_managed_positions_and_custom_profile(self):
         import json
         import native_hooks as hooks
