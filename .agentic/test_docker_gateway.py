@@ -17,11 +17,74 @@ import network_isolation
 import verification_mcp as vm
 
 class GatewayPolicyTests(unittest.TestCase):
+    def test_api_stream_idle_budget_covers_full_browser_worker_budget(self):
+        from web_acceptance import MAX_BROWSER_TIMEOUT_SECONDS
+        self.assertGreaterEqual(dg.API_STREAM_IDLE_SECONDS,MAX_BROWSER_TIMEOUT_SECONDS+300)
+        left,right=socket.socketpair()
+        try:
+            with patch.object(dg.select,'select',return_value=([],[],[])) as select:
+                dg.pipe(left,right,idle_timeout=dg.API_STREAM_IDLE_SECONDS)
+                self.assertEqual(select.call_args.args[-1],dg.API_STREAM_IDLE_SECONDS)
+                dg.pipe(left,right)
+                self.assertEqual(select.call_args.args[-1],120)
+        finally:
+            left.close();right.close()
+
+    def test_only_declared_readonly_fixture_mounts_become_owned_volumes(self):
+        source='/example/project/fixture';target='/app/fixture'
+        fixtures={(source,target):'owned-volume'}
+        for request in ({'Binds':[source+':'+target+':ro']},
+                        {'Mounts':[{'Type':'bind','Source':source,'Target':target,'ReadOnly':True}]}):
+            body,_=dg.sanitized_create({'HostConfig':request},'net','cached','token',fixtures=fixtures)
+            self.assertNotIn('Binds',body['HostConfig'])
+            self.assertEqual(body['HostConfig']['Mounts'],[{'Type':'volume','Source':'owned-volume','Target':target,
+                                                          'ReadOnly':True,'VolumeOptions':{'NoCopy':True}}])
+        for request in ({'Binds':[source+':'+target+':rw']},{'Binds':['/etc:'+target+':ro']},
+                        {'Binds':[source+':/other:ro']},{'Mounts':[{'Type':'volume','Source':'host-volume','Target':target,'ReadOnly':True}]},
+                        {'Mounts':[{'Type':'bind','Source':source,'Target':target,'ReadOnly':True,'BindOptions':{'Propagation':'shared'}}]}):
+            with self.subTest(request=request),self.assertRaises(dg.Denied):
+                dg.sanitized_create({'HostConfig':request},'net','cached','token',fixtures=fixtures)
+
+    @unittest.skipUnless(sys.platform=='linux','Linux no-follow snapshot')
+    def test_declared_fixture_snapshot_rejects_symlink_hardlink_and_private_files(self):
+        import io,tarfile
+        with tempfile.TemporaryDirectory(prefix='Gaston fixture ') as tmp:
+            root=Path(tmp);folder=root/'fixture';folder.mkdir()
+            (folder/'data.txt').write_text('fixture data')
+            (root/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'folders':[{'source':'fixture','target':'/app/fixture'}]}))
+            specs=dg.requested_fixtures(root,'.','backend')
+            self.assertEqual(len(specs),1)
+            with tarfile.open(fileobj=io.BytesIO(specs[0][2]),mode='r:') as archive:
+                self.assertEqual(archive.getnames(),['data.txt'])
+                self.assertEqual(archive.extractfile('data.txt').read(),b'fixture data')
+            outside=root/'outside';outside.write_text('private')
+            for kind in ('symlink','hardlink','private'):
+                path=folder/('credentials.json' if kind=='private' else 'linked')
+                if kind=='symlink':path.symlink_to(outside)
+                elif kind=='hardlink':os.link(outside,path)
+                else:path.write_text('private')
+                with self.subTest(kind=kind),self.assertRaises(dg.Denied):
+                    dg.requested_fixtures(root,'.','backend')
+                path.unlink()
+
+    def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'relay').mkdir()
+            for host,url in (('8.8.8.8','http://127.0.0.1:8080'),
+                             ('127.0.0.1','http://127.0.0.1:8080'),
+                             ('172.18.0.2','http://192.0.2.1:8080'),
+                             ('172.18.0.2','http://127.0.0.1:8080/other'),
+                             ('172.18.0.2','http://user@127.0.0.1:8080')):
+                with self.subTest(host=host,url=url),self.assertRaises(dg.GatewayError):
+                    with dg.reverse_backend(tmp,host,url):
+                        self.fail('Unauthorized relay was started')
+            self.assertFalse((Path(tmp)/'relay/backend.sock').exists())
+
     def test_create_reconstructs_host_config_and_does_not_publish_host_ports(self):
         cfg={'Image':'postgres:16','Env':['POSTGRES_PASSWORD=test'],
              'HostConfig':{'NetworkMode':'default','PortBindings':{'5432/tcp':[{'HostPort':''}]}}}
         body,ports=dg.sanitized_create(cfg,'owned-network','sha256:cached','unique')
-        self.assertEqual(ports,[('5432/tcp',5432)])
+        self.assertEqual(ports,[('5432/tcp',5432,None)])
         self.assertEqual(body['HostConfig']['NetworkMode'],'owned-network')
         self.assertNotIn('PortBindings',body['HostConfig'])
         self.assertEqual(body['Labels'][dg.LABEL],'unique')
@@ -30,6 +93,65 @@ class GatewayPolicyTests(unittest.TestCase):
                          {'Devices':[{'PathOnHost':'/dev/kvm'}]},{'PidMode':'host'},{'PublishAllPorts':True}):
             with self.subTest(override=override),self.assertRaises(dg.Denied):
                 dg.sanitized_create({**cfg,'HostConfig':{**cfg['HostConfig'],**override}},'net','image','token')
+    def test_fixed_virtual_port_never_becomes_real_host_binding(self):
+        port=str(dg.FIRST_VIRTUAL_PORT+17)
+        cfg={'Image':'cached','HostConfig':{'PortBindings':{'8000/tcp':[{'HostIp':dg.HOST,'HostPort':port}]}}}
+        clean, mappings=dg.sanitized_create(cfg,'private-network','cached','token')
+        self.assertNotIn('PortBindings',clean['HostConfig'])
+        self.assertEqual(mappings,[('8000/tcp',8000,int(port))])
+        for ip,value in (('127.0.0.1',port),('0.0.0.0',port),('',port),('192.0.2.1',port),(dg.HOST,'80'),(dg.HOST,'32048'),(dg.HOST,'0'),('192.0.2.1','0')):
+            with self.subTest(ip=ip,port=value), self.assertRaises(dg.Denied):
+                dg.sanitized_create({'HostConfig':{'PortBindings':{'8000/tcp':[{'HostIp':ip,'HostPort':value}]}}},'net','cached','token')
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp);broker.network_id='net'
+            broker.ready.update(range(dg.FIRST_VIRTUAL_PORT,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS))
+            with patch.object(broker,'cached_image',return_value='cached'), patch.object(broker,'call',return_value={'Id':'a'*64}) as call:
+                mixed={'Image':'cached','HostConfig':{'PortBindings':{
+                    '8000/tcp':[{'HostPort':''}],
+                    '8001/tcp':[{'HostIp':dg.HOST,'HostPort':str(dg.FIRST_VIRTUAL_PORT)}]}}}
+                broker.create(mixed)
+                self.assertEqual(broker.containers['a'*64],{'8000/tcp':dg.FIRST_VIRTUAL_PORT+1,'8001/tcp':dg.FIRST_VIRTUAL_PORT})
+                with self.assertRaisesRegex(dg.Denied,'already allocated'):
+                    broker.create(mixed)
+                call.assert_called_once()
+                self.assertNotIn('PortBindings',call.call_args.args[2]['HostConfig'])
+
+    def test_docker_cli_defaults_are_discarded_not_forwarded(self):
+        cfg = {'Image': 'python:3.12-alpine',
+               'HostConfig': {'ConsoleSize': [0, 0], 'LogConfig': {'Type': '', 'Config': {}},
+                              'MemorySwappiness': -1, 'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0},
+                              'NetworkMode': 'bridge'},
+               'NetworkingConfig': {'EndpointsConfig': {'bridge': {
+                   'IPAMConfig': {'IPv4Address': '', 'IPv6Address': '', 'LinkLocalIPs': None},
+                   'Links': None, 'Aliases': [], 'MacAddress': '',
+                   'DriverOpts': {}, 'GwPriority': 0, 'NetworkID': '', 'EndpointID': '',
+                   'Gateway': '', 'IPAddress': '', 'IPPrefixLen': 0, 'IPv6Gateway': '',
+                   'GlobalIPv6Address': '', 'GlobalIPv6PrefixLen': 0, 'DNSNames': None}}}}
+        body, ports = dg.sanitized_create(cfg, 'owned', 'cached', 'token')
+        self.assertEqual(ports, [])
+        self.assertNotIn('NetworkingConfig', body)
+        self.assertEqual(body['HostConfig']['NetworkMode'], 'owned')
+        for name in ('ConsoleSize', 'LogConfig', 'MemorySwappiness', 'RestartPolicy'):
+            self.assertNotIn(name, body['HostConfig'])
+        for field, value in (
+            ('ConsoleSize', [0, 1]), ('ConsoleSize', [False, False]),
+            ('LogConfig', {'Type': 'syslog'}), ('LogConfig', {'Config': {'address': 'remote'}}),
+            ('MemorySwappiness', 0), ('MemorySwappiness', -1.0),
+            ('RestartPolicy', {'Name': 'always'}), ('RestartPolicy', {'Name': 'no', 'MaximumRetryCount': 1}),
+            ('NetworkMode', 'host'), ('Binds', ['/tmp:/data']), ('Mounts', [{'Source': '/tmp'}]),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(dg.Denied):
+                dg.sanitized_create({**cfg, 'HostConfig': {**cfg['HostConfig'], field: value}}, 'owned', 'cached', 'token')
+        for endpoints in (
+            {'custom': {}}, {'host': {}}, {'bridge': {}, 'default': {}},
+            {'bridge': {'IPAddress': '192.0.2.1'}},
+            {'bridge': {'IPAMConfig': {'IPv4Address': '192.0.2.1'}}},
+            {'bridge': {'Aliases': ['custom']}}, {'bridge': {'DriverOpts': {'custom': 'value'}}},
+            {'bridge': {'GwPriority': 1}}, {'bridge': {'UnknownField': ''}},
+        ):
+            with self.subTest(endpoints=endpoints), self.assertRaises(dg.Denied):
+                dg.sanitized_create({**cfg, 'NetworkingConfig': {'EndpointsConfig': endpoints}}, 'owned', 'cached', 'token')
+
     def test_exec_metadata_is_scoped_and_not_forwarded(self):
         cid='a'*64
         body=dg.sanitized_exec({'containerId':cid,'Cmd':['pg_isready'],'AttachStdout':True},cid)
@@ -84,7 +206,7 @@ class GatewayPolicyTests(unittest.TestCase):
         with patch.dict(os.environ,{'DOCKER_HOST':'tcp://remote.invalid:2376'}):
             with self.assertRaises(dg.GatewayError):dg.local_socket()
     def test_ordinary_isolation_never_contacts_docker(self):
-        with patch.object(dg,'session') as session,patch.object(network_isolation,'_run_worker',return_value={'status':'pass'}):
+        with patch.object(network_isolation.sys,'platform','linux'), patch.object(dg,'session') as session,patch.object(network_isolation,'_run_worker',return_value={'status':'pass'}):
             with tempfile.TemporaryDirectory() as tmp:
                 self.assertEqual(network_isolation.run_worker('backend',tmp,'backend',options={},timeout=5)['status'],'pass')
             session.assert_not_called()
@@ -92,6 +214,75 @@ class GatewayPolicyTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Docker hosted CI fixture')
 class RealDockerTests(unittest.TestCase):
+    def test_container_hosted_webserver_and_responsive_browser_without_host_network(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        with tempfile.TemporaryDirectory(prefix='Gaston hosted ') as tmp, socket.socket() as host:
+            root=Path(tmp).resolve();front=root/'web';front.mkdir()
+            (front/'node_modules').symlink_to(modules,target_is_directory=True)
+            (front/'package.json').write_text('{"dependencies":{"react":"1"}}')
+            (front/'e2e').mkdir()
+            fixture=front/'fixture';fixture.mkdir()
+            html=b'<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Hosted fixture</h1><p id="wide">desktop</p><p id="narrow">mobile</p>'
+            (fixture/'index.html').write_bytes(html)
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'folders':[{'source':'fixture','target':'/app/fixture'}]}))
+            # Bind the same port on the actual host. The isolated webServer
+            # must reach its own relay, not this socket or any published port.
+            for port in range(dg.FIRST_VIRTUAL_PORT+100,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS):
+                try:host.bind((dg.HOST,port));break
+                except OSError:continue
+            else:self.fail('No host fixture port available')
+            host.listen()
+            url=f'http://{dg.HOST}:{port}'
+            server_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+try:
+    Path('/app/fixture/forbidden.txt').write_text('must not write')
+except OSError:pass
+else:raise RuntimeError('fixture volume is writable')
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type','text/html')
+        self.end_headers()
+        self.wfile.write(Path('/app/fixture/index.html').read_bytes())
+HTTPServer(('0.0.0.0',8000),Handler).serve_forever()
+"""
+            launcher=front/'launch.py'
+            launcher.write_text(
+                'import subprocess\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-v',str(fixture)+':/app/fixture:ro','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n',encoding='utf-8')
+            compile(launcher.read_bytes(), str(launcher), 'exec')
+            import shlex
+            command=shlex.join([sys.executable,str(launcher)])
+            (front/'playwright.config.ts').write_text(
+                'export default '+json.dumps({'testDir':'./e2e','workers':1,'webServer':{'command':command,'url':url,'timeout':45000,'reuseExistingServer':False}})+';',encoding='utf-8')
+            (front/'e2e/hosted.spec.ts').write_text("""
+import {test,expect} from '@playwright/test';
+test('hosted desktop and mobile layouts', async ({page}) => {
+    await page.setViewportSize({width:1280,height:800});
+    await page.goto(URL);
+    await expect(page.getByRole('heading',{name:'Hosted fixture'})).toBeVisible();
+    await expect(page.locator('#wide')).toBeVisible();
+    await expect(page.locator('#narrow')).toBeHidden();
+    await page.setViewportSize({width:390,height:844});
+    await expect(page.locator('#narrow')).toBeVisible();
+    await expect(page.locator('#wide')).toBeHidden();
+});
+""".replace('URL',json.dumps(url)),encoding='utf-8')
+            result=network_isolation.run_worker('web_browser',root,'web',options={'visible':False,'timeout_seconds':120},timeout=180,allow_docker=True)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertTrue(result['network_enforced'])
+            self.assertFalse(result['network_allowed'])
+            self.assertEqual(result['docker_cleanup'],'complete')
+            self.assertEqual(result['lifecycle'],'playwright_webServer')
+            self.assertEqual(result['docker_fixture_count'],1)
+            self.assertEqual((fixture/'index.html').read_bytes(),html)
+            self.assertFalse((fixture/'forbidden.txt').exists())
+            host.settimeout(.25)
+            with self.assertRaises(socket.timeout):host.accept()
+
     def test_backend_api_browser_use_real_cached_db_and_smtp_without_egress(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         psql='/usr/lib/postgresql/16/bin/psql'
@@ -158,6 +349,10 @@ else:raise AssertionError('direct egress allowed')
 probe=api('POST','/containers/create',{'Image':'python:3.12-alpine','Cmd':['python','-c',PROBE]},201)['Id']
 api('POST','/containers/'+probe+'/start',expected=204)
 assert api('POST','/containers/'+probe+'/wait')['StatusCode']==0
+# Exercise real Docker CLI serialization, not just hand-built API bodies.
+cli=subprocess.check_output(['docker','run','-d','--pull=never','python:3.12-alpine','python','-c',PROBE],text=True,timeout=30).strip()
+assert subprocess.check_output(['docker','wait',cli],text=True,timeout=30).strip()=='0'
+subprocess.run(['docker','rm',cli],check=True,stdout=subprocess.DEVNULL,timeout=30)
 db=create('postgres:16-alpine',5432,['POSTGRES_PASSWORD=fixture','POSTGRES_DB=fixture'])
 mail=create('axllent/mailpit:v1.24.0',1025,[])
 env=dict(os.environ,PGHOST='127.0.0.2',PGPORT=str(db),PGUSER='postgres',PGPASSWORD='fixture',PGDATABASE='fixture',PGCONNECT_TIMEOUT='2')
@@ -193,12 +388,24 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             front=root/'admin';front.mkdir();(front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
             (front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
-            (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend"}')
+            (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend","container_backend":true}')
             (front/'e2e/db.spec.ts').write_text('''
 import {test,expect} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
 test('database and SMTP backed page', async ({page}) => {
     await page.goto(process.env.PLAYWRIGHT_BASE_URL + '/health');
     await expect(page.locator('body')).toContainText('"rows": 1');
+    const api=process.env.GASTON_CONTAINER_API_BASE_URL;
+    expect(api).toBeTruthy();
+    const code='import sys,urllib.request; print(urllib.request.urlopen(sys.argv[1]+"/health",timeout=5).read().decode())';
+    const cid=execFileSync('docker',['run','-d','--pull=never','python:3.12-alpine','python','-c',code,api],{encoding:'utf8',timeout:30000}).trim();
+    try {
+        expect(execFileSync('docker',['wait',cid],{encoding:'utf8',timeout:30000}).trim()).toBe('0');
+        const body=JSON.parse(execFileSync('docker',['logs',cid],{encoding:'utf8',timeout:30000}));
+        expect(body).toEqual({rows:1,email:true});
+    } finally {
+        execFileSync('docker',['rm','-f',cid],{timeout:30000});
+    }
 });
 ''')
             with patch.dict(os.environ,{'JAVA_HOME':str(jdk.parent),'GASTON_ENGINE_MODE':'legacy'}):
@@ -301,19 +508,36 @@ class UnixProxyTests(unittest.TestCase):
                 thread=threading.Thread(target=dg.unix_proxy,args=(path,),
                                         kwargs={'stop_event':stop},daemon=True)
                 thread.start()
-                deadline=time.monotonic()+5
-                while time.monotonic()<deadline and not path.is_socket():
-                    time.sleep(.02)
-                self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
-                self.assertEqual(path.stat().st_mode & 0o777,0o600)
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.connect(str(path));client.sendall(b'ping')
-                    remote,_=upstream.accept()
-                    self.assertEqual(remote.recv(4),b'ping')
-                    remote.sendall(b'pong')
-                    self.assertEqual(client.recv(4),b'pong')
-                    remote.close()
-                stop.set();thread.join(2)
+                try:
+                    deadline=time.monotonic()+5
+                    while time.monotonic()<deadline and not path.is_socket():
+                        self.assertTrue(thread.is_alive(),'proxy exited before binding')
+                        time.sleep(.02)
+                    self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
+                    # Check permissions as soon as bind exposes the pathname.
+                    self.assertEqual(path.stat().st_mode & 0o777,0o600)
+                    upstream.settimeout(5)
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(5)
+                        # bind creates the pathname before listen completes.
+                        # Require a real connection, not merely a socket file.
+                        while True:
+                            try:
+                                client.connect(str(path))
+                                break
+                            except ConnectionRefusedError:
+                                self.assertTrue(thread.is_alive(),'proxy exited before listening')
+                                if time.monotonic()>=deadline:raise
+                                time.sleep(.02)
+                        client.sendall(b'ping')
+                        remote,_=upstream.accept()
+                        with remote:
+                            remote.settimeout(5)
+                            self.assertEqual(remote.recv(4),b'ping')
+                            remote.sendall(b'pong')
+                            self.assertEqual(client.recv(4),b'pong')
+                finally:
+                    stop.set();thread.join(2)
                 self.assertFalse(thread.is_alive())
                 self.assertFalse(path.exists())
 

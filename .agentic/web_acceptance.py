@@ -12,14 +12,17 @@ from urllib.parse import urlparse
 
 import workspace_checks
 
+MAX_BROWSER_TIMEOUT_SECONDS = 3600
 
-def _environment(*, allow_docker=False):
+
+def _environment(*, allow_docker=False, isolated_display_name=None):
     allowed = {'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE',
                'TMPDIR','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH',
                'USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES',
                'PLAYWRIGHT_BROWSERS_PATH'}
     env = {k:v for k,v in os.environ.items() if k in allowed}
     env.update(CI='true', GSETTINGS_BACKEND='memory', GASTON_E2E='true')
+    if isolated_display_name is not None:env['DISPLAY']=isolated_display_name
     if allow_docker:
         # Never inherit the host's Docker endpoint. Only the scoped in-namespace
         # gateway is forwarded to the Playwright webServer and its descendants.
@@ -104,10 +107,11 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None):
     root = Path(root).resolve()
     try:
-        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:raise ValueError('Invalid browser timeout')
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
+            raise ValueError(f'Browser timeout must be between 1 and {MAX_BROWSER_TIMEOUT_SECONDS} seconds')
         for label,value in (('test filter',test_filter),('Playwright project',browser_project)):
             if value is not None and (not isinstance(value,str) or not value.strip() or len(value)>1000 or value.startswith('-') or any(ord(c)<32 for c in value)):
                 raise ValueError('Invalid '+label)
@@ -122,19 +126,25 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         backend = _backend_for(root, folder)
         descriptor=folder/'gaston-web-e2e.json'
         split=False
+        container_backend_enabled=False
         if descriptor.is_file():
             data=json.loads(descriptor.read_text(encoding='utf-8'))
             split=data.get('frontend')=='playwright_webServer'
+            container_backend_enabled=data.get('container_backend',False)
+            if type(container_backend_enabled) is not bool:
+                raise ValueError('container_backend must be a boolean')
+            if container_backend_enabled and (not backend or not allow_docker or container_backend is None):
+                raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
-        if split and (not backend or not re.search(r'\bwebServer\s*:',source)):
+        if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
             raise ValueError('Split app requires managed backend and project-owned Playwright webServer config')
-        if visible and os.name!='nt' and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')) and __import__('platform').system()!='Darwin':
-            raise ValueError('Visible Chromium requires a graphical desktop; use headless if unavailable')
+        if visible and __import__('sys').platform=='linux' and not (isinstance(isolated_display_name,str) and re.fullmatch(r':[0-9]{1,5}',isolated_display_name)):
+            raise ValueError('Visible Chromium requires the private isolated display; use headless if unavailable')
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
     def run(url=None):
-        env = _environment(allow_docker=allow_docker)
+        env = _environment(allow_docker=allow_docker,isolated_display_name=isolated_display_name if visible else None)
         if url:
             env['AGENTIC_TEST_API_BASE_URL']=url
             if split:
@@ -146,12 +156,21 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         if visible:argv.append('--headed')
         if browser_project is not None:argv.extend(['--project',browser_project])
         if test_filter is not None:argv.append(test_filter)
-        result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+        try:
+            if url and container_backend_enabled:
+                with container_backend(url) as container_url:
+                    env['GASTON_CONTAINER_API_BASE_URL']=container_url
+                    result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+            else:
+                result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+        except (OSError,ValueError,RuntimeError) as exc:
+            return {'status':'blocked','project':project,'reason':str(exc),'backend_url':url}
         return {'status':'pass' if result.get('exit_code')==0 else 'blocked' if result.get('exit_code') is None else 'fail',
-                'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url}
+                'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url,
+                **({'container_backend_url':env['GASTON_CONTAINER_API_BASE_URL']} if 'GASTON_CONTAINER_API_BASE_URL' in env else {})}
     # Prefer Playwright's own lifecycle for a self-contained test config.
     # Config and tests are trusted project code, not arbitrary remote URLs.
-    if re.search(r'\bwebServer\s*:', source) and backend is None:
+    if re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""", source) and backend is None:
         result = run()
         return {**result,'lifecycle':'playwright_webServer'}
     if backend is not None:

@@ -342,16 +342,19 @@ class _WindowsVerificationJob:
         if not self.kernel.AssignProcessToJobObject(self.handle, int(proc._handle)):
             raise self.ctypes.WinError(self.ctypes.get_last_error())
 
+    def active_processes(self):
+        info = self.accounting()
+        if not self.kernel.QueryInformationJobObject(
+                self.handle, 1, self.ctypes.byref(info), self.ctypes.sizeof(info), None):
+            raise self.ctypes.WinError(self.ctypes.get_last_error())
+        return info.ActiveProcesses
+
     def stop(self):
         if not self.kernel.TerminateJobObject(self.handle, 1):
             raise self.ctypes.WinError(self.ctypes.get_last_error())
         deadline = time.monotonic() + 5
         while True:
-            info = self.accounting()
-            if not self.kernel.QueryInformationJobObject(
-                    self.handle, 1, self.ctypes.byref(info), self.ctypes.sizeof(info), None):
-                raise self.ctypes.WinError(self.ctypes.get_last_error())
-            if not info.ActiveProcesses:
+            if not self.active_processes():
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError('Owned Windows verification processes did not terminate')

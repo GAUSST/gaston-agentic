@@ -52,9 +52,37 @@ class SplitBrowserTests(unittest.TestCase):
             with self.subTest(tool=name):
                 schema=tools[name]['inputSchema']
                 self.assertIn('timeout_seconds',schema['properties'])
-                self.assertEqual(schema['properties']['timeout_seconds']['maximum'],1200)
+                self.assertEqual(schema['properties']['timeout_seconds']['maximum'],
+                                 1200 if name=='run_backend_tests' else 3600)
                 self.assertIn('default 600',tools[name]['description'])
                 self.assertIn('allow_docker',schema['properties'])
+
+    def test_long_browser_budget_reaches_executor_and_is_bounded(self):
+        calls=[]
+        def execute(argv, **kwargs):
+            calls.append(kwargs)
+            return {'exit_code':0}
+        def launcher(root, project, *, browser_check):
+            return browser_check('http://127.0.0.1:18080')
+        with patch.object(web.shutil,'which',return_value='node'):
+            for budget in (600,1200,2400,3600):
+                result=web.run_browser(self.root,'admin',execute=execute,managed_run=launcher,timeout_seconds=budget)
+                self.assertEqual(result['status'],'pass',result)
+                self.assertEqual(calls[-1]['timeout'],budget)
+            for budget in (0,3601,True):
+                result=web.run_browser(self.root,'admin',execute=execute,managed_run=launcher,timeout_seconds=budget)
+                self.assertEqual(result['status'],'blocked',result)
+        self.assertEqual(len(calls),4)
+
+    def test_public_browser_budget_reaches_isolated_worker(self):
+        with patch.object(vm,'ROOT',self.root), patch('network_isolation.run_worker',return_value={'status':'pass'}) as worker:
+            result=vm.run_project_web_tests('admin',timeout_seconds=3600)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertEqual(worker.call_args.kwargs['options']['timeout_seconds'],3600)
+            self.assertEqual(worker.call_args.kwargs['timeout'],3900)
+            result=vm.run_project_web_tests('admin',timeout_seconds=3601)
+            self.assertEqual(result['status'],'blocked',result)
+            worker.assert_called_once()
 
     def test_separate_frontend_and_api_urls(self):
         calls=[]

@@ -1,5 +1,18 @@
 # Publishing and updating Gaston
 
+## v1.9.4
+
+- Restore terminal modes after Codex hook review and wait for normal provider exit; report the precise incomplete setup or role-model condition. Inspect read-only trust records from the selected `CODEX_HOME`, including Python 3.10, and match only the exact installed Gaston hook positions. Recorded decisions do not prove current hash validity or runtime activation.
+- Normalize only harmless Docker CLI defaults, and support fixed readiness ports scoped to the isolated worker without publishing real host ports.
+- Recognize quoted and unquoted Playwright webServer configuration properties; exercise Docker-hosted desktop and mobile layouts with an isolated fixture.
+- Reuse the pinned Maven wrapper and project dependency cache for native Maven tests without online fallback. Recognize native Windows JDK executables and macOS installed JDK bundles; launch managed Windows Maven shims through the existing argument-safe native launcher and own their descendants in a private kill-on-close job. This launcher correction does not grant or establish offline network isolation.
+- Allow longer browser suites up to 3600 seconds on both standalone and task-linked checks, preserving the 600-second default and 1200-second backend limit. Keep scoped Docker API streams alive for the bounded browser worker budget; ordinary fixture TCP idle limits remain unchanged.
+- Relay the ready managed backend to owned Docker containers on the same private isolated bridge via `GASTON_CONTAINER_API_BASE_URL`, without host port publication or arbitrary target selection.
+- Support explicitly declared read-only fixture folder snapshots in owned disposable Docker volumes, without forwarding host bind mounts. Live writable sharing remains unsupported.
+- Support observation of headed Linux browser verification through a private Xvfb and one-way raw-pixel host viewer, without forwarding host display sockets or input.
+- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. A hosted macOS Seatbelt capability probe distinguishes host-port filtering from private worker ownership; it does not enable a new offline worker or establish native parity.
+- Reopen native Codex review when the local hook declarations or provider profile change, including version-pinned hook refreshes. Persist only completion of the review UI visit, never provider consent or trust hashes.
+
 ## v1.9.3
 
 - Mount a PID-namespace-matched procfs for every isolated Linux worker so process discovery and the JVM Attach API use namespace-consistent PIDs, including the native PostgreSQL worker path.

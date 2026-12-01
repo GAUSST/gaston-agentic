@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import textwrap
+from contextlib import contextmanager
 
 CODES = {'blue': '94', 'green': '32', 'amber': '33', 'red': '31',
          'muted': '90', 'bold': '1'}
@@ -80,3 +81,62 @@ def row(label: str, value: str, *, state: str = '', width: int = 11,
     if value:
         shown += ('  ' if state else '  ') + str(value)
     print(' ' * indent + shown)
+
+
+
+def _terminal_mode_restorer(fd):
+    """Capture actual host modes, not guessed terminal defaults."""
+    if os.name != 'nt':
+        import termios
+        saved = termios.tcgetattr(fd)
+        return lambda: termios.tcsetattr(fd, termios.TCSANOW, saved)
+
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetConsoleMode.restype = wintypes.BOOL
+    kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.SetConsoleMode.restype = wintypes.BOOL
+    handle = msvcrt.get_osfhandle(fd)
+    mode = wintypes.DWORD()
+    if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+        # Redirected streams and emulated terminals have no native console
+        # mode to snapshot. The provider's normal shutdown remains essential.
+        return None
+
+    def restore():
+        if not kernel.SetConsoleMode(handle, mode):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return restore
+
+
+@contextmanager
+def preserve_terminal_modes():
+    """Restore the caller's actual TTY/console modes after a native UI."""
+    restorers = []
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if not getattr(stream, 'isatty', lambda: False)():
+            continue
+        try:
+            fd = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            continue
+        restore = _terminal_mode_restorer(fd)
+        if restore is not None:
+            restorers.append(restore)
+    sys.stdout.flush()
+    try:
+        yield
+    finally:
+        errors = []
+        for restore in reversed(restorers):
+            try:
+                restore()
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            # Do not continue setup and claim readiness if we cannot restore
+            # the console. Preserve the existing progress for another init.
+            raise RuntimeError('Native terminal modes could not be restored; reopen the terminal and run dev init.') from errors[0]
