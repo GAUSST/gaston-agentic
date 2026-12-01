@@ -299,7 +299,7 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
             local = _local_runtime_directory(root)
             with docker_gateway.session(directory_parent=local) as broker:
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
-                                     docker_directory=str(broker.directory))
+                                     docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 images=sorted(broker.image_ids)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete'}
@@ -337,7 +337,7 @@ def _no_directory():
     return nullcontext(None)
 
 
-def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None):
+def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):
     root = Path(root).resolve()
     try:
         with _workspace_stage(root) as workspace_stage:
@@ -350,7 +350,7 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
                                 and Path(p) not in private_proxy_paths]
             payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
                                   'database': database, 'database_directory': directory,
-                                  'docker_directory': docker_directory, 'workspace_stage': workspace_stage,
+                                  'docker_directory': docker_directory, 'docker_backend_host': docker_backend_host, 'workspace_stage': workspace_stage,
                                   'host_socket_paths': host_sockets})
             argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
                                      '--worker', operation, payload], preserve_uid=database is not None)
@@ -420,7 +420,9 @@ def _worker(operation, payload):
             raise offline_postgres.FixtureUnavailable('PostgreSQL descriptor changed during verification')
         with offline_postgres.fixture(database, request.get('database_directory')) as (database_env, evidence):
             result = _execute_worker(operation, root, project, options, database_env,
-                                     allow_docker=bool(request.get('docker_directory')))
+                                     allow_docker=bool(request.get('docker_directory')),
+                                     docker_directory=request.get('docker_directory'),
+                                     docker_backend_host=request.get('docker_backend_host'))
         if evidence is not None:
             result['database_fixture'] = evidence
     except (offline_postgres.FixtureUnavailable, OSError, ValueError, TypeError) as exc:
@@ -430,7 +432,7 @@ def _worker(operation, payload):
     print(json.dumps(result, ensure_ascii=True))
 
 
-def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False):
+def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False, docker_directory=None, docker_backend_host=None):
     if operation == 'backend':
         import backend_runner
         result = backend_runner._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
@@ -455,8 +457,13 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
             return result
         def managed_run(*args, **kwargs):
             return managed_backend._run(*args, **kwargs, database_env=database_env, scoped_docker=allow_docker)
+        container_backend=None
+        if allow_docker and docker_directory and docker_backend_host:
+            import docker_gateway
+            container_backend=lambda url: docker_gateway.reverse_backend(docker_directory,docker_backend_host,url)
         result = web_acceptance.run_browser(root, project, execute=execute,
-                                            managed_run=managed_run, allow_docker=allow_docker, **options)
+                                            managed_run=managed_run, allow_docker=allow_docker,
+                                            container_backend=container_backend, **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
     return result
