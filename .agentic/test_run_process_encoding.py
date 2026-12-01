@@ -1,4 +1,6 @@
 """Regression tests for UTF-8 subprocess output and resilient stream readers."""
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -34,7 +36,7 @@ class RunProcessEncodingTests(unittest.TestCase):
             return result, log
 
     def test_codex_usage_limit_diagnostics_do_not_echo_provider_payload(self):
-        message = "You've hit your usage limit. Retry at 03:48; private marker"
+        message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 3:48 AM. private marker"
         events = [
             {"type": "error", "message": message},
             {"type": "turn.failed", "error": {"message": message}},
@@ -42,11 +44,22 @@ class RunProcessEncodingTests(unittest.TestCase):
         for event in events:
             with self.subTest(event_type=event["type"]):
                 line = json.dumps(event)
-                self.assertTrue(eng.codex_usage_limit_in_output(line))
+                details = eng.codex_usage_limit_in_output(line)
+                self.assertEqual(details, {"retry_hint": "3:48 AM"})
                 summary = eng.format_stream_line(line, ai=True)
                 self.assertIn("provider usage limit reached", summary)
+                self.assertIn("3:48 AM", summary)
                 self.assertNotIn("private marker", summary)
-                self.assertNotIn("03:48", summary)
+                self.assertNotIn("https://", summary)
+                path = Path("bootstrap-codex-reviewer.json")
+                failure = eng.codex_usage_limit_failure(
+                    details, session_role="reviewer", session_preserved=True,
+                    path=path, log=path.with_suffix(".log"))
+                for expected in ("Engineering Lead", "3:48 AM", "Existing session preserved.",
+                                 "https://chatgpt.com/settings/usage", "Run dev again",
+                                 "bootstrap-codex-reviewer.log", "no timezone inferred"):
+                    self.assertIn(expected, failure)
+                self.assertNotIn("private marker", failure)
 
     def test_codex_quota_diagnostics_ignore_other_events_and_malformed_data(self):
         events = [
@@ -58,7 +71,7 @@ class RunProcessEncodingTests(unittest.TestCase):
             None, [],
         ]
         stdout = "not JSON\n" + "\n".join(json.dumps(event) for event in events)
-        self.assertFalse(eng.codex_usage_limit_in_output(stdout))
+        self.assertIsNone(eng.codex_usage_limit_in_output(stdout))
         self.assertEqual(eng.format_stream_line(json.dumps(events[2]), ai=True),
                          "agent reported an error; inspect the log")
 
@@ -72,11 +85,22 @@ class RunProcessEncodingTests(unittest.TestCase):
             {"type": "turn.failed", "error": {"message": "You've hit your usage limit."}},
         ]
         payload = "\n".join(json.dumps(event) for event in events) + "\n"
-        result, log = self._run_ai_child(
-            "import sys; sys.stdout.write(" + repr(payload) + "); sys.exit(1)")
+        terminal = io.StringIO()
+        with redirect_stdout(terminal):
+            result, log = self._run_ai_child(
+                "import sys; sys.stdout.write(" + repr(payload) + "); sys.exit(1)")
+        self.assertEqual(terminal.getvalue().count("provider usage limit reached"), 1)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(eng.extract_codex_thread(result.stdout), thread_id)
-        self.assertTrue(eng.codex_usage_limit_in_output(result.stdout))
+        self.assertEqual(eng.codex_usage_limit_in_output(result.stdout), {"retry_hint": None})
+        failure = eng.codex_usage_limit_failure(
+            {"retry_hint": None}, session_role="builder", session_preserved=False,
+            path=Path("review.json"), log=Path("review-attempt.log"))
+        self.assertIn("Builder", failure)
+        self.assertIn("did not report a recognizable retry time", failure)
+        self.assertIn("No registered session created", failure)
+        self.assertIn("review-attempt.log", failure)
+        self.assertNotIn("Run dev again", failure)
         self.assertIn("[features].multi_agent is deprecated", log)
         self.assertIn("You've hit your usage limit.", log)
 

@@ -301,27 +301,51 @@ def run_dir(task_id: str) -> Path:
     return RUNS / task_id
 
 
-def codex_usage_limit_event(event) -> bool:
-    """Recognize provider quota failures without printing provider payloads."""
+def codex_usage_limit_details(event):
+    """Extract only actionable, display-safe facts from provider errors."""
     if not isinstance(event, dict) or event.get('type') not in ('error', 'turn.failed'):
-        return False
+        return None
     error = event.get('error')
-    message = event.get('message')
-    nested = error.get('message') if isinstance(error, dict) else None
-    return any(isinstance(value, str) and re.search(
+    messages = (event.get('message'), error.get('message') if isinstance(error, dict) else None)
+    quota_messages = [value for value in messages if isinstance(value, str) and re.search(
         r'usage limit|usage_limit_reached|insufficient_quota|quota exceeded|out of credits',
-        value, re.I) for value in (message, nested))
+        value, re.I)]
+    if not quota_messages:
+        return None
+    from recovery_consent import retry_hint
+    retry = next((hint for value in quota_messages if (hint := retry_hint(value))), None)
+    return {'retry_hint': retry}
 
 
-def codex_usage_limit_in_output(stdout: str) -> bool:
+def codex_usage_limit_in_output(stdout: str):
+    details = None
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if codex_usage_limit_event(event):
-            return True
-    return False
+        quota = codex_usage_limit_details(event)
+        if quota is not None and (details is None or quota['retry_hint']):
+            details = quota
+    return details
+
+
+def codex_usage_limit_failure(details, *, session_role, session_preserved, path, log):
+    role_label = 'Engineering Lead' if session_role == 'reviewer' else 'Builder'
+    message = [f'Codex ({role_label}): provider usage limit reached.']
+    if details['retry_hint']:
+        message.append(f"Provider-reported retry time: {details['retry_hint']} (as reported; no timezone inferred).")
+    else:
+        message.append('Provider did not report a recognizable retry time.')
+    message.append('Existing session preserved.' if session_preserved else
+                   'No registered session created by this failed attempt.')
+    message.append('Check Codex usage: https://chatgpt.com/settings/usage')
+    if path.stem in ('bootstrap-codex-reviewer', 'bootstrap-codex-builder'):
+        message.append('Run dev again after access is restored; no need to rerun setup.')
+    else:
+        message.append('Retry the interrupted operation after access is restored.')
+    message.append(f'Full provider log: {log}')
+    return '\n'.join(message)
 
 
 def format_stream_line(line: str, *, ai: bool):
@@ -342,8 +366,9 @@ def format_stream_line(line: str, *, ai: bool):
         if kind == 'turn.completed':
             usage = event.get('usage') or {}
             return 'agent turn complete' + (f" (output tokens: {usage.get('output_tokens')})" if usage.get('output_tokens') is not None else '')
-        if codex_usage_limit_event(event):
-            return 'provider usage limit reached; retry after access is restored (see log for details)'
+        quota = codex_usage_limit_details(event)
+        if quota is not None:
+            return 'provider usage limit reached' + (f"; provider-reported retry time: {quota['retry_hint']}" if quota['retry_hint'] else '')
         if kind in ('turn.failed', 'error'): return 'agent reported an error; inspect the log'
     except (ValueError, TypeError, AttributeError):
         pass
@@ -408,6 +433,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         threading.Thread(target=reader, args=(p.stderr,'err'), daemon=True).start()
         stdout_lines, stderr_lines = [], []
         reader_errors = []
+        quota_summaries = set()
         last_progress = started
         ended = set()
         tty = bool(getattr(sys.stdout, 'isatty', lambda: False)())
@@ -451,6 +477,11 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                     log.write(('[stderr] ' if kind=='err' else '') + line)
                     log.flush()
                     summary = format_stream_line(line, ai=ai)
+                    if ai and summary and summary.startswith('provider usage limit reached'):
+                        if summary in quota_summaries:
+                            summary = None
+                        else:
+                            quota_summaries.add(summary)
                     if summary:
                         clear_spinner()
                         print('    '+summary, flush=True)
@@ -851,8 +882,10 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             fail('Codex resumed a DIFFERENT session. Refusing to rebind; inspect CLI version and logs.')
         if result.returncode:
             if SESSIONS.get('codex',session_role): SESSIONS.mark('codex', 'attention',role=session_role)
-            if codex_usage_limit_in_output(result.stdout):
-                fail(f'Codex {role} stopped: provider usage limit reached. Retry after access is restored. Session was not silently replaced; inspect {log}')
+            quota = codex_usage_limit_in_output(result.stdout)
+            if quota is not None:
+                fail(codex_usage_limit_failure(quota, session_role=session_role,
+                     session_preserved=bool(SESSIONS.get('codex',session_role)), path=path, log=log))
             fail(f'Codex {role} failed. Session was not silently replaced; inspect {log}')
         if not SESSIONS.get('codex',session_role):
             fail('Codex produced no thread.started ID; cannot guarantee persistent reuse. Inspect CLI JSON log, then bind explicitly.')
