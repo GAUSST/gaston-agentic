@@ -256,7 +256,9 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 """
             (project/'fixture.py').write_text(script,encoding='utf-8')
             result=managed_backend._run(root,'backend',startup_timeout=20,suite_timeout=20)
-            self.assertEqual(result['status'],'pass',result)
+            diagnostic=result.get('startup_diagnostic_log') or result.get('log_path')
+            evidence=(root/diagnostic).read_text(encoding='utf-8',errors='replace')[-4000:] if diagnostic else ''
+            self.assertEqual(result['status'],'pass',(result,evidence,(project/'fixture-port.txt').exists()))
             self.assertEqual(result['api_test_counts'],{'passed':1,'total':1})
             self.assertEqual(result['process_cleanup'],'complete')
             self.assertIn('not OS-network-isolated',result['network_scope'])
@@ -289,7 +291,7 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             def launch(argv,**kwargs):
                 calls.append(argv);return Proc(),None
             results=[
-                subprocess.CompletedProcess(['curl'],0,stdout='200',stderr=''),
+                subprocess.CompletedProcess(['curl'],0,stdout='200\r\n',stderr=''),
                 subprocess.CompletedProcess(['api_checks.py'],0,stdout='API assertions passed',stderr=''),
             ]
             with patch.object(managed_backend,'project_state',side_effect=lambda root:state),\
