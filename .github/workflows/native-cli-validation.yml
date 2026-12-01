@@ -108,10 +108,14 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund vite@6 @playwright/test@1.51.1
           node "$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js" install --with-deps chromium
+          if ! command -v Xvfb >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffplay >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth ffmpeg
+          fi
       - name: Real Vite and Chromium integration
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         run: |
-          GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_central_visual_web.py' -v
+          GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic xvfb-run -a python -m unittest discover -s .agentic -p 'test_central_visual_web.py' -v
       - name: Real isolated PostgreSQL backend, API and browser fixture
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash

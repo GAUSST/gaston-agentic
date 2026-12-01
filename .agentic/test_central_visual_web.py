@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,3 +40,30 @@ class VisualWebTests(unittest.TestCase):
             self.assertEqual(struct.unpack('>II',data[16:24]),(row['width'],900))
         import urllib.request
         with self.assertRaises(OSError):urllib.request.urlopen(result['frontend_url'],timeout=2)
+
+    @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual visible isolated browser integration')
+    def test_real_headed_browser_uses_private_display_and_pixel_viewer(self):
+        import network_isolation,shlex
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        (self.app/'node_modules').symlink_to(modules,target_is_directory=True)
+        (self.app/'e2e').mkdir()
+        (self.app/'index.html').write_text('<h1>Visible isolated fixture</h1>')
+        command=shlex.join([sys.executable,'-m','http.server','4173','--bind','127.0.0.1'])
+        (self.app/'playwright.config.ts').write_text('export default '+json.dumps({
+            'testDir':'./e2e','workers':1,'webServer':{'command':command,'url':'http://127.0.0.1:4173','reuseExistingServer':False}
+        })+';')
+        (self.app/'e2e/visible.spec.ts').write_text("""
+import {test,expect} from '@playwright/test';
+test('actual headed Chromium', async ({page}) => {
+    expect(process.env.DISPLAY).toMatch(/^:[0-9]+$/);
+    await page.goto('http://127.0.0.1:4173');
+    await expect(page.getByRole('heading',{name:'Visible isolated fixture'})).toBeVisible();
+});
+""")
+        result=network_isolation.run_worker('web_browser',self.root,'admin',options={'visible':True,'timeout_seconds':60},timeout=120)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertTrue(result['network_enforced'])
+        self.assertTrue(result['visible'])
+        self.assertEqual(result['visible_display']['mode'],'private_xvfb_raw_pixels')
+        self.assertGreater(result['visible_display']['frames'],0)
+        self.assertEqual(result['visible_display']['cleanup'],'complete')
