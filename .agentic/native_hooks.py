@@ -456,6 +456,17 @@ def command_line():
                 print(json.dumps({'hookSpecificOutput':{
                     'hookEventName':'SessionStart',
                     'additionalContext':continuity.startup_context(ROOT)+'\n'+__import__('token_intelligence').checkpoint_context(ROOT,args.provider,event['session_id'])+'\n'+__import__('efficiency_runtime').bound_plan_context(ROOT,args.provider,event['session_id'])}}))
+            # Refresh the missing-instructions rule for already enrolled Codex
+            # sessions, whose previous bootstrap prompt may predate this rule.
+            # Unregistered hook-review and unrelated sessions receive nothing.
+            if (args.provider=='codex' and central_mode() and
+                    event.get('hook_event_name')=='SessionStart' and result=='registered' and
+                    event.get('source','startup') in ('startup','resume','compact') and
+                    registered_role(args.provider,event) in ('reviewer','builder')):
+                from context_brief import PROJECT_INSTRUCTION_GUIDANCE
+                print(json.dumps({'hookSpecificOutput':{
+                    'hookEventName':'SessionStart',
+                    'additionalContext':PROJECT_INSTRUCTION_GUIDANCE}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'
                     and registered_role(args.provider,event)=='reviewer'
                     and os.environ.get('GASTON_SESSION_LEASE')):
