@@ -1,5 +1,13 @@
 # Publishing and updating Gaston
 
+## v1.9.4
+
+- Restore terminal modes after Codex hook review and wait for normal provider exit; report the precise incomplete setup or role-model condition.
+- Normalize only harmless Docker CLI defaults, and support fixed readiness ports scoped to the isolated worker without publishing real host ports.
+- Recognize quoted and unquoted Playwright webServer configuration properties; exercise Docker-hosted desktop and mobile layouts with an isolated fixture.
+- Reuse the pinned Maven wrapper and project dependency cache for native Maven tests without online fallback.
+- Preserve the existing Linux isolation checks and keep unsupported native Windows/macOS offline verification fail-closed. Native offline parity, arbitrary shared folders, reverse service connectivity and visible-browser support are not established by these changes.
+
 ## v1.9.3
 
 - Mount a PID-namespace-matched procfs for every isolated Linux worker so process discovery and the JVM Attach API use namespace-consistent PIDs, including the native PostgreSQL worker path.
