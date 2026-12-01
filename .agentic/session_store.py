@@ -344,9 +344,19 @@ def _codex_service_kind(executable, argv, *, root, tty_nr):
     args = args[2:]
     if args[:1] == ['--analytics-default-enabled']:
         args.pop(0)
-    while len(args)>=2 and args[0]=='-c' and re.fullmatch(r'features\.[A-Za-z0-9_]+=(?:true|false)',args[1]):
-        args = args[2:]
-    return 'codex-app-server' if not args else None
+    # The installed 0.172.0 managed daemon appends this internal marker.
+    # Accept it once, only for the validated detached packaged Unix server.
+    # Keep the earlier marker-free form and known feature overrides supported.
+    managed_marker = False
+    while args:
+        if args[0]=='--managed-daemon' and not managed_marker:
+            managed_marker=True
+            args=args[1:]
+        elif len(args)>=2 and args[0]=='-c' and re.fullmatch(r'features\.[A-Za-z0-9_]+=(?:true|false)',args[1]):
+            args=args[2:]
+        else:
+            return None
+    return 'codex-app-server'
 
 
 def _linux_codex_service(entry, argv, root):
