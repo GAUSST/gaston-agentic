@@ -136,6 +136,33 @@ class CentralInstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             self.assertFalse((project / '.agentic').exists())
             self.assertEqual(app.read_text(), 'user owned')
+            # Execute the shipped engine, not the source checkout, after the
+            # temporary installation source has been removed.
+            native_python=base/'bootstrap'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+            script=(
+                'import json; from gaston_engine import eng; '
+                'task={"goal":"Inspect fixture"}; '
+                'context=eng.ensure_local_context().read_text(encoding="utf8"); '
+                'assert not eng.CFG_FILE.exists(); '
+                'prompts=[eng.codex_bootstrap_prompt("reviewer"),'
+                'eng.lead_runtime_brief(),eng.builder_runtime_brief(),context]; '
+                # An adapter alone is not configured for provider planning.
+                # Write an isolated, credential-free configuration fixture.
+                'eng.CFG_FILE.write_text(json.dumps({"policy_files":[]}),encoding="utf8"); '
+                'prompts.extend([eng.planning_prompt(task),eng.build_prompt(task,{})]); '
+                'print(json.dumps(prompts))')
+            isolated={**env,'GASTON_ENGINE_MODE':'central','GASTON_ENGINE_PROJECT':str(project)}
+            output=subprocess.run([str(native_python),'-I','-c',script],cwd=project,env=isolated,
+                                  text=True,capture_output=True,timeout=30)
+            self.assertEqual(output.returncode,0,output.stdout+output.stderr)
+            prompts=json.loads(output.stdout.splitlines()[-1])
+            for prompt in prompts:
+                self.assertNotRegex(prompt.lower(),r'\b(?:agents?|claude)\.md\b')
+                self.assertIn('not a blocker',prompt)
+            self.assertTrue((project/'.gaston/local/PROJECT_CONTEXT.md').is_file())
+            self.assertFalse((project/'.agentic').exists())
+            for document in ('AGENTS.md','CLAUDE.md'):
+                self.assertFalse((project/document).exists())
 
 
 if __name__ == '__main__':

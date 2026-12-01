@@ -447,28 +447,23 @@ def command_line():
         event = json.loads(raw)
         if isinstance(event, dict):
             result=receive(args.provider, event)
-            # Claude emits SessionStart also after native compaction. Reinject
-            # a bounded, verified project fact; do not rely on compacted prose.
-            if (args.provider=='claude' and event.get('hook_event_name')=='SessionStart' and
-                    result=='registered' and event.get('source','startup') in ('startup','resume','compact') and
-                    registered_role(args.provider,event)=='reviewer'):
-                import project_continuity as continuity
-                print(json.dumps({'hookSpecificOutput':{
-                    'hookEventName':'SessionStart',
-                    'additionalContext':continuity.startup_context(ROOT)+'\n'+__import__('token_intelligence').checkpoint_context(ROOT,args.provider,event['session_id'])+'\n'+__import__('efficiency_runtime').bound_plan_context(ROOT,args.provider,event['session_id'])}}))
-            # Refresh the missing-instructions rule for already enrolled Codex
-            # sessions, whose previous bootstrap prompt may predate this rule.
-            # Unregistered hook-review and unrelated sessions receive nothing.
-            if (args.provider=='codex' and central_mode() and
-                    event.get('hook_event_name')=='SessionStart' and result=='registered' and
-                    event.get('source','startup') in ('startup','resume','compact') and
-                    registered_role(args.provider,event) in ('reviewer','builder')):
-                from context_brief import PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE
-                guidance=PROJECT_INSTRUCTION_GUIDANCE
-                if registered_role(args.provider,event)=='reviewer':guidance+=' '+LEAD_TOOL_GUIDANCE
-                print(json.dumps({'hookSpecificOutput':{
-                    'hookEventName':'SessionStart',
-                    'additionalContext':guidance}}))
+            # Refresh registered sessions on both providers. Claude also
+            # retains its existing bounded approved continuity facts. Never
+            # inject these instructions into unregistered or review-only hooks.
+            if (event.get('hook_event_name')=='SessionStart' and result=='registered'
+                    and event.get('source','startup') in ('startup','resume','compact')):
+                role=registered_role(args.provider,event)
+                if role in ('reviewer','builder') and (central_mode() or
+                        (args.provider=='claude' and role=='reviewer')):
+                    from context_brief import PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE
+                    guidance=PROJECT_INSTRUCTION_GUIDANCE
+                    if role=='reviewer':
+                        guidance+=' '+LEAD_TOOL_GUIDANCE
+                        if args.provider=='claude':
+                            import project_continuity as continuity
+                            guidance+='\n'+continuity.startup_context(ROOT)+'\n'+__import__('token_intelligence').checkpoint_context(ROOT,args.provider,event['session_id'])+'\n'+__import__('efficiency_runtime').bound_plan_context(ROOT,args.provider,event['session_id'])
+                    print(json.dumps({'hookSpecificOutput':{
+                        'hookEventName':'SessionStart','additionalContext':guidance}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'
                     and registered_role(args.provider,event)=='reviewer'
                     and os.environ.get('GASTON_SESSION_LEASE')):
