@@ -319,6 +319,22 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.assertTrue(log.is_file())
             self.assertIn('API assertions passed',log.read_text(encoding='utf8'))
 
+    def test_managed_application_lifetime_tracks_only_owned_descendants(self):
+        from unittest.mock import Mock
+        proc=Mock()
+        job=Mock()
+        proc.poll.return_value=None
+        self.assertTrue(managed_backend._application_running(proc,job))
+        proc.poll.return_value=0
+        job.active_processes.return_value=1
+        self.assertTrue(managed_backend._application_running(proc,job))
+        self.assertFalse(managed_backend._application_running(proc,None))
+        job.active_processes.return_value=0
+        self.assertFalse(managed_backend._application_running(proc,job))
+        proc.poll.return_value=1
+        job.active_processes.return_value=2
+        self.assertFalse(managed_backend._application_running(proc,job))
+
     def test_managed_api_online_run_requires_explicit_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
