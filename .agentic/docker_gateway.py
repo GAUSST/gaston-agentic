@@ -177,10 +177,12 @@ def sanitized_create(data,network,image,token):
         if not isinstance(bindings,list) or len(bindings)!=1 or not isinstance(bindings[0],dict):
             raise Denied('One binding per test TCP port required')
         binding=bindings[0]
-        if set(binding)-{'HostIp','HostPort'} or binding.get('HostIp') not in (None,'','0.0.0.0','127.0.0.1','::'):
-            raise Denied('Non-local port binding forbidden')
+        if set(binding)-{'HostIp','HostPort'}:
+            raise Denied('Unsupported test port binding fields')
         requested=binding.get('HostPort')
         if requested in (None,'','0',0):
+            if binding.get('HostIp') not in (None,'','0.0.0.0','127.0.0.1','::'):
+                raise Denied('Non-local port binding forbidden')
             mappings.append((key,int(match[1]),None))
         else:
             # A known readiness URL is needed for a container-hosted webServer.

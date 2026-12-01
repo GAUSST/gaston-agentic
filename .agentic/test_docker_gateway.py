@@ -36,7 +36,7 @@ class GatewayPolicyTests(unittest.TestCase):
         clean, mappings=dg.sanitized_create(cfg,'private-network','cached','token')
         self.assertNotIn('PortBindings',clean['HostConfig'])
         self.assertEqual(mappings,[('8000/tcp',8000,int(port))])
-        for ip,value in (('127.0.0.1',port),('0.0.0.0',port),('',port),(dg.HOST,'80'),(dg.HOST,'32048')):
+        for ip,value in (('127.0.0.1',port),('0.0.0.0',port),('',port),('192.0.2.1',port),(dg.HOST,'80'),(dg.HOST,'32048'),(dg.HOST,'0'),('192.0.2.1','0')):
             with self.subTest(ip=ip,port=value), self.assertRaises(dg.Denied):
                 dg.sanitized_create({'HostConfig':{'PortBindings':{'8000/tcp':[{'HostIp':ip,'HostPort':value}]}}},'net','cached','token')
         with tempfile.TemporaryDirectory() as tmp:

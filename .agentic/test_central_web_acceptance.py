@@ -69,6 +69,18 @@ class WebAcceptanceTests(unittest.TestCase):
         self.assertEqual(result['lifecycle'],'playwright_webServer')
         self.assertNotIn('PLAYWRIGHT_BASE_URL',self.calls[0][1]['env'])
 
+    def test_quoted_webserver_property_uses_native_lifecycle(self):
+        for key in ('"webServer"', "'webServer'"):
+            with self.subTest(key=key):
+                self.calls.clear()
+                (self.legacy/'playwright.config.ts').write_text(
+                    'export default { '+key+': { command: "npm run dev", url: "http://127.0.0.1:4173" } };')
+                with patch.object(web.shutil,'which',return_value='node'):
+                    result=web.run_browser(self.root,'kapitale-backend/web-e2e',execute=self.execute)
+                self.assertEqual(result['status'],'pass',result)
+                self.assertEqual(result['lifecycle'],'playwright_webServer')
+                self.assertEqual(len(self.calls),1)
+
     def test_nested_backend_launch_supplies_fresh_url_only_to_child(self):
         backend=self.legacy.parent
         (backend/'pom.xml').write_text('<project/>')

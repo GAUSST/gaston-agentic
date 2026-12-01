@@ -127,7 +127,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             split=data.get('frontend')=='playwright_webServer'
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
-        if split and (not backend or not re.search(r'\bwebServer\s*:',source)):
+        if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
             raise ValueError('Split app requires managed backend and project-owned Playwright webServer config')
         if visible and os.name!='nt' and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')) and __import__('platform').system()!='Darwin':
             raise ValueError('Visible Chromium requires a graphical desktop; use headless if unavailable')
@@ -151,7 +151,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
                 'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url}
     # Prefer Playwright's own lifecycle for a self-contained test config.
     # Config and tests are trusted project code, not arbitrary remote URLs.
-    if re.search(r'\bwebServer\s*:', source) and backend is None:
+    if re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""", source) and backend is None:
         result = run()
         return {**result,'lifecycle':'playwright_webServer'}
     if backend is not None:
