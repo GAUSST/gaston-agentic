@@ -30,6 +30,19 @@ class GatewayPolicyTests(unittest.TestCase):
         finally:
             left.close();right.close()
 
+    def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'relay').mkdir()
+            for host,url in (('8.8.8.8','http://127.0.0.1:8080'),
+                             ('127.0.0.1','http://127.0.0.1:8080'),
+                             ('172.18.0.2','http://192.0.2.1:8080'),
+                             ('172.18.0.2','http://127.0.0.1:8080/other'),
+                             ('172.18.0.2','http://user@127.0.0.1:8080')):
+                with self.subTest(host=host,url=url),self.assertRaises(dg.GatewayError):
+                    with dg.reverse_backend(tmp,host,url):
+                        self.fail('Unauthorized relay was started')
+            self.assertFalse((Path(tmp)/'relay/backend.sock').exists())
+
     def test_create_reconstructs_host_config_and_does_not_publish_host_ports(self):
         cfg={'Image':'postgres:16','Env':['POSTGRES_PASSWORD=test'],
              'HostConfig':{'NetworkMode':'default','PortBindings':{'5432/tcp':[{'HostPort':''}]}}}
@@ -329,9 +342,21 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend"}')
             (front/'e2e/db.spec.ts').write_text('''
 import {test,expect} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
 test('database and SMTP backed page', async ({page}) => {
     await page.goto(process.env.PLAYWRIGHT_BASE_URL + '/health');
     await expect(page.locator('body')).toContainText('"rows": 1');
+    const api=process.env.GASTON_CONTAINER_API_BASE_URL;
+    expect(api).toBeTruthy();
+    const code='import sys,urllib.request; print(urllib.request.urlopen(sys.argv[1]+"/health",timeout=5).read().decode())';
+    const cid=execFileSync('docker',['run','-d','--pull=never','python:3.12-alpine','python','-c',code,api],{encoding:'utf8',timeout:30000}).trim();
+    try {
+        expect(execFileSync('docker',['wait',cid],{encoding:'utf8',timeout:30000}).trim()).toBe('0');
+        const body=JSON.parse(execFileSync('docker',['logs',cid],{encoding:'utf8',timeout:30000}));
+        expect(body).toEqual({rows:1,email:true});
+    } finally {
+        execFileSync('docker',['rm','-f',cid],{timeout:30000});
+    }
 });
 ''')
             with patch.dict(os.environ,{'JAVA_HOME':str(jdk.parent),'GASTON_ENGINE_MODE':'legacy'}):

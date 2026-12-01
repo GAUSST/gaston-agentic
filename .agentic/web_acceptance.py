@@ -106,7 +106,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None):
     root = Path(root).resolve()
     try:
         if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
@@ -149,9 +149,18 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         if visible:argv.append('--headed')
         if browser_project is not None:argv.extend(['--project',browser_project])
         if test_filter is not None:argv.append(test_filter)
-        result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+        try:
+            if url and allow_docker and container_backend is not None:
+                with container_backend(url) as container_url:
+                    env['GASTON_CONTAINER_API_BASE_URL']=container_url
+                    result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+            else:
+                result = execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
+        except (OSError,ValueError,RuntimeError) as exc:
+            return {'status':'blocked','project':project,'reason':str(exc),'backend_url':url}
         return {'status':'pass' if result.get('exit_code')==0 else 'blocked' if result.get('exit_code') is None else 'fail',
-                'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url}
+                'project':project,'evidence':result,'visible':visible,'frontend_url':env.get('PLAYWRIGHT_BASE_URL'),'backend_url':url,
+                **({'container_backend_url':env['GASTON_CONTAINER_API_BASE_URL']} if 'GASTON_CONTAINER_API_BASE_URL' in env else {})}
     # Prefer Playwright's own lifecycle for a self-contained test config.
     # Config and tests are trusted project code, not arbitrary remote URLs.
     if re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""", source) and backend is None:

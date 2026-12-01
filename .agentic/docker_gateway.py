@@ -34,6 +34,7 @@ FIRST_VIRTUAL_PORT=30000
 # Docker wait/log streams may be silent for the full bounded browser run.
 # The worker's overall deadline and owned-container cleanup still apply.
 API_STREAM_IDLE_SECONDS=4200
+CONTAINER_BACKEND_PORT=18080
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -222,7 +223,7 @@ def sanitized_exec(data,cid):
     return result
 
 SIDECAR=r'''
-import socket,socketserver,select,os
+import socket,socketserver,select,os,threading
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.sendall(b'GASTON-DOCKER-GATEWAY-1\n')
@@ -245,9 +246,29 @@ class Handler(socketserver.BaseRequestHandler):
         except OSError:pass
 class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads=True
-with Server('/relay/sidecar.sock',Handler) as server:
-    os.chmod('/relay/sidecar.sock',0o600)
-    server.serve_forever()
+class ReverseHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
+                remote.settimeout(5)
+                remote.connect('/relay/backend.sock')
+                remote.settimeout(None)
+                while True:
+                    ready,_,_=select.select([self.request,remote],[],[],120)
+                    if not ready:return
+                    for src in ready:
+                        data=src.recv(65536)
+                        if not data:return
+                        (remote if src is self.request else self.request).sendall(data)
+        except OSError:pass
+class ReverseServer(socketserver.ThreadingTCPServer):
+    daemon_threads=True
+    allow_reuse_address=True
+with ReverseServer(('0.0.0.0',18080),ReverseHandler) as reverse:
+    threading.Thread(target=reverse.serve_forever,daemon=True).start()
+    with Server('/relay/sidecar.sock',Handler) as server:
+        os.chmod('/relay/sidecar.sock',0o600)
+        server.serve_forever()
 '''
 
 def greeting(sock):
@@ -285,7 +306,7 @@ class Broker:
     def __init__(self,docker,directory):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
         self.network='gaston-offline-'+self.token;self.network_id=None
-        self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.execs={}
+        self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.backend_host=None;self.execs={}
         self.lock=threading.RLock();self.servers=[]
         self.image_ids=set();self.closing=False
     def call(self,method,path,body=None,*,ok=(200,201,204),timeout=30):
@@ -327,6 +348,14 @@ class Broker:
                            'ReadonlyRootfs':True,'CapDrop':['ALL'],'SecurityOpt':['no-new-privileges'],
                            'DNS':['127.0.0.1']}})
         self.sidecar=sidecar['Id'];self.call('POST','/containers/'+self.sidecar+'/start')
+        relay_state=self.call('GET','/containers/'+self.sidecar+'/json')
+        networks=relay_state.get('NetworkSettings',{}).get('Networks',{})
+        if len(networks)!=1 or not relay_state.get('State',{}).get('Running'):
+            raise GatewayError('Disposable relay is not running on its private network')
+        endpoint=next(iter(networks.values()))
+        if endpoint.get('NetworkID')!=self.network_id:
+            raise GatewayError('Disposable relay is not attached to its private network')
+        self.backend_host=str(_private_relay_address(endpoint.get('IPAddress')))
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             if (relaydir/'sidecar.sock').is_socket():break
@@ -522,6 +551,52 @@ class PortHandler(socketserver.BaseRequestHandler):
                 greeting(remote)
                 remote.sendall(f'{host} {port}\n'.encode());pipe(self.request,remote)
         except (OSError,GatewayError,ValueError):return
+
+def _private_relay_address(host):
+    try:
+        address=ipaddress.IPv4Address(host)
+    except (ValueError,TypeError) as exc:
+        raise GatewayError('Invalid private Docker relay address') from exc
+    if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast:
+        raise GatewayError('Docker relay requires a private bridge address')
+    return address
+
+
+@contextmanager
+def reverse_backend(directory, host, url):
+    """Bridge only the ready worker-loopback HTTP service to owned containers."""
+    address=_private_relay_address(host)
+    parsed_url=urlsplit(url)
+    if (parsed_url.scheme!='http' or parsed_url.hostname!='127.0.0.1' or
+            parsed_url.username is not None or parsed_url.password is not None or
+            parsed_url.path not in ('','/') or parsed_url.query or parsed_url.fragment or
+            not parsed_url.port or not 1<=parsed_url.port<=65535):
+        raise GatewayError('Container backend relay requires an explicit worker loopback HTTP port')
+    target=('127.0.0.1',parsed_url.port)
+    relay_dir=Path(directory)/'relay'
+    if not relay_dir.is_dir() or relay_dir.is_symlink():
+        raise GatewayError('Private Docker relay directory unavailable')
+    path=relay_dir/'backend.sock'
+    if os.path.lexists(path):
+        raise GatewayError('Private backend relay socket already exists')
+    class Forward(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                with socket.create_connection(target,timeout=5) as remote:
+                    pipe(self.request,remote)
+            except OSError:pass
+    previous_umask=os.umask(0o177)
+    try:
+        server=UnixServer(str(path),Forward)
+    finally:
+        os.umask(previous_umask)
+    try:
+        background(server)
+        yield f'http://{address}:{CONTAINER_BACKEND_PORT}'
+    finally:
+        server.shutdown();server.server_close()
+        path.unlink(missing_ok=True)
+
 
 @contextmanager
 def session(directory_parent=None):
