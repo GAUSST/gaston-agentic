@@ -21,7 +21,7 @@ class GatewayPolicyTests(unittest.TestCase):
         cfg={'Image':'postgres:16','Env':['POSTGRES_PASSWORD=test'],
              'HostConfig':{'NetworkMode':'default','PortBindings':{'5432/tcp':[{'HostPort':''}]}}}
         body,ports=dg.sanitized_create(cfg,'owned-network','sha256:cached','unique')
-        self.assertEqual(ports,[('5432/tcp',5432)])
+        self.assertEqual(ports,[('5432/tcp',5432,None)])
         self.assertEqual(body['HostConfig']['NetworkMode'],'owned-network')
         self.assertNotIn('PortBindings',body['HostConfig'])
         self.assertEqual(body['Labels'][dg.LABEL],'unique')
@@ -30,6 +30,29 @@ class GatewayPolicyTests(unittest.TestCase):
                          {'Devices':[{'PathOnHost':'/dev/kvm'}]},{'PidMode':'host'},{'PublishAllPorts':True}):
             with self.subTest(override=override),self.assertRaises(dg.Denied):
                 dg.sanitized_create({**cfg,'HostConfig':{**cfg['HostConfig'],**override}},'net','image','token')
+    def test_fixed_virtual_port_never_becomes_real_host_binding(self):
+        port=str(dg.FIRST_VIRTUAL_PORT+17)
+        cfg={'Image':'cached','HostConfig':{'PortBindings':{'8000/tcp':[{'HostIp':dg.HOST,'HostPort':port}]}}}
+        clean, mappings=dg.sanitized_create(cfg,'private-network','cached','token')
+        self.assertNotIn('PortBindings',clean['HostConfig'])
+        self.assertEqual(mappings,[('8000/tcp',8000,int(port))])
+        for ip,value in (('127.0.0.1',port),('0.0.0.0',port),('',port),(dg.HOST,'80'),(dg.HOST,'32048')):
+            with self.subTest(ip=ip,port=value), self.assertRaises(dg.Denied):
+                dg.sanitized_create({'HostConfig':{'PortBindings':{'8000/tcp':[{'HostIp':ip,'HostPort':value}]}}},'net','cached','token')
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp);broker.network_id='net'
+            broker.ready.update(range(dg.FIRST_VIRTUAL_PORT,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS))
+            with patch.object(broker,'cached_image',return_value='cached'), patch.object(broker,'call',return_value={'Id':'a'*64}) as call:
+                mixed={'Image':'cached','HostConfig':{'PortBindings':{
+                    '8000/tcp':[{'HostPort':''}],
+                    '8001/tcp':[{'HostIp':dg.HOST,'HostPort':str(dg.FIRST_VIRTUAL_PORT)}]}}}
+                broker.create(mixed)
+                self.assertEqual(broker.containers['a'*64],{'8000/tcp':dg.FIRST_VIRTUAL_PORT+1,'8001/tcp':dg.FIRST_VIRTUAL_PORT})
+                with self.assertRaisesRegex(dg.Denied,'already allocated'):
+                    broker.create(mixed)
+                call.assert_called_once()
+                self.assertNotIn('PortBindings',call.call_args.args[2]['HostConfig'])
+
     def test_docker_cli_defaults_are_discarded_not_forwarded(self):
         cfg = {'Image': 'python:3.12-alpine',
                'HostConfig': {'ConsoleSize': [0, 0], 'LogConfig': {'Type': '', 'Config': {}},
@@ -128,6 +151,62 @@ class GatewayPolicyTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Docker hosted CI fixture')
 class RealDockerTests(unittest.TestCase):
+    def test_container_hosted_webserver_and_responsive_browser_without_host_network(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        with tempfile.TemporaryDirectory(prefix='Gaston hosted ') as tmp, socket.socket() as host:
+            root=Path(tmp).resolve();front=root/'web';front.mkdir()
+            (front/'node_modules').symlink_to(modules,target_is_directory=True)
+            (front/'package.json').write_text('{"dependencies":{"react":"1"}}')
+            (front/'e2e').mkdir()
+            # Bind the same port on the actual host. The isolated webServer
+            # must reach its own relay, not this socket or any published port.
+            for port in range(dg.FIRST_VIRTUAL_PORT+100,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS):
+                try:host.bind((dg.HOST,port));break
+                except OSError:continue
+            else:self.fail('No host fixture port available')
+            host.listen()
+            url=f'http://{dg.HOST}:{port}'
+            server_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type','text/html')
+        self.end_headers()
+        self.wfile.write(b'<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Hosted fixture</h1><p id="wide">desktop</p><p id="narrow">mobile</p>')
+HTTPServer(('0.0.0.0',8000),Handler).serve_forever()
+"""
+            launcher=front/'launch.py'
+            launcher.write_text(
+                'import subprocess\\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\\n',encoding='utf-8')
+            import shlex
+            command=shlex.join([sys.executable,str(launcher)])
+            (front/'playwright.config.ts').write_text(
+                'export default '+json.dumps({'testDir':'./e2e','workers':1,'webServer':{'command':command,'url':url,'timeout':45000,'reuseExistingServer':False}})+';',encoding='utf-8')
+            (front/'e2e/hosted.spec.ts').write_text("""
+import {test,expect} from '@playwright/test';
+test('hosted desktop and mobile layouts', async ({page}) => {
+    await page.setViewportSize({width:1280,height:800});
+    await page.goto(URL);
+    await expect(page.getByRole('heading',{name:'Hosted fixture'})).toBeVisible();
+    await expect(page.locator('#wide')).toBeVisible();
+    await expect(page.locator('#narrow')).toBeHidden();
+    await page.setViewportSize({width:390,height:844});
+    await expect(page.locator('#narrow')).toBeVisible();
+    await expect(page.locator('#wide')).toBeHidden();
+});
+""".replace('URL',json.dumps(url)),encoding='utf-8')
+            result=network_isolation.run_worker('web_browser',root,'web',options={'visible':False,'timeout_seconds':120},timeout=180,allow_docker=True)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertTrue(result['network_enforced'])
+            self.assertFalse(result['network_allowed'])
+            self.assertEqual(result['docker_cleanup'],'complete')
+            self.assertEqual(result['lifecycle'],'playwright_webServer')
+            host.settimeout(.25)
+            with self.assertRaises(socket.timeout):host.accept()
+
     def test_backend_api_browser_use_real_cached_db_and_smtp_without_egress(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         psql='/usr/lib/postgresql/16/bin/psql'

@@ -30,6 +30,7 @@ LABEL='io.gaston.offline-run'
 MAX_BODY=4*1024*1024
 MAX_RESPONSE=32*1024*1024
 MAX_PORTS=2048
+FIRST_VIRTUAL_PORT=30000
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -164,7 +165,7 @@ def sanitized_create(data,network,image,token):
     if unsupported:
         raise Denied('Unsupported host configuration fields: '+', '.join(sorted(unsupported)))
     if hc.get('NetworkMode') not in (None,'','default','bridge') or hc.get('PublishAllPorts'):
-        raise Denied('Only explicit random TCP test ports on the private network are supported')
+        raise Denied('Only explicit TCP test ports on the private network are supported')
     if not _default_networking(data.get('NetworkingConfig')):
         raise Denied('Custom Docker networks are not supported')
     ports=hc.get('PortBindings') or {}
@@ -178,8 +179,18 @@ def sanitized_create(data,network,image,token):
         binding=bindings[0]
         if set(binding)-{'HostIp','HostPort'} or binding.get('HostIp') not in (None,'','0.0.0.0','127.0.0.1','::'):
             raise Denied('Non-local port binding forbidden')
-        if binding.get('HostPort') not in (None,'','0',0):raise Denied('Fixed host ports unsupported')
-        mappings.append((key,int(match[1])))
+        requested=binding.get('HostPort')
+        if requested in (None,'','0',0):
+            mappings.append((key,int(match[1]),None))
+        else:
+            # A known readiness URL is needed for a container-hosted webServer.
+            # Fixed ports are only names in the private worker namespace;
+            # the real Docker daemon never receives a host port binding.
+            if (binding.get('HostIp') != HOST or not isinstance(requested,str)
+                    or not re.fullmatch(r'[0-9]{5}',requested)
+                    or not FIRST_VIRTUAL_PORT <= int(requested) < FIRST_VIRTUAL_PORT+MAX_PORTS):
+                raise Denied('Fixed test ports require the scoped gateway address and virtual port range')
+            mappings.append((key,int(match[1]),int(requested)))
     labels=data.get('Labels') or {}
     if not isinstance(labels,dict):raise Denied('Invalid labels')
     result={k:v for k,v in data.items() if k in allowed-{'HostConfig','NetworkingConfig','Image','Labels'} and v is not None}
@@ -270,7 +281,7 @@ class Broker:
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
         self.network='gaston-offline-'+self.token;self.network_id=None
         self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.execs={}
-        self.lock=threading.RLock();self.servers=[];self.next_port=30000
+        self.lock=threading.RLock();self.servers=[]
         self.image_ids=set();self.closing=False
     def call(self,method,path,body=None,*,ok=(200,201,204),timeout=30):
         status,_,raw=request(self.docker,method,path,body,timeout)
@@ -329,11 +340,19 @@ class Broker:
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
             clean,ports=sanitized_create(data,self.network_id,image,self.token)
             if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')
+            # Reserve all explicit ports before allocating automatic ones.
+            # No port is reused during this run, even after container removal.
+            fixed=[requested for _,_,requested in ports if requested is not None]
+            if len(set(fixed))!=len(fixed) or set(fixed).intersection(self.port_map):
+                raise Denied('Requested scoped test port is already allocated')
+            occupied=set(self.port_map)|set(fixed)
+            available=iter(p for p in range(FIRST_VIRTUAL_PORT,FIRST_VIRTUAL_PORT+MAX_PORTS) if p not in occupied)
+            assignments=[(key,port,requested if requested is not None else next(available))
+                         for key,port,requested in ports]
             result=self.call('POST','/containers/create',clean);cid=result['Id']
             if not ID_RE.fullmatch(cid):raise GatewayError('Unverifiable disposable container identity')
             self.containers[cid]={};self.image_ids.add(image)
-            for key,port in ports:
-                virtual=self.next_port;self.next_port+=1
+            for key,port,virtual in assignments:
                 self.port_map[virtual]=(cid,port);self.containers[cid][key]=virtual
             assigned=list(self.containers[cid].values())
         deadline=time.monotonic()+10
@@ -585,7 +604,7 @@ def relay(directory):
             if status!=200:raise GatewayError('Docker relay control failed')
             ports=parsed(raw)
             for port in ports:
-                if type(port) is not int or not 30000<=port<30000+MAX_PORTS:raise GatewayError('Invalid virtual port')
+                if type(port) is not int or not FIRST_VIRTUAL_PORT<=port<FIRST_VIRTUAL_PORT+MAX_PORTS:raise GatewayError('Invalid virtual port')
                 if port in listeners:continue
                 class Forward(socketserver.BaseRequestHandler):
                     def handle(self):
