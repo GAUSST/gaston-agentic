@@ -15,6 +15,91 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_review_auto_quit_requires_fresh_native_evidence_and_human_input(self):
+        import hook_review_terminal as terminal
+        approved={'status':'trust_recorded','record_digest':'new'}
+        old={'status':'trust_recorded','record_digest':'old'}
+        review=b'Hooks need review\r\nTrust all and continue'
+        prompt='› Ask Codex to do anything\r\n? for shortcuts'.encode()
+        def ready():
+            state=terminal.NativeReviewExit('old')
+            state.output(review)
+            state.input(b'\r',1)
+            state.output(prompt)
+            return state
+        state=ready()
+        self.assertIsNone(state.next_key(2,old,True))
+        self.assertIsNone(state.next_key(2,approved,False))
+        self.assertIsNone(state.next_key(1.1,approved,True))
+        self.assertEqual(state.next_key(2,approved,True),b'\x04')
+        state.output('⌃d again to quit'.encode())
+        self.assertEqual(state.next_key(2.2,approved,True),b'\x04')
+        self.assertIsNone(state.next_key(2.3,approved,True))
+        state=ready()
+        state.input(b'user draft',1.5)
+        self.assertIsNone(state.next_key(2,approved,True))
+        state=ready()
+        self.assertEqual(state.next_key(2,approved,True),b'\x04')
+        state.output(b'Unrecognized screen')
+        self.assertIsNone(state.next_key(2.3,approved,True))
+        self.assertIsNone(state.next_key(4,approved,True))
+        state=terminal.NativeReviewExit(None)
+        state.output(prompt)
+        self.assertIsNone(state.next_key(2,approved,True))
+        state.output(review)
+        self.assertIsNone(state.next_key(2,approved,True))
+
+    @unittest.skipUnless(sys.platform=='linux','Real Linux private review terminal')
+    def test_review_auto_return_uses_native_quit_and_restores_outer_tty(self):
+        import pty,select,termios,time
+        with tempfile.TemporaryDirectory(prefix='Gaston native review ') as td:
+            root=Path(td)
+            approval=root/'provider-approval-fixture'
+            child=root/'provider_fixture.py'
+            child.write_text(
+                'import os,sys,tty\nfrom pathlib import Path\n'
+                'tty.setraw(0)\n'
+                'os.write(1,b"Hooks need review\\r\\nTrust all and continue\\r\\n")\n'
+                'assert os.read(0,1)==b"\\r"\n'
+                'Path(sys.argv[1]).write_text("new")\n'
+                'os.write(1,"› Ask Codex to do anything\\r\\n? for shortcuts\\r\\n".encode())\n'
+                'assert os.read(0,1)==b"\\x04"\n'
+                'os.write(1,"⌃d again to quit\\r\\n".encode())\n'
+                'assert os.read(0,1)==b"\\x04"\n'
+                'os.write(1,b"normal native exit\\r\\n")\n',encoding='utf-8')
+            driver=root/'driver.py'
+            driver.write_text(
+                'import os,sys\nfrom pathlib import Path\n'
+                'from hook_review_terminal import run_native_review\n'
+                'root=Path(sys.argv[1]); marker=root/"provider-approval-fixture"\n'
+                'def snapshot():\n'
+                '    return {"status":"trust_recorded","record_digest":"new"} if marker.exists() else {"status":"needs_provider_review","record_digest":None}\n'
+                'code=run_native_review([sys.executable,str(root/"provider_fixture.py"),str(marker)],cwd=root,env=None,snapshot=snapshot,declaration_matches=lambda:True)\n'
+                'sys.exit(code)\n',encoding='utf-8')
+            master,slave=pty.openpty()
+            saved=termios.tcgetattr(slave)
+            env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parent)}
+            proc=subprocess.Popen([sys.executable,str(driver),str(root)],stdin=slave,stdout=slave,stderr=slave,env=env)
+            output=b'';sent=False
+            try:
+                deadline=time.monotonic()+12
+                while time.monotonic()<deadline:
+                    ready,_,_=select.select([master],[],[],0.1)
+                    if ready:
+                        output+=os.read(master,65536)
+                    if not sent and b'Trust all and continue' in output:
+                        os.write(master,b'\r');sent=True
+                    if proc.poll() is not None:
+                        break
+                self.assertEqual(proc.wait(timeout=2),0,output)
+                self.assertTrue(sent,output)
+                self.assertIn(b'normal native exit',output)
+                self.assertEqual(termios.tcgetattr(slave),saved)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate();proc.wait(timeout=5)
+                os.close(slave);os.close(master)
+
     def test_fresh_local_git_setup_with_consent_and_no_source_staging(self):
         import setup_wizard as wizard
         with tempfile.TemporaryDirectory(prefix='Gaston new local project ') as td:

@@ -900,37 +900,30 @@ def remember_codex_review(root: Path, progress: dict, trust: dict, *, exit_code:
 
 
 def open_codex_hook_review(root: Path) -> int:
-    """Let native Codex own its foreground terminal until the user exits.
+    """Open a disposable native review, never a saved engineering session.
 
-    A recorded trust decision does not mean the interactive provider has
-    finished. Terminating its launcher at that moment can strand the actual
-    Codex process and leave the terminal in raw/alternate-screen mode.
-    Never edit the provider's trust records or signal unrelated sessions.
+    On supported Linux terminals, request a normal quit only after observing
+    the native review, human interaction and newly persisted provider evidence.
+    Otherwise keep the foreground chat available for ordinary human exit.
     """
-    from session_store import Store
-    from native_hooks import session_active
-    store = Store(root)
-    command = ['codex']
-    for role in ('builder', 'reviewer'):
-        entry = store.get('codex', role)
-        if entry and not session_active('codex', role):
-            command = ['codex', 'resume', entry['id']]
-            break
     from model_menu import codex_foreground_command
     from platform_compat import prepare_subprocess
-    command = codex_foreground_command(command,cwd=root)
-    command, child_env, _ = prepare_subprocess(command)
-    # Retain the controlling terminal; a detached process cannot provide
-    # a reliable native consent UI. Give Codex its normal shutdown path.
+    from native_hooks import codex_review_fingerprint, codex_trust_status
+    import hook_review_terminal
+    native=codex_foreground_command(['codex'],cwd=root)
+    command, child_env, _ = prepare_subprocess(native)
     with ui.preserve_terminal_modes():
+        if '--no-daemon' in native and hook_review_terminal.available():
+            presented=codex_review_fingerprint(root)
+            if presented is not None:
+                return hook_review_terminal.run_native_review(command,cwd=root,env=child_env,
+                    snapshot=lambda:codex_trust_status(root,include_evidence=True),
+                    declaration_matches=lambda:codex_review_fingerprint(root)==presented)
         process = subprocess.Popen(command, cwd=root, env=child_env)
         while True:
             try:
                 return process.wait()
             except KeyboardInterrupt:
-                # Both processes share the foreground console. Codex may
-                # consume Ctrl-C without exiting; do not resume the wizard
-                # (or kill its wrapper) while the native chat is still live.
                 if process.poll() is not None:
                     return 130
 
@@ -1383,8 +1376,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
                 f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
             ui.note(tr(lang,
-                'After reviewing the hooks, exit the native Codex chat normally. Setup resumes when Codex exits; no extra Gaston commands are needed.',
-                'Après avoir vérifié les hooks, quittez normalement le chat natif Codex. L’installation reprend à sa fermeture, sans autre commande Gaston.'), indent=6)
+                'On supported Linux terminals, Gaston requests a normal exit after newly recorded approval. If Codex stays open, exit it normally using /exit. Setup resumes only after Codex exits.',
+                'Sur les terminaux Linux compatibles, Gaston demande une fermeture normale après un nouvel accord enregistré. Si Codex reste ouvert, quittez-le normalement avec /exit. La configuration reprend uniquement à sa fermeture.'), indent=6)
             if yesno(tr(lang, 'Open Codex to review these hooks?',
                             'Ouvrir Codex pour vérifier ces hooks ?'),
                      default=True, interactive=True, lang=lang):
