@@ -77,10 +77,56 @@ def _env(root,jdk,*,allow_docker=True):
         env['JAVA_HOME']=jdk['home'];env['PATH']=str(Path(jdk['home'])/'bin')+os.pathsep+env.get('PATH','')
     return env,cache
 
-def _stop(proc):
+def _launch(cmd,*,cwd,env,log):
+    from platform_compat import WINDOWS,prepare_subprocess,popen_kwargs,_WindowsVerificationJob
+    command,child_env,_=prepare_subprocess(cmd,env)
+    kwargs=dict(cwd=cwd,env=child_env,stdout=log,stderr=subprocess.STDOUT,close_fds=True,**popen_kwargs())
+    if not WINDOWS:
+        return subprocess.Popen(command,stdin=subprocess.DEVNULL,**kwargs),None
+    # Assign a gate to a private job before the Maven shim may create children.
+    # This also retains ownership if the PowerShell/CMD parent exits early.
+    job=_WindowsVerificationJob()
+    proc=None;assigned=False
+    gate=("import json,subprocess,sys\n"
+          "if sys.stdin.buffer.read(1)!=b'1':sys.exit(125)\n"
+          "try:sys.exit(subprocess.call(json.loads(sys.argv[1]),stdin=subprocess.DEVNULL))\n"
+          "except OSError as exc:print(str(exc),file=sys.stderr);sys.exit(127)\n")
+    try:
+        proc=subprocess.Popen([sys._base_executable,'-I','-c',gate,json.dumps(command)],
+                              stdin=subprocess.PIPE,**kwargs)
+        job.assign(proc);assigned=True
+        proc.stdin.write(b'1');proc.stdin.close()
+        return proc,job
+    except BaseException:
+        try:
+            if assigned:job.stop()
+            elif proc is not None:
+                if proc.stdin and not proc.stdin.closed:proc.stdin.close()
+                if proc.poll() is None:proc.kill()
+            if proc is not None:proc.wait(timeout=5)
+        finally:job.close()
+        raise
+
+
+def _application_running(proc,job=None):
+    code=proc.poll()
+    if code is None:return True
+    # A successful command shim can return while its server still runs.
+    # The private Windows job is the authoritative owned descendant set.
+    # Never accept a failed launcher or a server outside the owned job.
+    return code==0 and job is not None and job.active_processes()>0
+
+
+def _stop(proc,job=None):
     # Never signal a PID taken from an untrusted file.
     from platform_compat import stop_owned
-    stop_owned(proc, isolated_group=True, grace_seconds=10)
+    if job is None:
+        stop_owned(proc, isolated_group=True, grace_seconds=10)
+        return
+    try:
+        job.stop()
+        proc.wait(timeout=5)
+    finally:job.close()
 
 def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
@@ -115,7 +161,8 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         if not project.is_relative_to(root) or not (project/'pom.xml').is_file():raise ValueError('Choose an existing Maven Spring Boot project')
         main,suite,ready_path,ready_status,driver=descriptor(project)
         driver_budget=scenario_timeout(project,suite_timeout) if driver is not None else suite_timeout
-        if not shutil.which('curl'):raise ValueError('curl is missing')
+        curl=shutil.which('curl')
+        if not curl:raise ValueError('curl is missing')
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
         if not jdk:raise ValueError('Compatible JDK unavailable')
         import offline_postgres
@@ -154,21 +201,26 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
             'network_usage':'unknown',
             'network_attempted':None,
             'network_scope':'Maven dependency resolution only; application and test code are not OS-network-isolated'}
-    proc=None
+    proc=job=None
     captured_stdout='';captured_stderr=''
     # Private fixture logs may include test OTPs. Never send raw logs through MCP.
     with tempfile.TemporaryDirectory(prefix='gaston-e2e-',dir=local) as td:
         try:
             with open(Path(td)/'startup.log','wb') as log:
-                from platform_compat import popen_kwargs
-                proc=subprocess.Popen(cmd,cwd=project,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**popen_kwargs())
+                proc,job=_launch(cmd,cwd=project,env=env,log=log)
                 deadline=time.monotonic()+startup_timeout;ready=False
-                while time.monotonic()<deadline and proc.poll() is None:
-                    check=subprocess.run(['curl','--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
-                    if check.returncode==0 and check.stdout==str(ready_status):ready=True;break
+                last_code=last_status=None
+                while time.monotonic()<deadline and _application_running(proc,job):
+                    check=subprocess.run([curl,'--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
+                    status=check.stdout.strip()
+                    last_code=check.returncode
+                    last_status=int(status) if re.fullmatch(r'[0-9]{3}',status) else None
+                    if check.returncode==0 and last_status==ready_status and _application_running(proc,job):ready=True;break
                     time.sleep(.5)
                 if not ready:
-                    result.update(reason='Application did not become HTTP-ready; inspect test launcher, profile, migrations and database',startup_exit_code=proc.poll())
+                    result.update(reason='Application did not become HTTP-ready; inspect test launcher, profile, migrations and database',startup_exit_code=proc.poll(),
+                                  readiness_curl_exit_code=last_code,readiness_last_http_status=last_status,
+                                  owned_application_processes=job.active_processes() if job is not None else None)
                 elif browser_check is not None:
                     # Fresh isolated application; do not consume one-time setup
                     # tokens with the API scenarios before the browser suite.
@@ -197,7 +249,7 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
                         if extra.returncode!=0:
                             (Path(td)/'scenario.log').write_text(extra.stdout[-32000:]+'\n'+extra.stderr[-32000:],encoding='utf8')
                             result.update(status='fail',reason='Stateful application scenario driver failed')
-        except (OSError,subprocess.TimeoutExpired) as exc:
+        except (OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Managed backend launch/check did not complete: '+type(exc).__name__)
         finally:
             try:
@@ -214,8 +266,8 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
                 result['network_usage']='unknown'
                 result['network_attempted']=None
             if proc:
-                try:_stop(proc);result['process_cleanup']='complete'
-                except (OSError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
+                try:_stop(proc,job);result['process_cleanup']='complete'
+                except (OSError,RuntimeError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
             if result['status']!='pass':
                 # Preserve private synthetic-test diagnostics for the Lead to
                 # inspect locally; never dump raw fixture OTPs/tokens into MCP.

@@ -276,6 +276,10 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
     """
     if operation not in ('backend', 'api', 'web_browser', 'native_tests'):
         return blocked('Unsupported isolation operation')
+    # Do not inspect fixture state or contact Docker on a platform
+    # without a verified native isolation backend.
+    if sys.platform != 'linux':
+        return blocked('Native network isolation is not implemented on this OS; no unrestricted retry')
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import offline_postgres
     try:
@@ -292,13 +296,15 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
         if operation=='backend' and options.get('goal')=='test-compile':
             return blocked('Compile-only checks do not require Docker')
         try:
+            fixtures=docker_gateway.requested_fixtures(root,relative_path,operation)
             local = _local_runtime_directory(root)
-            with docker_gateway.session(directory_parent=local) as broker:
+            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {})) as broker:
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
-                                     docker_directory=str(broker.directory))
+                                     docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 images=sorted(broker.image_ids)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
-                    'docker_images':images,'docker_cleanup':'complete'}
+                    'docker_images':images,'docker_cleanup':'complete',
+                    **({'docker_fixture_count':len(fixtures)} if fixtures else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
@@ -333,10 +339,17 @@ def _no_directory():
     return nullcontext(None)
 
 
-def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None):
+def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):
     root = Path(root).resolve()
+    from contextlib import ExitStack
+    import isolated_display
+    viewer_exit=None
     try:
-        with _workspace_stage(root) as workspace_stage:
+        with ExitStack() as stack:
+            workspace_stage=stack.enter_context(_workspace_stage(root))
+            display_spec=viewer=None
+            if operation=='web_browser' and options.get('visible') is True:
+                display_spec,viewer=stack.enter_context(isolated_display.host_viewer())
             host_sockets = _host_socket_paths()
             if docker_directory:
                 broker_root = Path(docker_directory).resolve()
@@ -346,21 +359,26 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
                                 and Path(p) not in private_proxy_paths]
             payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
                                   'database': database, 'database_directory': directory,
-                                  'docker_directory': docker_directory, 'workspace_stage': workspace_stage,
-                                  'host_socket_paths': host_sockets})
+                                  'docker_directory': docker_directory, 'docker_backend_host': docker_backend_host, 'workspace_stage': workspace_stage,
+                                  'host_socket_paths': host_sockets, 'display_spec':display_spec})
             argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
                                      '--worker', operation, payload], preserve_uid=database is not None)
             env = os.environ.copy()
             for key in tuple(env):
                 if key.startswith(('LD_', 'DYLD_')) or key in {
                     'XDG_RUNTIME_DIR','SSH_AUTH_SOCK','DBUS_SESSION_BUS_ADDRESS','GPG_AGENT_INFO',
-                    'PULSE_SERVER','DOCKER_HOST','DOCKER_CONTEXT','CONTAINER_HOST','PODMAN_HOST'
+                    'PULSE_SERVER','DOCKER_HOST','DOCKER_CONTEXT','CONTAINER_HOST','PODMAN_HOST',
+                    'DISPLAY','WAYLAND_DISPLAY','XAUTHORITY'
                 }:
                     env.pop(key, None)
             env.update(TMPDIR='/tmp', TMP='/tmp', TEMP='/tmp')
             result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, encoding='utf-8', errors='replace',
-                                    timeout=timeout + (120 if database else 0))
+                                    timeout=timeout + (120 if database else 0),
+                                    **({'pass_fds':(display_spec['fd'],)} if display_spec else {}))
+            if viewer is not None:viewer_exit=viewer.poll()
+    except isolated_display.DisplayUnavailable as exc:
+        return {**blocked(str(exc)), 'reason_code':'VISIBLE_DISPLAY_UNAVAILABLE'}
     except IsolationUnavailable as exc:
         return blocked(str(exc))
     except subprocess.TimeoutExpired:
@@ -376,6 +394,9 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             raise ValueError('Invalid isolated worker response')
     except (ValueError, TypeError):
         return blocked('Could not verify isolated worker response', unknown=True)
+    if viewer_exit is not None:
+        record.update(status='blocked',reason_code='VISIBLE_DISPLAY_UNAVAILABLE',
+                      reason='Host display viewer closed before verification completed')
     scope = ('Linux private network/PID/mount namespaces; worker-local Unix IPC; host pathname sockets masked; '
              'scoped cached Docker fixtures on an internal isolated bridge; no host Docker socket or image pulls; '
              'not a filesystem sandbox') if docker_directory else (
@@ -410,15 +431,28 @@ def _worker(operation, payload):
     project = request['project']
     options = request['options']
     import offline_postgres
+    import isolated_display
+    from contextlib import ExitStack
     try:
         database = offline_postgres.requested(root, project, operation, options)
         if database != request.get('database'):
             raise offline_postgres.FixtureUnavailable('PostgreSQL descriptor changed during verification')
-        with offline_postgres.fixture(database, request.get('database_directory')) as (database_env, evidence):
+        with ExitStack() as stack:
+            display=display_evidence=None
+            if request.get('display_spec') is not None:
+                display,display_evidence=stack.enter_context(isolated_display.capture(request['display_spec']))
+            database_env,evidence=stack.enter_context(offline_postgres.fixture(database, request.get('database_directory')))
             result = _execute_worker(operation, root, project, options, database_env,
-                                     allow_docker=bool(request.get('docker_directory')))
+                                     allow_docker=bool(request.get('docker_directory')),
+                                     docker_directory=request.get('docker_directory'),
+                                     docker_backend_host=request.get('docker_backend_host'),
+                                     **({'isolated_display_name':display} if display else {}))
         if evidence is not None:
             result['database_fixture'] = evidence
+        if display_evidence is not None:
+            result['visible_display']=display_evidence
+    except isolated_display.DisplayUnavailable as exc:
+        result={'status':'blocked','reason_code':'VISIBLE_DISPLAY_UNAVAILABLE','reason':str(exc)}
     except (offline_postgres.FixtureUnavailable, OSError, ValueError, TypeError) as exc:
         result = {'status': 'blocked', 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE',
                   'reason': str(exc), 'database_fixture': {'kind': 'isolated_postgresql',
@@ -426,7 +460,7 @@ def _worker(operation, payload):
     print(json.dumps(result, ensure_ascii=True))
 
 
-def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False):
+def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False, docker_directory=None, docker_backend_host=None, isolated_display_name=None):
     if operation == 'backend':
         import backend_runner
         result = backend_runner._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
@@ -451,8 +485,14 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
             return result
         def managed_run(*args, **kwargs):
             return managed_backend._run(*args, **kwargs, database_env=database_env, scoped_docker=allow_docker)
+        container_backend=None
+        if allow_docker and docker_directory and docker_backend_host:
+            import docker_gateway
+            container_backend=lambda url: docker_gateway.reverse_backend(docker_directory,docker_backend_host,url)
         result = web_acceptance.run_browser(root, project, execute=execute,
-                                            managed_run=managed_run, allow_docker=allow_docker, **options)
+                                            managed_run=managed_run, allow_docker=allow_docker,
+                                            **({'container_backend':container_backend} if container_backend else {}),
+                                            **({'isolated_display_name':isolated_display_name} if isolated_display_name else {}), **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')
     return result

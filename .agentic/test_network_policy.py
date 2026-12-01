@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -212,6 +213,62 @@ class ExplicitApprovalTests(unittest.TestCase):
 
 
 class ManagedApiOfflinePolicyTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('GASTON_REAL_JDK')=='1','native JDK hosted fixture')
+    def test_real_native_jdk_discovery(self):
+        home=Path(os.environ['JAVA_HOME']).resolve()
+        selected=[entry for entry in backend_runner.installed_jdks() if Path(entry['home'])==home]
+        self.assertEqual(len(selected),1,selected)
+        self.assertGreaterEqual(selected[0]['version'],17)
+        self.assertEqual(backend_runner._jdk_version(home),selected[0]['version'])
+
+    @unittest.skipUnless(os.name=='nt' and os.environ.get('GASTON_REAL_JDK')=='1',
+                         'native Windows managed application launcher fixture')
+    def test_real_windows_maven_shim_starts_and_stops_local_api(self):
+        import socket
+        from project_layout import project_state
+        with tempfile.TemporaryDirectory(prefix='Gaston managed API spaces ') as tmp:
+            root=Path(tmp).resolve();project=self._project(root)
+            cache=project_state(root)/'local/backend-dependencies'
+            props=project/'.mvn/wrapper/maven-wrapper.properties';props.parent.mkdir(parents=True)
+            props.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip',encoding='utf-8')
+            cached=cache/'maven-user/wrapper/dists/apache-maven-3.10.0/ab12/bin/mvn.cmd'
+            cached.parent.mkdir(parents=True);cached.write_text('@echo off\n',encoding='utf-8')
+            # This real native batch process exercises launcher argument and
+            # lifetime behavior only. It does not assert network isolation or
+            # execute a fake developer approval.
+            wrapper=project/'mvnw.cmd'
+            wrapper.write_text('@echo off\n"'+sys._base_executable+'" "%~dp0fixture.py" %*\nexit /b %ERRORLEVEL%\n',
+                               encoding='utf-8')
+            script="""import json,os,sys
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,HTTPServer
+from urllib.parse import urlparse
+port=urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port
+assert '-o' in sys.argv,sys.argv
+assert '-Dmaven.repo.local='+str(Path(os.environ['MAVEN_USER_HOME']).parent/'maven-repository') in sys.argv,sys.argv
+assert '-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port='+str(port) in sys.argv,sys.argv
+Path('fixture-port.txt').write_text(str(port))
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
+        self.wfile.write(b'{"status":"UP"}')
+HTTPServer(('127.0.0.1',port),Handler).serve_forever()
+"""
+            (project/'fixture.py').write_text(script,encoding='utf-8')
+            # Cold Windows PowerShell/module initialization took up to the
+            # previous 20-second fixture deadline on hosted CI. Retain a bounded
+            # startup budget, without changing production timeouts or assertions.
+            result=managed_backend._run(root,'backend',startup_timeout=120,suite_timeout=60)
+            diagnostic=result.get('startup_diagnostic_log') or result.get('log_path')
+            evidence=(root/diagnostic).read_text(encoding='utf-8',errors='replace')[-4000:] if diagnostic else ''
+            self.assertEqual(result['status'],'pass',(result,evidence,(project/'fixture-port.txt').exists()))
+            self.assertEqual(result['api_test_counts'],{'passed':1,'total':1})
+            self.assertEqual(result['process_cleanup'],'complete')
+            self.assertIn('not OS-network-isolated',result['network_scope'])
+            port=int((project/'fixture-port.txt').read_text())
+            with self.assertRaises(OSError):
+                socket.create_connection(('127.0.0.1',port),timeout=1)
+
     def _project(self,root):
         project=root/'backend';project.mkdir()
         (project/'pom.xml').write_text('<project/>')
@@ -234,10 +291,10 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
             calls=[]
             class Proc:
                 def poll(self):return None
-            def popen(argv,**kwargs):
-                calls.append(argv);return Proc()
+            def launch(argv,**kwargs):
+                calls.append(argv);return Proc(),None
             results=[
-                subprocess.CompletedProcess(['curl'],0,stdout='200',stderr=''),
+                subprocess.CompletedProcess(['curl'],0,stdout='200\r\n',stderr=''),
                 subprocess.CompletedProcess(['api_checks.py'],0,stdout='API assertions passed',stderr=''),
             ]
             with patch.object(managed_backend,'project_state',side_effect=lambda root:state),\
@@ -246,7 +303,7 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
                  patch.object(backend_runner,'select_jdk',return_value={'home':'/fake-jdk'}),\
                  patch.object(backend_runner,'required_java_release',return_value=None),\
                  patch.object(backend_runner,'installed_jdks',return_value=[]),\
-                 patch.object(managed_backend.subprocess,'Popen',side_effect=popen),\
+                 patch.object(managed_backend,'_launch',side_effect=launch),\
                  patch.object(managed_backend.subprocess,'run',side_effect=results),\
                  patch.object(managed_backend,'_stop',return_value=None):
                 result=managed_backend._run(root,'backend')
@@ -261,6 +318,22 @@ class ManagedApiOfflinePolicyTests(unittest.TestCase):
             log=root/result['log_path']
             self.assertTrue(log.is_file())
             self.assertIn('API assertions passed',log.read_text(encoding='utf8'))
+
+    def test_managed_application_lifetime_tracks_only_owned_descendants(self):
+        from unittest.mock import Mock
+        proc=Mock()
+        job=Mock()
+        proc.poll.return_value=None
+        self.assertTrue(managed_backend._application_running(proc,job))
+        proc.poll.return_value=0
+        job.active_processes.return_value=1
+        self.assertTrue(managed_backend._application_running(proc,job))
+        self.assertFalse(managed_backend._application_running(proc,None))
+        job.active_processes.return_value=0
+        self.assertFalse(managed_backend._application_running(proc,job))
+        proc.poll.return_value=1
+        job.active_processes.return_value=2
+        self.assertFalse(managed_backend._application_running(proc,job))
 
     def test_managed_api_online_run_requires_explicit_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -292,7 +365,11 @@ class PublicIsolationBoundaryTests(unittest.TestCase):
 
     def test_worker_launch_failure_never_retries_without_boundary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
+            # Model a supported host even when this portable policy test runs
+            # on Windows or macOS; do not inspect the real host's /proc.
+            with patch.object(network_isolation.sys, 'platform', 'linux'), \
+                 patch.object(network_isolation, '_host_socket_paths', return_value=[]), \
+                 patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
                  patch.object(network_isolation.subprocess, 'run',
                               return_value=subprocess.CompletedProcess(['isolator'], 1, '', 'setup failed')) as launch, \
                  patch.object(backend_runner, '_run') as backend:

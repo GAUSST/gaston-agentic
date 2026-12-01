@@ -15,6 +15,171 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_codex_hook_review_checkpoint_is_not_provider_consent(self):
+        import native_hooks as hooks
+        import setup_wizard as wizard
+        import json
+        with tempfile.TemporaryDirectory(prefix='Gaston changed declarations ') as td:
+            root=Path(td).resolve()
+            path=root/'.codex/hooks.json';path.parent.mkdir()
+            path.write_text('{"hooks":{"Stop":[]}}',encoding='utf-8')
+            trust={'status':'trust_recorded','trusted_recorded':4,'expected':4}
+            progress={}
+            with patch.dict(os.environ,{'CODEX_HOME':'profile one'}):
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                first=hooks.codex_review_fingerprint(root)
+                self.assertTrue(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=first))
+                self.assertFalse(wizard.codex_review_needed(root,progress,trust))
+                path.write_text('{"hooks":{"Stop":[{"hooks":[]}]}}',encoding='utf-8')
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertFalse(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=first))
+                second=hooks.codex_review_fingerprint(root)
+                self.assertFalse(wizard.remember_codex_review(root,progress,trust,exit_code=130,presented_fingerprint=second))
+                self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertTrue(wizard.remember_codex_review(root,progress,trust,exit_code=0,presented_fingerprint=second))
+                self.assertFalse(wizard.codex_review_needed(root,progress,trust))
+                with patch.dict(os.environ,{'CODEX_HOME':'profile two'}):
+                    self.assertTrue(wizard.codex_review_needed(root,progress,trust))
+                self.assertTrue(wizard.codex_review_needed(root,progress,{'status':'needs_provider_review'}))
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')),{'hooks':{'Stop':[{'hooks':[]}]}})
+                self.assertFalse((root/'profile one').exists())
+
+    def test_codex_trust_reads_exact_managed_positions_and_custom_profile(self):
+        import json
+        import native_hooks as hooks
+        events={'SessionStart':'session_start','SessionEnd':'session_end',
+                'PreToolUse':'pre_tool_use','Stop':'stop'}
+        with tempfile.TemporaryDirectory(prefix='Gaston trust ') as td:
+            root=Path(td).resolve()/'frontend with spaces'
+            root.mkdir()
+            path=root/'.codex/hooks.json';path.parent.mkdir()
+            profile=root/'profile with spaces';profile.mkdir()
+            cfg=profile/'config.toml'
+            script=root/'.agentic/native_hooks.py'
+            # Unrelated handler in the same file and event must not count.
+            declaration={'hooks':{event:[{'hooks':[{'type':'command','command':'unrelated'}]},
+                {'hooks':[hooks.hook_def('codex',event,str(script))]}] for event in events}}
+            path.write_text(json.dumps(declaration),encoding='utf-8')
+            digest='sha256:'+'a'*64
+            def records(source,group,disabled=None):
+                return '\n'.join('[hooks.state.'+json.dumps(str(source)+':'+label+':'+str(group)+':0')+']\n'
+                    +'trusted_hash = '+json.dumps(digest)+'\n'
+                    +('enabled = false\n' if label==disabled else '') for label in events.values())
+            with patch.dict(os.environ,{'CODEX_HOME':'profile with spaces'}),patch.object(hooks,'central_mode',return_value=False):
+                self.assertIsNotNone(hooks.tomllib,'TOML parser missing on supported Python')
+                cfg.write_text(records(path,0),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],0)
+                cfg.write_text(records(str(path)+'.other',1),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],0)
+                cfg.write_text(records(path,1,'stop'),encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['trusted_recorded'],3)
+                cfg.write_text(records(path,1),encoding='utf-8')
+                original=cfg.read_bytes()
+                self.assertEqual(hooks.codex_trust_status(root),
+                    {'status':'trust_recorded','trusted_recorded':4,'expected':4})
+                self.assertEqual(cfg.read_bytes(),original)
+                cfg.write_text('invalid = [',encoding='utf-8')
+                self.assertEqual(hooks.codex_trust_status(root)['status'],'unknown')
+
+    @unittest.skipIf(os.name=='nt','Real POSIX PTY child terminal lifecycle')
+    def test_hook_review_restores_terminal_after_real_child_exit(self):
+        import io,pty,termios
+        import setup_wizard,terminal_ui
+        master,slave=pty.openpty()
+        original=termios.tcgetattr(slave)
+        real_popen=subprocess.Popen
+        try:
+            with tempfile.TemporaryDirectory(prefix='Gaston actual terminal ') as td, \
+                 os.fdopen(os.dup(slave),'r') as terminal, \
+                 patch.object(terminal_ui.sys,'stdin',terminal), \
+                 patch.object(terminal_ui.sys,'stdout',io.StringIO()), \
+                 patch.object(terminal_ui.sys,'stderr',io.StringIO()):
+                for code in (0,19):
+                    child=[sys.executable,'-c','import tty,sys; tty.setraw(0); sys.exit('+str(code)+')']
+                    def launch(command,**kwargs):
+                        return real_popen(command,stdin=slave,stdout=slave,stderr=slave,**kwargs)
+                    with patch.object(pc,'prepare_subprocess',return_value=(child,None,False)), \
+                         patch.object(setup_wizard.subprocess,'Popen',side_effect=launch):
+                        self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),code)
+                    saved=termios.tcgetattr(slave)
+                    if sys.platform=='darwin':
+                        saved[3]&=~termios.PENDIN
+                        original[3]&=~termios.PENDIN
+                    self.assertEqual(saved,original)
+        finally:
+            os.close(slave);os.close(master)
+
+    def test_codex_hook_review_waits_for_native_exit(self):
+        import setup_wizard
+        import native_hooks
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory(prefix='Gaston web ') as td:
+            root = Path(td)
+            process = Mock()
+            process.wait.side_effect = [KeyboardInterrupt(), 0]
+            process.poll.return_value = None
+            with patch.object(pc, 'prepare_subprocess', return_value=(['codex'], {}, None)), \
+                 patch.object(setup_wizard.subprocess, 'Popen', return_value=process) as launch, \
+                 patch.object(native_hooks, 'codex_trust_status') as trust:
+                self.assertEqual(setup_wizard.open_codex_hook_review(root), 0)
+            self.assertEqual(launch.call_args.kwargs['cwd'], root)
+            self.assertEqual(process.wait.call_count, 2)
+            process.terminate.assert_not_called()
+            process.kill.assert_not_called()
+            trust.assert_not_called()
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX PTY modes')
+    def test_native_terminal_modes_restored_after_exception(self):
+        import io
+        import pty
+        import termios
+        import tty
+        import terminal_ui
+        master, slave = pty.openpty()
+        try:
+            saved = termios.tcgetattr(slave)
+            with os.fdopen(os.dup(slave), 'r') as stream, \
+                 patch.object(terminal_ui.sys, 'stdin', stream), \
+                 patch.object(terminal_ui.sys, 'stdout', io.StringIO()), \
+                 patch.object(terminal_ui.sys, 'stderr', io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'fixture'):
+                    with terminal_ui.preserve_terminal_modes():
+                        tty.setraw(slave)
+                        self.assertNotEqual(termios.tcgetattr(slave), saved)
+                        raise RuntimeError('fixture')
+                restored = termios.tcgetattr(slave)
+                # Darwin's line discipline may set PENDIN when canonical
+                # input mode is restored; this is a transient kernel flag,
+                # not a changed user setting. Compare every other bit and
+                # every control character, including output translation.
+                if sys.platform == 'darwin':
+                    restored[3] &= ~termios.PENDIN
+                    saved[3] &= ~termios.PENDIN
+                self.assertEqual(restored, saved)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_setup_gate_explains_incomplete_status_and_role_models(self):
+        import eng
+        import json
+        with tempfile.TemporaryDirectory(prefix='Gaston web ') as td:
+            root = Path(td)
+            cfg = root / 'config.json'
+            status = root / 'setup-status.json'
+            cfg.write_text(json.dumps({'preferences': {'builder': 'codex', 'reviewer': 'codex'},
+                                       'models': {'codex_builder': 'fixture'}}), encoding='utf-8')
+            with patch.object(eng, 'ROOT', root), patch.object(eng, 'LOCAL', root), patch.object(eng, 'CFG_FILE', cfg):
+                status.write_text(json.dumps({'ready': False, 'state': 'in_progress', 'project': str(root)}), encoding='utf-8')
+                with self.assertRaisesRegex(SystemExit, 'wizard did not finish'):
+                    eng.require_setup_complete()
+                status.write_text(json.dumps({'ready': True, 'project': str(root)}), encoding='utf-8')
+                with self.assertRaisesRegex(SystemExit, 'codex/reviewer model is missing'):
+                    eng.require_setup_complete()
+                cfg.write_text(json.dumps({'preferences': {'builder': 'codex', 'reviewer': 'codex'},
+                                           'models': {'codex_builder': 'fixture', 'codex_reviewer': 'fixture'}}), encoding='utf-8')
+                eng.require_setup_complete()
+
     def test_json_record_is_fsynced_before_atomic_replacement(self):
         import json
         with tempfile.TemporaryDirectory() as td:
