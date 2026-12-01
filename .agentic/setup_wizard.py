@@ -916,7 +916,9 @@ def open_codex_hook_review(root: Path) -> int:
         if entry and not session_active('codex', role):
             command = ['codex', 'resume', entry['id']]
             break
+    from model_menu import codex_foreground_command
     from platform_compat import prepare_subprocess
+    command = codex_foreground_command(command,cwd=root)
     command, child_env, _ = prepare_subprocess(command)
     # Retain the controlling terminal; a detached process cannot provide
     # a reliable native consent UI. Give Codex its normal shutdown path.

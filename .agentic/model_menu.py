@@ -136,6 +136,25 @@ def _run_codex_probe(argv, *, cwd, timeout):
         return {'exit_code': None, 'reason': 'execution_failed'}
 
 
+def codex_foreground_command(argv, *, cwd):
+    """Use embedded Codex for owned interactive sessions when supported.
+
+    Shared app-server attachment can inherit the daemon's environment rather
+    than the role-specific environment and break hook/MCP process ancestry.
+    Probe only local CLI help, never send a prompt. Older CLIs that successfully
+    advertise no such option retain their existing command.
+    """
+    args=list(argv)
+    if not args or args[0]!='codex' or '--no-daemon' in args:
+        return args
+    result=_run_codex_probe(['--help'],cwd=cwd,timeout=15)
+    if result.get('exit_code')!=0:
+        raise RuntimeError('Cannot inspect Codex foreground capabilities; check the CLI and rerun dev init.')
+    if re.search(r'(?m)^\s*--no-daemon(?:\s|$)',result.get('stdout','')):
+        args.insert(1,'--no-daemon')
+    return args
+
+
 @lru_cache(maxsize=1)
 def codex_catalog_details():
     """Read the local Codex CLI catalog without making a model inference call."""

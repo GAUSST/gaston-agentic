@@ -95,9 +95,34 @@ class CentralRuntimeAcceptanceTests(unittest.TestCase):
     def test_unconfigured_project_is_not_auto_configured(self):
         self.assertEqual(self.dev("init").returncode, 0)
         session = self.dev("sessions")
-        self.assertNotEqual(session.returncode, 0)
-        self.assertIn("Setup is incomplete", session.stderr + session.stdout)
+        self.assertEqual(session.returncode, 0, session.stdout + session.stderr)
+        self.assertIn("Setup is incomplete", session.stdout)
+        self.assertIn("Setup diagnostics (read-only)",session.stdout)
+        self.assertFalse((self.root / ".gaston/config.json").exists())
+        self.assertFalse((self.root / ".gaston/local/sessions.json").exists())
         self.assertFalse((self.root / ".agentic").exists())
+        self.assertNotEqual(self.dev().returncode,0)
+
+    def test_incomplete_session_diagnostics_preserve_configuration_and_records(self):
+        self.assertEqual(self.dev("init").returncode,0)
+        state=self.root/".gaston"
+        local=state/"local"
+        local.mkdir(exist_ok=True)
+        cfg=state/"config.json"
+        cfg.write_text(json.dumps({"preferences":{"builder":"codex","reviewer":"codex"}}),encoding="utf-8")
+        status=local/"setup-status.json"
+        status.write_text(json.dumps({"ready":False,"project":str(self.root),"blockers":["Choose role models"]}),encoding="utf-8")
+        owner=local/"locks/codex-reviewer/owner.json"
+        owner.parent.mkdir(parents=True)
+        owner.write_text('{"pid":123,"host":"unknown-host"}',encoding="utf-8")
+        before={p:p.read_bytes() for p in (cfg,status,owner)}
+        result=self.dev("sessions")
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn("Choose role models",result.stdout)
+        self.assertIn("Ownership record: codex/reviewer",result.stdout)
+        self.assertEqual({p:p.read_bytes() for p in before},before)
+        self.assertFalse((local/"sessions.json").exists())
+        self.assertNotEqual(self.dev().returncode,0)
 
     def test_internal_subprocesses_reference_installed_engine(self):
         self.assertEqual(self.dev("init").returncode, 0)

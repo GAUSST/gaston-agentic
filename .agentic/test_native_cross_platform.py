@@ -15,6 +15,63 @@ import workspace_git
 import orchestration as orch
 
 class NativePlatformTests(unittest.TestCase):
+    def test_codex_foreground_capability_keeps_role_and_resume_arguments(self):
+        import model_menu
+        command=['codex','-c','model_reasoning_effort="high"','resume','saved-session']
+        with patch.object(model_menu,'_run_codex_probe',return_value={'exit_code':0,'stdout':'Options:\n  --no-daemon\n  --help\n'}) as probe:
+            self.assertEqual(model_menu.codex_foreground_command(command,cwd=ROOT),['codex','--no-daemon',*command[1:]])
+            probe.assert_called_once_with(['--help'],cwd=ROOT,timeout=15)
+        with patch.object(model_menu,'_run_codex_probe',return_value={'exit_code':0,'stdout':'Options:\n  --help\n'}):
+            self.assertEqual(model_menu.codex_foreground_command(command,cwd=ROOT),command)
+        with patch.object(model_menu,'_run_codex_probe',return_value={'exit_code':None}):
+            with self.assertRaisesRegex(RuntimeError,'foreground capabilities'):
+                model_menu.codex_foreground_command(command,cwd=ROOT)
+
+    @unittest.skipUnless(sys.platform=='linux','Linux process identity fixture')
+    def test_real_codex_daemon_processes_are_not_native_chat_clients(self):
+        import shutil
+        import session_store
+        cc=shutil.which('cc')
+        if not cc:self.skipTest('C compiler required for native-shaped process fixture')
+        with tempfile.TemporaryDirectory(prefix='Gaston daemon workspace ') as td:
+            base=Path(td).resolve()
+            root=base/'Voice Agent Business';root.mkdir()
+            profile=base/'Codex profile'
+            executable=profile/'packages/app-server-daemon/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex'
+            executable.parent.mkdir(parents=True)
+            source=base/'fixture.c'
+            source.write_text('#include <unistd.h>\nint main(void) { for (;;) pause(); }\n',encoding='utf-8')
+            subprocess.run([cc,str(source),'-o',str(executable)],check=True,timeout=30,capture_output=True)
+            other=base/'codex';shutil.copy2(executable,other)
+            commands=[
+                [str(executable),'app-server','--listen','unix://','--analytics-default-enabled'],
+                [str(executable),'app-server','daemon','pid-update-loop'],
+                [str(executable),'resume','saved-session'],
+                [str(other),'app-server','--listen','unix://'],
+            ]
+            children=[]
+            try:
+                with patch.dict(os.environ,{'CODEX_HOME':str(profile)}):
+                    for command in commands:
+                        children.append(subprocess.Popen(command,cwd=root,start_new_session=True,
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
+                    rows=session_store.native_processes(root)
+                    self.assertEqual({row['pid'] for row in rows},{children[2].pid,children[3].pid},rows)
+                    rows=session_store.native_processes(root,include_services=True)
+                    self.assertEqual({row['pid']:row.get('kind') for row in rows},{
+                        children[0].pid:'codex-app-server',children[1].pid:'codex-daemon-updater',
+                        children[2].pid:None,children[3].pid:None})
+                    with self.assertRaisesRegex(RuntimeError,'Unmanaged native AI chat'):
+                        session_store.Store(root).assert_no_unmanaged_native()
+                    for child in children[2:]:
+                        child.terminate();child.wait(timeout=5)
+                    session_store.Store(root).assert_no_unmanaged_native()
+                    self.assertTrue(all(child.poll() is None for child in children[:2]))
+            finally:
+                for child in children:
+                    if child.poll() is None:child.terminate()
+                    child.wait(timeout=5)
+
     def test_codex_hook_review_checkpoint_is_not_provider_consent(self):
         import native_hooks as hooks
         import setup_wizard as wizard
@@ -98,7 +155,8 @@ class NativePlatformTests(unittest.TestCase):
                     child=[sys.executable,'-c','import tty,sys; tty.setraw(0); sys.exit('+str(code)+')']
                     def launch(command,**kwargs):
                         return real_popen(command,stdin=slave,stdout=slave,stderr=slave,**kwargs)
-                    with patch.object(pc,'prepare_subprocess',return_value=(child,None,False)), \
+                    with patch('model_menu.codex_foreground_command',side_effect=lambda argv,**kw:argv), \
+                         patch.object(pc,'prepare_subprocess',return_value=(child,None,False)), \
                          patch.object(setup_wizard.subprocess,'Popen',side_effect=launch):
                         self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),code)
                     saved=termios.tcgetattr(slave)
@@ -118,7 +176,8 @@ class NativePlatformTests(unittest.TestCase):
             process = Mock()
             process.wait.side_effect = [KeyboardInterrupt(), 0]
             process.poll.return_value = None
-            with patch.object(pc, 'prepare_subprocess', return_value=(['codex'], {}, None)), \
+            with patch('model_menu.codex_foreground_command',side_effect=lambda argv,**kw:argv), \
+                 patch.object(pc, 'prepare_subprocess', return_value=(['codex'], {}, None)), \
                  patch.object(setup_wizard.subprocess, 'Popen', return_value=process) as launch, \
                  patch.object(native_hooks, 'codex_trust_status') as trust:
                 self.assertEqual(setup_wizard.open_codex_hook_review(root), 0)
