@@ -152,7 +152,8 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         if not project.is_relative_to(root) or not (project/'pom.xml').is_file():raise ValueError('Choose an existing Maven Spring Boot project')
         main,suite,ready_path,ready_status,driver=descriptor(project)
         driver_budget=scenario_timeout(project,suite_timeout) if driver is not None else suite_timeout
-        if not shutil.which('curl'):raise ValueError('curl is missing')
+        curl=shutil.which('curl')
+        if not curl:raise ValueError('curl is missing')
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
         if not jdk:raise ValueError('Compatible JDK unavailable')
         import offline_postgres
@@ -199,12 +200,17 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
             with open(Path(td)/'startup.log','wb') as log:
                 proc,job=_launch(cmd,cwd=project,env=env,log=log)
                 deadline=time.monotonic()+startup_timeout;ready=False
+                last_code=last_status=None
                 while time.monotonic()<deadline and proc.poll() is None:
-                    check=subprocess.run(['curl','--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
-                    if check.returncode==0 and check.stdout==str(ready_status):ready=True;break
+                    check=subprocess.run([curl,'--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
+                    status=check.stdout.strip()
+                    last_code=check.returncode
+                    last_status=int(status) if re.fullmatch(r'[0-9]{3}',status) else None
+                    if check.returncode==0 and last_status==ready_status:ready=True;break
                     time.sleep(.5)
                 if not ready:
-                    result.update(reason='Application did not become HTTP-ready; inspect test launcher, profile, migrations and database',startup_exit_code=proc.poll())
+                    result.update(reason='Application did not become HTTP-ready; inspect test launcher, profile, migrations and database',startup_exit_code=proc.poll(),
+                                  readiness_curl_exit_code=last_code,readiness_last_http_status=last_status)
                 elif browser_check is not None:
                     # Fresh isolated application; do not consume one-time setup
                     # tokens with the API scenarios before the browser suite.
