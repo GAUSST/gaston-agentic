@@ -508,19 +508,36 @@ class UnixProxyTests(unittest.TestCase):
                 thread=threading.Thread(target=dg.unix_proxy,args=(path,),
                                         kwargs={'stop_event':stop},daemon=True)
                 thread.start()
-                deadline=time.monotonic()+5
-                while time.monotonic()<deadline and not path.is_socket():
-                    time.sleep(.02)
-                self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
-                self.assertEqual(path.stat().st_mode & 0o777,0o600)
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.connect(str(path));client.sendall(b'ping')
-                    remote,_=upstream.accept()
-                    self.assertEqual(remote.recv(4),b'ping')
-                    remote.sendall(b'pong')
-                    self.assertEqual(client.recv(4),b'pong')
-                    remote.close()
-                stop.set();thread.join(2)
+                try:
+                    deadline=time.monotonic()+5
+                    while time.monotonic()<deadline and not path.is_socket():
+                        self.assertTrue(thread.is_alive(),'proxy exited before binding')
+                        time.sleep(.02)
+                    self.assertTrue(path.is_socket(),'private Docker socket proxy did not bind')
+                    # Check permissions as soon as bind exposes the pathname.
+                    self.assertEqual(path.stat().st_mode & 0o777,0o600)
+                    upstream.settimeout(5)
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(5)
+                        # bind creates the pathname before listen completes.
+                        # Require a real connection, not merely a socket file.
+                        while True:
+                            try:
+                                client.connect(str(path))
+                                break
+                            except ConnectionRefusedError:
+                                self.assertTrue(thread.is_alive(),'proxy exited before listening')
+                                if time.monotonic()>=deadline:raise
+                                time.sleep(.02)
+                        client.sendall(b'ping')
+                        remote,_=upstream.accept()
+                        with remote:
+                            remote.settimeout(5)
+                            self.assertEqual(remote.recv(4),b'ping')
+                            remote.sendall(b'pong')
+                            self.assertEqual(client.recv(4),b'pong')
+                finally:
+                    stop.set();thread.join(2)
                 self.assertFalse(thread.is_alive())
                 self.assertFalse(path.exists())
 
