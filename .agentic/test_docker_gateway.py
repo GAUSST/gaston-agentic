@@ -177,10 +177,11 @@ HTTPServer(('0.0.0.0',8000),Handler).serve_forever()
 """
             launcher=front/'launch.py'
             launcher.write_text(
-                'import subprocess\\n'
-                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\\n'
-                'try: subprocess.run(["docker","wait",cid],check=True)\\n'
-                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\\n',encoding='utf-8')
+                'import subprocess\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n',encoding='utf-8')
+            compile(launcher.read_bytes(), str(launcher), 'exec')
             import shlex
             command=shlex.join([sys.executable,str(launcher)])
             (front/'playwright.config.ts').write_text(
