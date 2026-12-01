@@ -161,7 +161,7 @@ _schema('declare_review_only_documents','Before verification, declare exact scop
 _schema('extend_task_scope','Extend an inactive task and its plan item with exact necessary local paths; journal reason and check conflicting task ownership. Does not approve edits or clear findings.',{'task_id':_str,'paths':_strings,'reason':_str},['task_id','paths','reason'])
 _schema('resolve_builder_questions','Respond to every recorded clarification with explicit inspected answers. If code was blocked only by unanswered intent but independently inspected implementation is already complete, provide implementation_complete and completion_evidence. Never waive scope, compilation, interruption or unfinished work. Review and tests remain required.',{'task_id':_str,'answers':{'type':'object','additionalProperties':_str},'implementation_complete':{'type':'boolean'},'completion_evidence':_str},['task_id','answers'])
 _schema('reconcile_builder_scope','Classify every pending observed/reported path after independent inspection. Builder changes need prior scope extension; external changes require factual provenance; no automatic attribution, rollback or acceptance.',{'task_id':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'attribution':{'type':'string','enum':['builder','external']},'evidence':_str},'required':['attribution','evidence'],'additionalProperties':False}}},['task_id','decisions'])
-_schema('abandon_empty_lead_task','Abandon an idle Lead task only if no edits or implementation evidence exist. Preserve record; unbind plan item for later work. No files are removed.',{'task_id':_str,'reason':_str},['task_id','reason'])
+_schema('abandon_empty_lead_task','Retire an unverified Lead implementation with no remaining scoped edits, including a cancelled and reverted task. Verify the rollback against Git and original edit evidence. For historical or legacy tasks, first obtain explicit developer confirmation of cancellation and rollback; never set developer_confirmed=true by inference. Preserve history and reopen the plan item, not acceptance. No files are removed.',{'task_id':_str,'reason':_str,'developer_confirmed':{'type':'boolean'}},['task_id','reason'])
 _schema('acceptance_evidence_detail','Retrieve exact saved acceptance evidence by task/check ID; detailed logs remain local and are returned only on explicit request, bounded.',{'task_id':_str,'check_id':_str,'include_logs':{'type':'boolean'}},['task_id','check_id'])
 _schema('project_roadmap_status','Read registered developer-owned project context sources, optional structured roadmap or discovery candidates. No fixed filename or workflow is assumed.',{},[])
 _schema('register_project_context_sources','Approve existing project documents, at any safe workspace-relative text paths, as durable context for Lead startup and compaction. No document is changed. Provide current registry SHA256 when replacing an approved source list.',{'paths':_strings,'developer_confirmed':{'type':'boolean'},'expected_sha256':{'type':['string','null']}},['paths','developer_confirmed'])
@@ -1347,7 +1347,7 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
         previous=json.loads((folder/'revision-request.json').read_text(encoding='utf8')) if (folder/'revision-request.json').is_file() else {}
     except (OSError,ValueError):
         return response('blocked',reason='Missing or invalid task records')
-    if state.get('stage')=='superseded':return response('blocked',reason='Task superseded; use replacement')
+    if state.get('stage') in ('superseded','abandoned'):return response('blocked',reason='Task retired; use current plan item or replacement')
     if state.get('stage') in ('queued_for_builder','implementing','repairing','verifying'):
         return response('blocked',reason='Builder already running')
     if state.get('stage') in ('lead_takeover_required','lead_implementing') or orch.read_record(folder/'takeover.json'):
@@ -1452,7 +1452,7 @@ def _backend_evidence(folder,project,test_filter,*,allow_run=True):
 
 def _checkpoint_current(folder):
     task=orch.read_record(folder/'task.json')
-    if orch.read_record(folder/'state.json').get('stage')=='superseded':return False
+    if orch.read_record(folder/'state.json').get('stage') in ('superseded','abandoned'):return False
     if task.get('work_plan_id') and task.get('work_item_id'):
         try:
             item=orch.get_plan(ROOT,task['work_plan_id'])['items'][task['work_item_id']]
@@ -1503,6 +1503,7 @@ def verify_delegated_backend_task(task_id, project, test_filter, reviewed=False,
         state=json.loads((folder/'state.json').read_text(encoding='utf8'))
     except (OSError,ValueError):
         return response('blocked',reason='Missing Builder execution evidence')
+    if state.get('stage')=='abandoned':return response('blocked',reason='Task abandoned; use current plan item')
     if build.get('scope_review_required'):return response('blocked',reason='Reconcile pending scope observations before verification')
     # A Builder may write valid source, then report 'blocked' solely because
     # its sandbox cannot download Maven dependencies. Permit Lead-side
@@ -1578,6 +1579,7 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     import task_runtime,acceptance_audit,eng
     build=_sync_lead_build(folder)
     state=task_runtime.read_record(folder/'state.json')
+    if state.get('stage')=='abandoned':return response('blocked',reason='Task abandoned; use current plan item')
     if build.get('scope_review_required'):return response('blocked',reason='Reconcile pending scope observations before finalization')
     if state.get('stage')=='ready_for_human_release_review' and state.get('lead_verified') and state.get('acceptance_policy') in (35,36,38):
         coverage=task_acceptance_report(task_id)
@@ -1789,10 +1791,11 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                         network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
                         network_scope='Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated')
     state=__import__('task_runtime').read_record(folder/'state.json')
-    if state.get('stage')=='superseded':return response('blocked',reason='Task superseded; use replacement')
+    if state.get('stage') in ('superseded','abandoned'):return response('blocked',reason='Task retired; use current plan item or replacement')
     if state.get('stage') in ('queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required'):
         return response('blocked',blocker='workspace_not_idle',requires_idle_workspace=True,active_builder_tasks=orch.active_builders(ROOT),
-                        reason='This acceptance task is still being implemented; collect completion first')
+                        reason='This acceptance task is still being implemented; collect completion first',
+                        task_id=task_id, recovery_hint=('If the developer cancelled and reverted this Lead task, inspect its scope and use abandon_empty_lead_task with explicit confirmation. Do not fabricate edits.' if state.get('stage')=='lead_implementing' else None))
     task=task_runtime.read_record(folder/'task.json')
     if project is None and kind in ('api','backend'):
         import backend_runner
@@ -1974,6 +1977,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
 
 def _sync_lead_build(folder):
     prior=orch.read_record(folder/'build.json')
+    if orch.read_record(folder/'state.json').get('stage')=='abandoned':return prior
     if prior:
         merged=orch.merge_lead_paths(folder,prior)
         if not orch.lead_paths(folder) and 'lead_changed_files' not in prior:
@@ -2128,7 +2132,7 @@ def _orchestration_action(action, args):
         if action=='extend_scope':return orch.extend_task_scope(ROOT,args.get('task_id'),args.get('paths'),args.get('reason'))
         if action=='resolve_questions':return orch.resolve_questions(ROOT,args.get('task_id'),args.get('answers'),args.get('implementation_complete',False),args.get('completion_evidence',''))
         if action=='reconcile_scope':return orch.reconcile_scope(ROOT,args.get('task_id'),args.get('decisions'))
-        if action=='abandon':return orch.abandon_empty_lead_task(ROOT,args.get('task_id'),args.get('reason'))
+        if action=='abandon':return orch.abandon_empty_lead_task(ROOT,args.get('task_id'),args.get('reason'),developer_confirmed=args.get('developer_confirmed',False))
         if action=='lead_start':return start_lead_implementation(args)
         if action=='takeover':return take_over_builder_task(args)
         if action=='lead_edit':return lead_edit_files(args)

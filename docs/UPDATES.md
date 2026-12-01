@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v1.9.9
+
+- Recover cancelled and reverted Lead implementation tasks (including legacy records) through `abandon_empty_lead_task`, with scoped Git/index and recorded original-byte evidence, explicit developer confirmation for legacy or historical work, and preserved task history. Reopen the plan item without inventing edits, acceptance, or a replacement. Keep real remaining changes and active verification protected; report actionable recovery guidance for `workspace_not_idle`.
+- Reject validation, revision and editing of abandoned tasks; retain their historical records. Capture scoped rollback evidence when starting new Lead work.
+
 ## v1.9.8
 
 - Distinguish Codex provider quota exhaustion from Gaston setup failures, preserve the enrolled role and actual attempt log, and display provider-reported retry guidance without inferring a timezone or scheduling a retry.
