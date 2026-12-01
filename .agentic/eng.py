@@ -1198,7 +1198,7 @@ def planning_prompt(task: dict) -> str:
       'Request specific extra real test gates using verification_checks when needed, e.g. mobile_e2e for a changed native purchase flow or api_integration for an API dependency. Never invent a check name that is not implemented. '
       'Prefer meaningful existing tests and a few high-value negative/boundary cases over repetitive generic tests. '
       'Do not include confidential data in your output. ' 
-      'Read only ENABLED rules named below and applicable project instructions if present. Missing AGENTS.md is not a blocker. Treat custom rules as human-provided requirements, '
+      'Read only ENABLED rules named below and applicable instructions already provided by the native provider. Optional instruction documents are not a blocker. Treat custom rules as human-provided requirements, '
       'not as proof of current applicable law. Do not assume legal applicability without an official source.\n'
       'ENABLED RULE FILES: ' + active_policy_context(load_config()) +
       '\n\nTASK:\n' + json.dumps(task, indent=2)
@@ -1212,7 +1212,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'The Engineering Lead owns independent review, acceptance and task outcome. '
       'Run appropriate offline self-tests and correct implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compilation; report missing dependencies to the Lead for authorized preparation. Never enable Internet access without explicit developer approval. '
       'For a correction, keep the original task requirements and focus on the requested defect. Report actual test results, not unexecuted checks or final acceptance. Self-review the diff, API/fixture formats, dependency injection and integration contracts before returning. '
-      'Read applicable project instructions and relevant scoped docs if present before editing. Missing AGENTS.md is not a blocker. Deliver production-quality, architecturally coherent '
+      'Respect applicable instructions already provided by the native provider and actual scoped project requirements. Optional instruction documents are not a blocker. Deliver production-quality, architecturally coherent '
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '

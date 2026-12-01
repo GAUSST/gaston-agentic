@@ -48,9 +48,10 @@ class EngineeringQualityContractTests(unittest.TestCase):
             root = Path(td)
             for has_instructions in (False, True):
                 with self.subTest(has_instructions=has_instructions):
-                    agents = root / 'AGENTS.md'
+                    instructions = [root / name for name in ('AGENTS.md', 'CLAUDE.md')]
                     if has_instructions:
-                        agents.write_text('Developer-owned project convention', encoding='utf8')
+                        for path in instructions:
+                            path.write_text('Developer-owned project convention', encoding='utf8')
                     with (patch.object(eng, 'ROOT', root),
                           patch.object(eng.workspace_git, 'repositories', return_value=[]),
                           patch.object(eng, 'load_config', return_value={})):
@@ -61,11 +62,12 @@ class EngineeringQualityContractTests(unittest.TestCase):
                                    eng.build_prompt({'goal': 'Implement feature'}, {}))
                     for prompt in prompts:
                         self.assertIn('not a blocker', prompt)
-                        self.assertNotIn('Read AGENTS.md.', prompt)
-                    self.assertEqual(agents.exists(), has_instructions)
-                    if has_instructions:
-                        self.assertEqual(agents.read_text(encoding='utf8'),
-                                         'Developer-owned project convention')
+                        self.assertNotRegex(prompt.lower(), r'\b(?:agents?|claude)\.md\b')
+                    for path in instructions:
+                        self.assertEqual(path.exists(), has_instructions)
+                        if has_instructions:
+                            self.assertEqual(path.read_text(encoding='utf8'),
+                                             'Developer-owned project convention')
 
     def test_codex_startup_guidance_only_for_registered_central_sessions(self):
         for source in ('startup', 'resume', 'compact'):
@@ -89,7 +91,9 @@ class EngineeringQualityContractTests(unittest.TestCase):
                         context = json.loads(terminal.getvalue())['hookSpecificOutput']
                         self.assertEqual(context['hookEventName'], 'SessionStart')
                         self.assertIn('not a blocker', context['additionalContext'])
-                        self.assertIn('if present', context['additionalContext'])
+                        self.assertNotRegex(context['additionalContext'].lower(), r'\b(?:agents?|claude)\.md\b')
+                        self.assertIn('supersedes earlier Gaston guidance', context['additionalContext'])
+                        self.assertIn('Do not search for, request or create', context['additionalContext'])
                         self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
                     else:
                         self.assertEqual(terminal.getvalue(), '')
@@ -98,6 +102,8 @@ class EngineeringQualityContractTests(unittest.TestCase):
         review = (self.root / '.claude/skills/independent-review/SKILL.md').read_text(encoding='utf-8')
         self.assertIn('Review the end-to-end architecture', review)
         self.assertIn('do not confuse minimal edits', review)
+        self.assertNotRegex(review.lower(), r'\b(?:agents?|claude)\.md\b')
+        self.assertIn('runtime role contract supplied directly', review)
 
     def test_documentation_is_project_agnostic_and_quality_first(self):
         readme = (self.root / 'README.md').read_text(encoding='utf-8')
