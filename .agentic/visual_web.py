@@ -1,4 +1,4 @@
-"""Managed real Vite application inspection, distinct from formal E2E acceptance."""
+"""Managed Vite or static website inspection, distinct from formal E2E acceptance."""
 from __future__ import annotations
 import json
 import os
@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -67,6 +68,61 @@ const { chromium } = require(cfg.module);
 """
 
 
+# Serve only public static assets on loopback. No directory listings or
+# private files; this does not execute project scripts or install dependencies.
+STATIC_SERVER = r"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+import mimetypes, shutil, sys
+
+root = Path(sys.argv[1]).resolve()
+allowed = {'.html','.htm','.css','.js','.mjs','.svg','.png','.jpg','.jpeg',
+           '.webp','.avif','.gif','.ico','.woff','.woff2','.ttf','.otf',
+           '.mp3','.wav','.ogg','.mp4','.webm'}
+private = {'node_modules','venv','target','build','dist','credentials','secrets','tests','e2e','playwright'}
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def asset(self):
+        try:
+            raw = unquote(urlsplit(self.path).path, errors='strict')
+            parts = raw.lstrip('/').split('/')
+            if parts[-1] == '': parts[-1] = 'index.html'
+            if any(not p or p.startswith('.') or p.lower() in private
+                   or '\\' in p or ':' in p or '\x00' in p for p in parts):
+                return None
+            path = root.joinpath(*parts)
+            if (path.suffix.lower() not in allowed and path.name not in ('robots.txt','sitemap.xml')) or not path.resolve().is_relative_to(root):
+                return None
+            for item in (path, *path.parents):
+                if item == root: break
+                if item.is_symlink() or getattr(item,'is_junction',lambda:False)():return None
+            if not path.is_file() or path.stat().st_nlink != 1:return None
+            return path
+        except (OSError, ValueError, UnicodeError):
+            return None
+    def send_asset(self, body):
+        path = self.asset()
+        if path is None:
+            self.send_error(404);return
+        try:
+            with path.open('rb') as source:
+                self.send_response(200)
+                self.send_header('Content-Type',mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+                self.send_header('Content-Length',str(path.stat().st_size))
+                self.send_header('X-Content-Type-Options','nosniff')
+                self.end_headers()
+                if body:shutil.copyfileobj(source,self.wfile)
+        except OSError:
+            self.close_connection=True
+    def do_GET(self):self.send_asset(True)
+    def do_HEAD(self):self.send_asset(False)
+
+ThreadingHTTPServer(('127.0.0.1', int(sys.argv[2])), Handler).serve_forever()
+"""
+
+
 def _contract(root, project, routes, widths, height, visible):
     folder = web._project(root, project)
     if type(visible) is not bool:
@@ -84,8 +140,10 @@ def _contract(root, project, routes, widths, height, visible):
         raise ValueError('height must be from 400 to 1800')
     node = shutil.which('node')
     vite = folder/'node_modules/vite/bin/vite.js'
-    if not node or not vite.is_file():
-        raise ValueError('Visual runner requires existing local Vite and Node; no automatic installation')
+    static=not (folder/'package.json').exists() and (folder/'index.html').is_file() and not (folder/'index.html').is_symlink()
+    if not node or (not static and not vite.is_file()):
+        raise ValueError('Visual runner requires Node and existing local Vite or a standalone index.html; no automatic installation')
+    if static:vite=None
     module = folder/'node_modules/@playwright/test'
     if not (module/'package.json').is_file():
         import playwright_tools
@@ -130,31 +188,42 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
 
     def inspect(api=None):
         env=web._environment()
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        if visible:
+            from playwright_tools import desktop_display_environment
+            env.update(desktop_display_environment())
+        try:
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        except OSError as exc:
+            return {'status':'blocked','project':project,'visual_only':True,'visible':visible,
+                    'reason':'Local HTTP socket unavailable: '+str(exc)[:250]}
         base=f'http://127.0.0.1:{port}'
         env.update(PLAYWRIGHT_BASE_URL=base,GASTON_WEB_PORT=str(port))
         if api:
             env.update(GASTON_API_BASE_URL=api,AGENTIC_TEST_API_BASE_URL=api)
             if api_env:env[api_env]=api
         result={'status':'blocked','project':project,'visual_only':True,'frontend_url':base,
-                'backend_url':api,'authenticated_fixture':bool(setup),'artifacts':output.relative_to(root).as_posix()}
+                'backend_url':api,'authenticated_fixture':bool(setup),'artifacts':output.relative_to(root).as_posix(),
+                'visible':visible,'frontend_kind':'static' if vite is None else 'vite'}
         frontend=browser=None
         try:
             with (output/'frontend.log').open('wb') as log:
-                frontend=subprocess.Popen([node,str(vite),'--host','127.0.0.1','--port',str(port),'--strictPort'],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**popen_kwargs())
+                command=([sys.executable,'-I','-c',STATIC_SERVER,str(folder),str(port)] if vite is None
+                         else [node,str(vite),'--host','127.0.0.1','--port',str(port),'--strictPort'])
+                frontend=subprocess.Popen(command,cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**popen_kwargs())
                 opener=build_opener(ProxyHandler({}))
                 deadline=time.monotonic()+60
                 ready=False
                 while frontend.poll() is None and time.monotonic()<deadline:
                     try:
-                        with opener.open(base+'/@vite/client',timeout=2) as response:
-                            ready=response.status==200 and 'javascript' in response.headers.get('Content-Type','')
+                        with opener.open(base+('/' if vite is None else '/@vite/client'),timeout=2) as response:
+                            expected='text/html' if vite is None else 'javascript'
+                            ready=response.status==200 and expected in response.headers.get('Content-Type','')
                         if ready and frontend.poll() is None:break
                     except (OSError,ValueError):pass
                     time.sleep(.2)
                 if not ready or frontend.poll() is not None:
-                    result['reason']='Owned Vite application did not become ready; inspect private frontend.log'
+                    result['reason']='Owned local application did not become ready; inspect private frontend.log'
                     return result
                 cfg={'module':str(module.resolve()),'base':base,'api':api,'setup':str(setup) if setup else None,
                      'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output)}
