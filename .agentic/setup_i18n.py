@@ -29,6 +29,7 @@ FRENCH = {
     'Patrol test scripts': 'Scénarios de test Patrol',
     'Configure test commands in .agentic/config.json': 'Configurer les commandes de test dans .agentic/config.json',
     'Install Git': 'Installer Git',
+    'Track the selected application directories with Git.': 'Suivre les dossiers applicatifs sélectionnés avec Git.',
     'Install Python 3.10+': 'Installer Python 3.10+',
     'Create an initial commit inside each application Git repository; required for reliable diff review': 'Créer un premier commit dans chaque dépôt applicatif pour fiabiliser la revue des modifications',
     'Choose which Java project to manage on the next ./dev init run': 'Choisir le projet Java à gérer lors du prochain ./dev init',
