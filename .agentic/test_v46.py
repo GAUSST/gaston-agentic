@@ -135,8 +135,10 @@ class ScopeLifecycleTests(Fixture):
         build=orch.read_record(self.folder/'build.json');build.update(status='blocked',questions=['Missing logic']);orch.put(self.folder/'build.json',build);orch.put(self.folder/'state.json',{'stage':'needs_lead_decision'})
         result=orch.resolve_questions(self.root,self.folder.name,{'Missing logic':'Use the documented contract'});self.assertTrue(result['requires_revision']);self.assertEqual(orch.read_record(self.folder/'build.json')['status'],'blocked')
     def test_abandon_empty_lead_preserves_history_not_acceptance(self):
+        self.init_git()
         plan,item=self.setup_plan('lead');orch.bind(self.root,plan,item,self.folder.name)
         orch.put(self.folder/'task.json',{'owner':'lead','work_plan_id':plan['id'],'work_item_id':'slice','write_scope':[self.code]});orch.put(self.folder/'build.json',{'status':'in_progress','changed_files':[]});orch.put(self.folder/'state.json',{'stage':'lead_implementing'})
+        orch.snapshot_native_lead_scope(self.root,self.folder)
         result=orch.abandon_empty_lead_task(self.root,self.folder.name,'Already addressed by previous slice')
         self.assertEqual(result['stage'],'abandoned');self.assertTrue(self.folder.exists());self.assertFalse(orch.plan_status(self.root,plan['id'])['all_items_done'])
     def test_abandon_with_edits_blocked(self):

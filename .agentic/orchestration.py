@@ -494,7 +494,14 @@ def snapshot_native_lead_scope(root,folder):
     try:before=workspace_git.existing_changes(root)
     except (OSError,ValueError,RuntimeError):return
     scope=read_record(folder/'task.json').get('write_scope') or []
-    put(folder/'native-lead-baseline.json',{'files':{p:v for p,v in before.items() if within(p,scope)},'recorded_at':time.time()})
+    baseline={'files':{p:v for p,v in before.items() if within(p,scope)},'recorded_at':time.time()}
+    try:
+        baseline['rollback_snapshot']=workspace_git.lead_rollback_snapshot(root,scope)
+    except (OSError,ValueError,RuntimeError):
+        # Older or uninspectable repositories still use native edit capture;
+        # abandonment must independently establish safe evidence.
+        pass
+    put(folder/'native-lead-baseline.json',baseline)
 
 
 def capture_native_lead_edits(root,folder):
@@ -540,7 +547,7 @@ def apply_edits(root, folder, edits, purpose):
     can extend a Builder task, but only outside a running Builder's scope.
     """
     root=Path(root).resolve();folder=Path(folder);task=read_record(folder/'task.json');state=read_record(folder/'state.json')
-    if state.get('lead_verified') or state.get('stage')=='superseded':raise ValueError('Task already accepted or superseded; use current task')
+    if state.get('lead_verified') or state.get('stage') in ('superseded','abandoned'):raise ValueError('Task already accepted, superseded or abandoned; use current task')
     if state.get('stage')=='slice_reviewed':raise ValueError('Slice already reviewed; create a new scoped remediation item in the plan')
     if not isinstance(edits,list) or not edits:raise ValueError('Supply exact file edits')
     own=task.get('owner')=='lead';takeover=state.get('stage')=='lead_takeover_required' or state.get('stage')=='lead_implementing' and state.get('takeover')
@@ -849,18 +856,92 @@ def resolve_questions(root,tid,answers,implementation_complete=False,completion_
     return {'status':'ready','task_id':tid,'requires_revision':False,'note':'Questions resolved; independent review and tests still required.'}
 
 
-def abandon_empty_lead_task(root,tid,reason):
-    folder,task,state=_idle_task(root,tid);build=read_record(folder/'build.json')
-    if task.get('owner')!='lead' or state.get('stage')!='lead_implementing' or lead_paths(folder) or build.get('changed_files') or task.get('checkpoint_acceptance'):
-        raise ValueError('Only an empty, unverified Lead implementation task can be abandoned')
-    if not isinstance(reason,str) or not reason.strip():raise ValueError('Record abandonment reason')
-    if task.get('work_plan_id') and task.get('work_item_id'):
-        plan=get_plan(root,task['work_plan_id']);item=plan['items'][task['work_item_id']]
-        if item.get('task_id')!=tid:raise ValueError('Task no longer owns plan item')
-        item.pop('task_id');item.setdefault('abandoned_tasks',[]).append(tid);put(plan_file(root,plan['id']),plan)
-    put(folder/'state.json',{**state,'stage':'abandoned','reason':reason,'abandoned_at':time.time()})
-    return {'status':'ready','task_id':tid,'stage':'abandoned','note':'Task retained; no files removed or work marked done.'}
+def _lead_rollback_evidence(root,folder,task,build):
+    """Prove the present scoped state against durable or legacy evidence."""
+    import workspace_git
+    scope=normalize_scope(root,task.get('write_scope'))
+    _scope_conflicts(root,scope,folder.name)
+    if build.get('scope_review_required'):
+        raise ValueError('Reconcile pending scope observations before abandoning the Lead task')
+    current=workspace_git.lead_rollback_snapshot(root,scope)
+    baseline=read_record(folder/'native-lead-baseline.json')
+    snapshot=baseline.get('rollback_snapshot')
+    if isinstance(snapshot,dict) and snapshot.get('scope')==current['scope']:
+        if current!=snapshot:
+            raise ValueError('Lead scope differs from its original Git baseline; preserve remaining changes')
+        proof='scoped_git_baseline'
+    elif isinstance(baseline.get('files'),dict):
+        # Releases before complete snapshots stored only dirty-file hashes.
+        # Never infer that a staged-only change or an unknown prior index is safe.
+        if current['files']!=baseline['files'] or not current['index_clean']:
+            raise ValueError('Lead scope differs from the recorded dirty-file baseline or has staged changes')
+        if not current['clean']:
+            # A legacy dirty baseline has no original Git HEAD or mode/index
+            # fingerprint. Require individual historical byte evidence below.
+            proof='legacy_dirty_baseline'
+        else:
+            proof='legacy_clean_baseline'
+    else:
+        # v1.7.8 tasks have no native baseline. A clean scoped Git state plus
+        # explicit developer confirmation and any available original byte
+        # hashes is sufficient to retire, never to accept, the old task.
+        if not current['clean']:
+            raise ValueError('Legacy Lead task has no baseline and its Git scope is not clean')
+        proof='legacy_clean_scope'
 
+    ledger=read_record(folder/'lead-edits.json').get('files',{})
+    intents=read_record(folder/'native-edit-intents.json').get('files',{})
+    historical=canonical_change_paths(set(ledger)|set(intents)|set(build.get('changed_files') or []))
+    for name in historical:
+        if not within(name,scope):
+            raise ValueError('Historical edit outside declared Lead scope: '+name)
+        target=path_for(root,name)
+        entries=[entry for entry in (ledger.get(name),intents.get(name)) if entry is not None]
+        for entry in entries:
+            if not isinstance(entry,dict) or 'before_sha256' not in entry:
+                raise ValueError('Missing original edit evidence for '+name)
+            before=entry['before_sha256']
+            # Native capture may record null for a previously clean tracked
+            # file, not only for a newly created file. Git baseline comparison
+            # is the evidence in that case, not a fabricated original digest.
+            unknown_native=(before is None and entry.get('purpose')=='native_implementation'
+                            and name not in current['files'])
+            if not unknown_native and digest(target)!=before:
+                raise ValueError('Historical Lead edit has not been reverted: '+name)
+        if proof=='legacy_dirty_baseline' and not entries:
+            raise ValueError('Incomplete historical byte evidence in legacy dirty scope: '+name)
+    if proof=='legacy_dirty_baseline' and any(name not in ledger and name not in intents for name in current['files']):
+        raise ValueError('Legacy dirty scope lacks original byte evidence; preserve the task')
+    return {'proof':proof,'scope':scope,'historical_paths':historical,
+            'snapshot':current,'had_history':bool(historical)}
+
+
+def abandon_empty_lead_task(root,tid,reason,*,developer_confirmed=False):
+    """Retire cancelled Lead work without discarding its evidence or accepting it."""
+    with mutation_guard(root):
+        folder,task,state=_idle_task(root,tid);build=read_record(folder/'build.json')
+        if task.get('owner')!='lead' or state.get('stage')!='lead_implementing' or task.get('checkpoint_acceptance'):
+            raise ValueError('Only an unverified Lead-owned implementation task can be abandoned')
+        if not isinstance(reason,str) or not reason.strip():
+            raise ValueError('Record abandonment reason')
+        evidence=_lead_rollback_evidence(root,folder,task,build)
+        if (evidence['had_history'] or evidence['proof']!='scoped_git_baseline') and developer_confirmed is not True:
+            raise ValueError('Confirm the developer explicitly cancelled this task and reverted its intended changes; pass developer_confirmed=true only after that confirmation')
+        if task.get('work_plan_id') and task.get('work_item_id'):
+            plan=get_plan(root,task['work_plan_id']);item=plan['items'][task['work_item_id']]
+            if item.get('task_id')==tid:
+                item.pop('task_id')
+                if tid not in item.setdefault('abandoned_tasks',[]):item['abandoned_tasks'].append(tid)
+                put(plan_file(root,plan['id']),plan)
+            elif tid not in item.get('abandoned_tasks',[]):
+                raise ValueError('Task no longer owns plan item')
+            # A previous interrupted transition may already have unbound the
+            # plan. The same task can finish the transition after fresh proof.
+        put(folder/'state.json',{**state,'stage':'abandoned','reason':reason.strip(),
+            'abandoned_at':time.time(),'lead_verified':False,'resumable':False,
+            'abandonment_evidence':evidence,'developer_confirmed':developer_confirmed is True})
+        return {'status':'ready','task_id':tid,'stage':'abandoned','proof':evidence['proof'],
+                'note':'Task and historical edits retained; plan item reopened, no files removed or work marked done.'}
 
 def declare_review_only_documents(root,tid,paths,reason):
     import acceptance_audit

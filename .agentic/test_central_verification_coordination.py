@@ -51,3 +51,145 @@ class CoordinationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with c.reserve(self.root,'backend','backend'):raise RuntimeError('failed')
         self.assertIsNone(c.active(self.root))
+
+    def _lead_task(self, scope=None, snapshot=False):
+        scope = scope or ['backend/service.java']
+        tid = 'task-lead-rollback-01'
+        plan_id = orch.create_plan(self.root, 'Diagnose service', [
+            {'id':'diagnose','owner':'lead','kind':'implement','goal':'Investigate service',
+             'paths':scope,'acceptance_criteria':['Actual behavior is verified']},
+        ])['plan_id']
+        plan = orch.get_plan(self.root,plan_id)
+        folder = orch.project_state(self.root)/'runs'/tid
+        orch.put(folder/'task.json',{'owner':'lead','write_scope':scope,
+                                     'work_plan_id':plan_id,'work_item_id':'diagnose'})
+        orch.put(folder/'build.json',{'status':'in_progress','changed_files':[]})
+        if snapshot:
+            orch.snapshot_native_lead_scope(self.root,folder)
+            self.assertIn('rollback_snapshot',orch.read_record(folder/'native-lead-baseline.json'))
+        orch.put(folder/'state.json',{'stage':'lead_implementing','lead_verified':False})
+        orch.bind(self.root,plan,plan['items']['diagnose'],tid)
+        return folder,plan_id
+
+    def _assert_blocked(self):
+        with self.assertRaises(c.Busy) as exc:
+            with c.reserve(self.root,'backend','backend'):
+                self.fail('Overlapping verification must not start')
+        self.assertEqual(exc.exception.fields['blocker'],'workspace_not_idle')
+        self.assertTrue(any('recovery_hint' in worker for worker in exc.exception.fields['workers']))
+
+    def test_legacy_rollback_releases_workspace_and_preserves_history(self):
+        folder,plan_id=self._lead_task()
+        source=self.root/'backend/service.java'
+        original=source.read_bytes()
+        orch.apply_edits(self.root,folder,[{'path':'backend/service.java',
+            'before_sha256':orch.digest(source),'content':'class Service { int x; }'}],'implementation')
+        build=orch.read_record(folder/'build.json')
+        build['changed_files']=['backend/service.java']
+        orch.put(folder/'build.json',build)
+        source.write_bytes(original)
+        unrelated=self.root/'admin/app.ts'
+        unrelated.write_text('export const unrelated = 1')
+        ledger=(folder/'lead-edits.json').read_bytes()
+        report=(folder/'build.json').read_bytes()
+        self._assert_blocked()
+        with self.assertRaisesRegex(ValueError,'explicitly cancelled'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Diagnosis cancelled')
+        result=orch.abandon_empty_lead_task(self.root,folder.name,'Developer cancelled and reverted',
+                                           developer_confirmed=True)
+        self.assertEqual(result['stage'],'abandoned')
+        self.assertEqual(result['proof'],'legacy_clean_scope')
+        state=orch.read_record(folder/'state.json')
+        self.assertFalse(state['lead_verified'])
+        self.assertFalse(state['resumable'])
+        self.assertEqual(state['abandonment_evidence']['historical_paths'],['backend/service.java'])
+        self.assertEqual((folder/'lead-edits.json').read_bytes(),ledger)
+        self.assertEqual((folder/'build.json').read_bytes(),report)
+        item=orch.get_plan(self.root,plan_id)['items']['diagnose']
+        self.assertNotIn('task_id',item)
+        self.assertEqual(item['abandoned_tasks'],[folder.name])
+        self.assertEqual(orch.item_status(self.root,item),'pending')
+        self.assertFalse(orch.plan_status(self.root,plan_id)['all_items_done'])
+        self.assertEqual(source.read_bytes(),original)
+        self.assertEqual(unrelated.read_text(),'export const unrelated = 1')
+        with c.reserve(self.root,'backend','backend'):
+            pass
+        with self.assertRaisesRegex(ValueError,'abandoned'):
+            orch.apply_edits(self.root,folder,[{'path':'backend/service.java',
+                'before_sha256':orch.digest(source),'content':'class Service { int y; }'}],'implementation')
+
+    def test_remaining_unstaged_or_staged_only_changes_still_block(self):
+        folder,_=self._lead_task()
+        source=self.root/'backend/service.java'
+        original=source.read_bytes()
+        source.write_text('class Service { int x; }')
+        with self.assertRaisesRegex(ValueError,'scope is not clean'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        subprocess.run(['git','add','service.java'],cwd=source.parent,check=True)
+        source.write_bytes(original)
+        # The worktree matches HEAD, but the index still contains a change.
+        with self.assertRaisesRegex(ValueError,'scope is not clean'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        self._assert_blocked()
+        self.assertEqual(orch.read_record(folder/'state.json')['stage'],'lead_implementing')
+
+    def test_snapshot_preserves_preexisting_staged_and_dirty_content(self):
+        source=self.root/'backend/service.java'
+        source.write_text('class Service { int staged; }')
+        subprocess.run(['git','add','service.java'],cwd=source.parent,check=True)
+        source.write_text('class Service { int developer; }')
+        original=source.read_bytes()
+        folder,_=self._lead_task(snapshot=True)
+        orch.apply_edits(self.root,folder,[{'path':'backend/service.java',
+            'before_sha256':orch.digest(source),'content':'class Service { int proposed; }'}],'implementation')
+        with self.assertRaisesRegex(ValueError,'original Git baseline'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        source.write_bytes(original)
+        index_before=subprocess.run(['git','diff','--cached','--binary','HEAD'],
+                                    cwd=source.parent,capture_output=True,check=True).stdout
+        result=orch.abandon_empty_lead_task(self.root,folder.name,'Developer reverted proposal',
+                                           developer_confirmed=True)
+        self.assertEqual(result['proof'],'scoped_git_baseline')
+        self.assertEqual(source.read_bytes(),original)
+        self.assertEqual(subprocess.run(['git','diff','--cached','--binary','HEAD'],
+                         cwd=source.parent,capture_output=True,check=True).stdout,index_before)
+        with c.reserve(self.root,'backend','backend'):
+            pass
+
+    def test_snapshot_detects_new_unrecorded_native_file(self):
+        scope=['backend/service.java','backend/new.java']
+        folder,_=self._lead_task(scope=scope,snapshot=True)
+        new=self.root/'backend/new.java'
+        new.write_text('class New {}')
+        with self.assertRaisesRegex(ValueError,'original Git baseline'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        new.unlink()
+        self.assertEqual(orch.abandon_empty_lead_task(self.root,folder.name,'No implementation needed')['stage'],'abandoned')
+
+    def test_missing_git_scope_and_unresolved_observations_fail_closed(self):
+        folder,_=self._lead_task(scope=['backend/service.java','outside.txt'])
+        with self.assertRaisesRegex(ValueError,'covering the full Lead scope'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        task=orch.read_record(folder/'task.json')
+        task['write_scope']=['backend/service.java']
+        orch.put(folder/'task.json',task)
+        build=orch.read_record(folder/'build.json')
+        build['scope_review_required']=['outside.txt']
+        orch.put(folder/'build.json',build)
+        with self.assertRaisesRegex(ValueError,'pending scope observations'):
+            orch.abandon_empty_lead_task(self.root,folder.name,'Cancelled',developer_confirmed=True)
+        self._assert_blocked()
+
+    def test_abandoned_task_cannot_be_validated_or_reopened(self):
+        import verification_mcp as vm
+        folder,_=self._lead_task(snapshot=True)
+        orch.abandon_empty_lead_task(self.root,folder.name,'No edits required')
+        with patch.object(vm,'ROOT',self.root),patch.object(vm,'_authorized_delegate',return_value=True):
+            self.assertFalse(vm._checkpoint_current(folder))
+            check=vm.run_task_acceptance_check(folder.name,'backend',project='backend')
+            self.assertEqual(check['status'],'blocked')
+            self.assertIn('retired',check['reason'].lower())
+            result=vm.finalize_delegated_task(folder.name,reviewed=True,review_notes='Inspected')
+            self.assertEqual(result['status'],'blocked')
+            self.assertIn('abandoned',result['reason'].lower())
+        self.assertEqual(orch.read_record(folder/'state.json')['stage'],'abandoned')

@@ -182,7 +182,10 @@ def reserve(root,kind,project,*,integrated=False,task_id=None):
             if state.get('stage') in ('lead_implementing','lead_takeover_required'):
                 task=orch.read_record(folder/'task.json')
                 if overlaps(scope,task.get('write_scope')):
-                    conflicts.append({'task_id':folder.name,'scope':task.get('write_scope'),'stage':state['stage']})
+                    conflict={'task_id':folder.name,'scope':task.get('write_scope'),'stage':state['stage']}
+                    if state['stage']=='lead_implementing' and task.get('owner')=='lead':
+                        conflict['recovery_hint']='If cancelled and reverted, use abandon_empty_lead_task after explicit developer confirmation; otherwise complete the real work.'
+                    conflicts.append(conflict)
         if conflicts:raise Busy('Verification scope overlaps active implementation, or isolation is unknown.',blocker='workspace_not_idle',workers=conflicts)
         job={}
         if kind in ('flutter_analyze','flutter_tests'):
