@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 import secrets
 import xml.etree.ElementTree as ET
@@ -84,8 +85,9 @@ def required_java_release(project: Path) -> int | None:
 
 
 def _jdk_version(home: Path) -> int | None:
-    javac=home/'bin'/'javac'
-    java=home/'bin'/'java'
+    suffix='.exe' if os.name=='nt' else ''
+    javac=home/'bin'/('javac'+suffix)
+    java=home/'bin'/('java'+suffix)
     if not javac.is_file() or not java.is_file():return None
     try:
         proc=subprocess.run([str(javac),'-version'],stdout=subprocess.PIPE,
@@ -109,6 +111,11 @@ def installed_jdks() -> list[dict]:
                    Path.home()/'.asdf/installs/java',Path.home()/'.local/share/mise/installs/java'):
         if parent.is_dir():
             candidates.extend(sorted(x for x in parent.iterdir() if x.is_dir() or x.is_symlink()))
+    if sys.platform=='darwin':
+        for parent in (Path('/Library/Java/JavaVirtualMachines'),Path.home()/'Library/Java/JavaVirtualMachines'):
+            if parent.is_dir():
+                try:candidates.extend(x/'Contents/Home' for x in sorted(parent.iterdir()))
+                except OSError:pass
     found={}
     for candidate in candidates:
         try: candidate=candidate.resolve(strict=True)

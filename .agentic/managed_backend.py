@@ -77,10 +77,47 @@ def _env(root,jdk,*,allow_docker=True):
         env['JAVA_HOME']=jdk['home'];env['PATH']=str(Path(jdk['home'])/'bin')+os.pathsep+env.get('PATH','')
     return env,cache
 
-def _stop(proc):
+def _launch(cmd,*,cwd,env,log):
+    from platform_compat import WINDOWS,prepare_subprocess,popen_kwargs,_WindowsVerificationJob
+    command,child_env,_=prepare_subprocess(cmd,env)
+    kwargs=dict(cwd=cwd,env=child_env,stdout=log,stderr=subprocess.STDOUT,close_fds=True,**popen_kwargs())
+    if not WINDOWS:
+        return subprocess.Popen(command,stdin=subprocess.DEVNULL,**kwargs),None
+    # Assign a gate to a private job before the Maven shim may create children.
+    # This also retains ownership if the PowerShell/CMD parent exits early.
+    job=_WindowsVerificationJob()
+    proc=None;assigned=False
+    gate=("import json,subprocess,sys\n"
+          "if sys.stdin.buffer.read(1)!=b'1':sys.exit(125)\n"
+          "try:sys.exit(subprocess.call(json.loads(sys.argv[1]),stdin=subprocess.DEVNULL))\n"
+          "except OSError as exc:print(str(exc),file=sys.stderr);sys.exit(127)\n")
+    try:
+        proc=subprocess.Popen([sys._base_executable,'-I','-c',gate,json.dumps(command)],
+                              stdin=subprocess.PIPE,**kwargs)
+        job.assign(proc);assigned=True
+        proc.stdin.write(b'1');proc.stdin.close()
+        return proc,job
+    except BaseException:
+        try:
+            if assigned:job.stop()
+            elif proc is not None:
+                if proc.stdin and not proc.stdin.closed:proc.stdin.close()
+                if proc.poll() is None:proc.kill()
+            if proc is not None:proc.wait(timeout=5)
+        finally:job.close()
+        raise
+
+
+def _stop(proc,job=None):
     # Never signal a PID taken from an untrusted file.
     from platform_compat import stop_owned
-    stop_owned(proc, isolated_group=True, grace_seconds=10)
+    if job is None:
+        stop_owned(proc, isolated_group=True, grace_seconds=10)
+        return
+    try:
+        job.stop()
+        proc.wait(timeout=5)
+    finally:job.close()
 
 def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
@@ -154,14 +191,13 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
             'network_usage':'unknown',
             'network_attempted':None,
             'network_scope':'Maven dependency resolution only; application and test code are not OS-network-isolated'}
-    proc=None
+    proc=job=None
     captured_stdout='';captured_stderr=''
     # Private fixture logs may include test OTPs. Never send raw logs through MCP.
     with tempfile.TemporaryDirectory(prefix='gaston-e2e-',dir=local) as td:
         try:
             with open(Path(td)/'startup.log','wb') as log:
-                from platform_compat import popen_kwargs
-                proc=subprocess.Popen(cmd,cwd=project,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,**popen_kwargs())
+                proc,job=_launch(cmd,cwd=project,env=env,log=log)
                 deadline=time.monotonic()+startup_timeout;ready=False
                 while time.monotonic()<deadline and proc.poll() is None:
                     check=subprocess.run(['curl','--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
@@ -197,7 +233,7 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
                         if extra.returncode!=0:
                             (Path(td)/'scenario.log').write_text(extra.stdout[-32000:]+'\n'+extra.stderr[-32000:],encoding='utf8')
                             result.update(status='fail',reason='Stateful application scenario driver failed')
-        except (OSError,subprocess.TimeoutExpired) as exc:
+        except (OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Managed backend launch/check did not complete: '+type(exc).__name__)
         finally:
             try:
@@ -214,8 +250,8 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
                 result['network_usage']='unknown'
                 result['network_attempted']=None
             if proc:
-                try:_stop(proc);result['process_cleanup']='complete'
-                except (OSError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
+                try:_stop(proc,job);result['process_cleanup']='complete'
+                except (OSError,RuntimeError,subprocess.TimeoutExpired):result.update(status='blocked',process_cleanup='failed',reason='Could not confirm owned application termination')
             if result['status']!='pass':
                 # Preserve private synthetic-test diagnostics for the Lead to
                 # inspect locally; never dump raw fixture OTPs/tokens into MCP.
