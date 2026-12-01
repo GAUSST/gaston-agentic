@@ -76,7 +76,7 @@ class CoordinationTests(unittest.TestCase):
             with c.reserve(self.root,'backend','backend'):
                 self.fail('Overlapping verification must not start')
         self.assertEqual(exc.exception.fields['blocker'],'workspace_not_idle')
-        self.assertTrue(any('recovery_hint' in worker for worker in exc.exception.fields['workers']))
+        self.assertTrue(any('recovery_hint' in worker for worker in exc.exception.fields['active_builder_tasks']))
 
     def test_legacy_rollback_releases_workspace_and_preserves_history(self):
         folder,plan_id=self._lead_task()

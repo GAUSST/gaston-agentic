@@ -127,7 +127,7 @@
     ".agentic/web_acceptance.py": "7aa1ebf5f4bdd010d5d327095f0273d57e479aa070fea50088980cbbc1a11fd2",
     ".agentic/test_central_web_acceptance.py": "8276aa8cb2671f4313cea8a1c8c270ec7120740d472f51443e6713e1d18a570b",
     ".agentic/verification_coordination.py": "9029e16b7be2f78c69de53fa900f6fb2f1a5bbeff0b0503ae18b3810dbb5b14f",
-    ".agentic/test_central_verification_coordination.py": "3d1ce9e04990f64005dc5d9e7c4348446b1ce509f1dfd79a25621f72c5e9add1",
+    ".agentic/test_central_verification_coordination.py": "2021b0e04669744e032c0b86fb1d105641c8c640f91635703e178b3d8d75de75",
     ".agentic/test_central_context_continuation.py": "ed5851430e580007d7da55e4ae730f5fbf6be1caeb67d7746ff0f60114b54295",
     ".agentic/test_central_split_browser.py": "93d3ed7e6a637879cfa634c4211dd843c82749c0db28388fb56991bd79c00f20",
     ".agentic/visual_web.py": "887c667b51a66db0dc9f3826ed5c556937aeb385672361dc09c1ca7851a2cbeb",
