@@ -33,6 +33,53 @@ class RunProcessEncodingTests(unittest.TestCase):
             log = output.read_text(encoding="utf-8")
             return result, log
 
+    def test_codex_usage_limit_diagnostics_do_not_echo_provider_payload(self):
+        message = "You've hit your usage limit. Retry at 03:48; private marker"
+        events = [
+            {"type": "error", "message": message},
+            {"type": "turn.failed", "error": {"message": message}},
+        ]
+        for event in events:
+            with self.subTest(event_type=event["type"]):
+                line = json.dumps(event)
+                self.assertTrue(eng.codex_usage_limit_in_output(line))
+                summary = eng.format_stream_line(line, ai=True)
+                self.assertIn("provider usage limit reached", summary)
+                self.assertNotIn("private marker", summary)
+                self.assertNotIn("03:48", summary)
+
+    def test_codex_quota_diagnostics_ignore_other_events_and_malformed_data(self):
+        events = [
+            {"type": "item.completed", "item": {"type": "error", "message": "usage limit"}},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "usage limit"}},
+            {"type": "error", "message": "authentication failed"},
+            {"type": "turn.failed", "error": {"message": None}},
+            {"type": "error", "message": ["usage limit"]},
+            None, [],
+        ]
+        stdout = "not JSON\n" + "\n".join(json.dumps(event) for event in events)
+        self.assertFalse(eng.codex_usage_limit_in_output(stdout))
+        self.assertEqual(eng.format_stream_line(json.dumps(events[2]), ai=True),
+                         "agent reported an error; inspect the log")
+
+    def test_codex_quota_failed_child_preserves_thread_and_log(self):
+        thread_id = "12345678-1234-5678-9abc-123456789abc"
+        events = [
+            {"type": "thread.started", "thread_id": thread_id},
+            {"type": "item.completed", "item": {"type": "error",
+             "message": "[features].multi_agent is deprecated"}},
+            {"type": "error", "message": "You've hit your usage limit."},
+            {"type": "turn.failed", "error": {"message": "You've hit your usage limit."}},
+        ]
+        payload = "\n".join(json.dumps(event) for event in events) + "\n"
+        result, log = self._run_ai_child(
+            "import sys; sys.stdout.write(" + repr(payload) + "); sys.exit(1)")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(eng.extract_codex_thread(result.stdout), thread_id)
+        self.assertTrue(eng.codex_usage_limit_in_output(result.stdout))
+        self.assertIn("[features].multi_agent is deprecated", log)
+        self.assertIn("You've hit your usage limit.", log)
+
     def test_ai_stdout_and_stderr_are_decoded_as_utf8(self):
         stdout = "Codex: \u009d — café — 東京 — 😀"
         stderr = "diagnostic: naïve façade — 😀"
