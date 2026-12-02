@@ -74,6 +74,24 @@ class BuilderAutonomyTests(unittest.TestCase):
                 self.assertNotIn('GASTON_LEAD_TOKEN',kw['env'])
                 self.assertEqual(kw['env']['USER_PLUGIN_SETTING'],'retained')
 
+    def test_codex_never_accepts_stale_structured_output(self):
+        out=self.root/'prior.json'
+        prior='{"status":"done","summary":"previous invocation"}'
+        out.write_text(prior,encoding='utf8')
+        def execute(args,path,**kwargs):
+            pending=Path(args[args.index('--output-last-message')+1])
+            self.assertNotEqual(pending,out)
+            self.assertFalse(pending.exists())
+            return subprocess.CompletedProcess(args,0,stdout=json.dumps({'type':'thread.started','thread_id':SID}))
+        with patch.object(eng,'SESSIONS',self.session),patch.object(eng,'command_exists',return_value=True), \
+             patch.object(eng.ti,'begin_builder',return_value=({'id':SID},None,None)), \
+             patch.object(eng,'codex_effort_args',return_value=[]), \
+             patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='true')), \
+             patch.object(eng,'run_process',side_effect=execute):
+            with self.assertRaises(SystemExit):
+                eng.codex_structured('implement',{'type':'object'},out,'model','workspace-write',role='build')
+        self.assertEqual(out.read_text(encoding='utf8'),prior)
+
     def test_claude_interactive_builder_restores_discovery(self):
         cfg={'preferences':{'builder':'claude','reviewer':'claude'},'models':{'claude_builder':'claude-sonnet-5-5'},'reasoning':{'claude_builder':'low'}}
         with patch.object(eng,'SESSIONS',self.session),patch.object(eng,'recover_claude_session',return_value={'id':SID}),\
