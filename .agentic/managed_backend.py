@@ -11,6 +11,9 @@ from pathlib import Path
 import backend_runner
 
 DESCRIPTOR='gaston-e2e.json'
+# Shared by managed API and browser launches. The browser worker reserves
+# 300 seconds outside the test suite for startup and teardown.
+DEFAULT_STARTUP_TIMEOUT = 240
 
 def _inside(parent, value):
     if not isinstance(value,str) or Path(value).is_absolute() or '..' in Path(value).parts:
@@ -211,7 +214,7 @@ def _confirm_endpoint_closed(port, *, timeout=10):
         time.sleep(.05)
 
 
-def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
+def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
     """Keep app, readiness requests and scenario driver in one boundary."""
     options = dict(startup_timeout=startup_timeout, suite_timeout=suite_timeout,
@@ -229,7 +232,7 @@ def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check
                                         **({'allow_docker':True} if allow_docker else {}))
 
 
-def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
+def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)

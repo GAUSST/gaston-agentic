@@ -103,6 +103,13 @@ class WebAcceptanceTests(unittest.TestCase):
 
 
 class ManagedStartupEvidenceTests(unittest.TestCase):
+    def test_api_and_browser_share_bounded_startup_budget(self):
+        import inspect
+        self.assertEqual(managed_backend.DEFAULT_STARTUP_TIMEOUT,240)
+        for launch in (managed_backend.run, managed_backend._run):
+            self.assertEqual(inspect.signature(launch).parameters['startup_timeout'].default,240)
+        self.assertLessEqual(managed_backend.DEFAULT_STARTUP_TIMEOUT+60,300)
+
     def run_probes(self, responses, *, exit_code=None, budget=1):
         import subprocess
         from types import SimpleNamespace
