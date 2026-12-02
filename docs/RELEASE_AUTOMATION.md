@@ -4,6 +4,10 @@ This is a repository-maintainer setup, not an installation or update step for Ga
 
 After successful native CLI validation of the current main commit, the publication workflow detects a new manifest version, signs its exact commit, checks GitHub's verified annotated tag and publishes the release. Pull-request runs, failed runs, stale main commits and already published versions do not publish. Existing tags are never replaced. The current client signature policy is unchanged.
 
+## Release numbering
+
+Maintainer decision: the next publication after v1.9.11 must be v2.1.2. Each component of every newly published version is an integer from 0 through 10 inclusive. Later releases must increase numerically and remain within this range. The numbering cap is a publication policy, not an updater compatibility restriction: previously signed releases are unchanged. Do not invent a different rollover rule. Both signed publication paths enforce the policy before creating a release. Policy-only changes may retain the already-published identity without creating or replacing its tag.
+
 ## Configure once
 
 In the official repository's Settings → Secrets and variables → Actions, configure:

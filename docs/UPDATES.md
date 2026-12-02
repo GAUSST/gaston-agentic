@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.1.2
+
+- Honor the maintainer's bounded release-number decision at publication, without rejecting historical signed payloads during install or update.
+- Distinguish noninteractive Codex bootstrap/review permissions from the developer-selected session-local interactive approval request. Existing sessions and provider restrictions remain intact; setup and session diagnostics report requested policy separately from observed native turns. No tool approvals, network permissions or native configuration are changed automatically.
+- Require invocation-specific structured output from Codex instead of accepting a stale prior result. Native approval-enabled execution and visible browser capability still require real host evidence.
+
 ## v1.9.11
 
 - Harden hosted Java fixture dependency preparation against changing Maven plugin defaults and cached missing-artifact results. Managed backend cleanup now verifies loopback endpoint closure after owned process termination, with bounded retries, Windows TCP listener-table evidence, and fail-closed diagnostics; no unrelated process is terminated.

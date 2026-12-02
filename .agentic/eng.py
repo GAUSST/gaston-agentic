@@ -731,17 +731,65 @@ def codex_builder_env() -> dict:
     return env
 
 
-def codex_lead_permission_args(*, interactive: bool) -> list[str]:
-    """Interactive Lead uses native workspace writes; structured review stays read-only.
+def codex_lead_permission_args(*, interactive: bool, approval_mode='inherit') -> list[str]:
+    """Explicit session-local prompt policy; never auto-approve a native tool.
 
-    Interactive Codex retains its configured native approval policy. Scripted
-    reviews cannot solicit permission and must report blocked operations.
-    Scoped verifier operations remain available in both modes.
+    Only an interactive Lead with developer-selected on-request may request
+    native approval prompts. Structured reviews keep read-only/never even
+    when they reuse the same enrolled session. Managed native requirements
+    remain authoritative; never fall back to unrestricted execution.
     """
+    if approval_mode not in ('inherit','on-request'):
+        raise ValueError('Unknown Codex interactive approval preference')
     args = ['--sandbox', 'workspace-write' if interactive else 'read-only']
     if not interactive:
         args += ['-c', 'approval_policy="never"']
+    elif approval_mode=='on-request':
+        args += ['-c', 'approval_policy="on-request"']
     return args
+
+
+def codex_interactive_approval_mode(cfg):
+    """Existing projects can choose a session-local mode without reinstalling."""
+    from setup_wizard import select_codex_lead_approval
+    pref=cfg.get('preferences',{})
+    return select_codex_lead_approval(pref, interactive=sys.stdin.isatty() and sys.stdout.isatty(),
+                                     lang=pref.get('setup_language','en'))
+
+
+def codex_last_turn_policy(root, sid):
+    """Bounded native transcript facts, not proof of current approval policy."""
+    path=ti._native_file('codex',sid)
+    if path is None:return 'unknown'
+    try:
+        with path.open('rb') as stream:
+            first=stream.readline(256*1024)
+            meta=json.loads(first)
+            payload=meta.get('payload',{})
+            if (meta.get('type')!='session_meta' or not isinstance(payload,dict)
+                    or str(payload.get('id',payload.get('session_id',''))).lower()!=str(sid).lower()
+                    or not isinstance(payload.get('cwd'),str)
+                    or Path(payload['cwd']).resolve()!=Path(root).resolve()):
+                return 'unknown'
+            stream.seek(0,os.SEEK_END)
+            length=stream.tell()
+            offset=max(0,length-1024*1024)
+            stream.seek(offset)
+            if offset:stream.readline()
+            latest='unknown'
+            for raw in stream:
+                try:record=json.loads(raw)
+                except (ValueError,UnicodeError):continue
+                if not isinstance(record,dict) or record.get('type')!='turn_context':continue
+                context=record.get('payload')
+                if not isinstance(context,dict):continue
+                cwd=context.get('cwd')
+                if isinstance(cwd,str) and Path(cwd).resolve()!=Path(root).resolve():continue
+                policy=context.get('approval_policy')
+                latest=policy if policy in ('never','on-request','on-failure','untrusted') else 'unknown'
+            return latest
+    except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
+        return 'unknown'
 
 
 def codex_lead_mcp_args(*, interactive=False, include_maestro=False) -> list[str]:
@@ -866,7 +914,7 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
         if git_root.returncode != 0 or git_root.stdout.strip() != 'true':
             cmd.append('--skip-git-repo-check')
         if model: cmd += ['--model', model]
-        output_target=path.with_name(path.stem+'-pending-'+uuid.uuid4().hex+'.json') if rotation is not None else path
+        output_target=path.with_name(path.stem+'-pending-'+uuid.uuid4().hex+'.json')
         cmd += ['--output-schema', str(schema_file), '--output-last-message', str(output_target)]
         if existing: cmd += ['resume', existing['id']]
         cmd += ['-']
@@ -913,8 +961,12 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
         if not output_target.exists():
             SESSIONS.mark('codex', 'attention',role=session_role)
             fail(f'Codex {role} returned no structured output; session preserved')
-        data = load_json(output_target)
-        if output_target!=path:os.replace(output_target,path)
+        try:
+            data = load_json(output_target)
+        except SystemExit:
+            SESSIONS.mark('codex','attention',role=session_role)
+            raise
+        os.replace(output_target,path)
         SESSIONS.mark('codex', 'ready',role=session_role)
         return data
 
@@ -1804,6 +1856,9 @@ def show_sessions():
         print(label + f' {state} | {entry["id"]}')
         print(' '*19 + ('Registered' if hooks_ok else 'Hooks not configured') + ' | '+
               f'Last used: {entry.get("last_used_at","unknown")}')
+        if provider=='codex' and role=='reviewer':
+            print(' '*19+'Requested interactive policy: '+str(prefs.get('codex_lead_approval','not selected'))+
+                  ' | Last recorded native turn: '+codex_last_turn_policy(ROOT,entry['id']))
     print('')
     show_native_process_diagnostics()
     for provider in ('claude','codex'):
@@ -2031,6 +2086,9 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         else:
             print('No approved external project context registered (optional). Continue current work; automatic Lead rotation requires approved context.',flush=True)
     model=cfg.get('models',{}).get(agent+'_'+role,'')
+    # Choose before a fresh bootstrap so a cancelled choice does not consume
+    # model quota or create a new session. Never edit native config files.
+    approval_mode=codex_interactive_approval_mode(cfg) if agent=='codex' and role=='reviewer' else 'inherit'
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
@@ -2039,8 +2097,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
         if agent=='codex':
-            if role=='reviewer':print(codex_approval_notice(ROOT),flush=True)
-            cmd=['codex',*(codex_lead_permission_args(interactive=True) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
+            if role=='reviewer':
+                print(codex_approval_notice(ROOT),flush=True)
+                print('Codex Lead session policy request: '+approval_mode+
+                      '; last recorded turn: '+codex_last_turn_policy(ROOT,existing['id'])+
+                      '. Actual native approval prompts and tool execution remain authoritative.',flush=True)
+            cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
                  *(codex_lead_mcp_args(interactive=True,include_maestro=visual) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
                  *(['--model',model] if model else []),'resume',existing['id']]

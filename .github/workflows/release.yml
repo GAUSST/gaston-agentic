@@ -101,11 +101,14 @@ jobs:
         shell: bash
         run: |
           python - <<'PYCODE'
-          import json, os, urllib.request
+          import json, os, sys, urllib.request
+          sys.path.insert(0, '.agentic')
+          from release_audit import validate_new_release
           repo=os.environ['REPOSITORY']; tag=os.environ['TAG']; token=os.environ['GH_TOKEN']
           def fetch(path):
               req=urllib.request.Request('https://api.github.com/repos/'+repo+'/'+path,headers={'Authorization':'Bearer '+token,'User-Agent':'Gaston-release/1.5.5','Accept':'application/vnd.github+json'})
               with urllib.request.urlopen(req,timeout=15) as r: return json.load(r)
+          validate_new_release(tag,fetch('releases/latest')['tag_name'])
           ref=fetch('git/ref/tags/'+tag)
           assert ref['object']['type']=='tag', 'Release tag must be annotated and signed'
           obj=fetch('git/tags/'+ref['object']['sha'])

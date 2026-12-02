@@ -122,7 +122,11 @@ class NativeLeadPolicyTests(unittest.TestCase):
         import inspect
         self.assertEqual(eng.codex_lead_permission_args(interactive=True),['--sandbox','workspace-write'])
         self.assertEqual(eng.codex_lead_permission_args(interactive=False),['--sandbox','read-only','-c','approval_policy="never"'])
-        self.assertIn('codex_lead_permission_args(interactive=True)',inspect.getsource(eng.chat_command))
+        self.assertEqual(eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'),
+                         ['--sandbox','workspace-write','-c','approval_policy="on-request"'])
+        self.assertEqual(eng.codex_lead_permission_args(interactive=False,approval_mode='on-request'),
+                         ['--sandbox','read-only','-c','approval_policy="never"'])
+        self.assertIn('codex_lead_permission_args(interactive=True,approval_mode=approval_mode)',inspect.getsource(eng.chat_command))
         self.assertIn('codex_lead_permission_args(interactive=False)',inspect.getsource(eng.codex_structured))
         self.assertIn('lead_runtime_brief()',inspect.getsource(eng.codex_structured))
 
