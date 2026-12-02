@@ -441,6 +441,20 @@ def select_codex_routine_tools(preferences, *, approval_mode, interactive, lang=
     return 'routine-v1' if accepted else 'native'
 
 
+def select_codex_browser_tools(preferences, *, interactive, lang='en', change=False):
+    """A separate explicit choice: previous routine approval excluded browser MCPs."""
+    if not interactive:
+        return 'native'
+    saved=preferences.get('codex_browser_tools')
+    if saved in ('native','browser-v1') and not change:
+        return saved
+    accepted=yesno(tr(lang,
+        'Allow ordinary navigation, clicks, form interaction, screenshots and responsive inspection in this project’s private headed/headless Playwright browsers without repeated Codex prompts? Browser interactions can change application data and reach nonlocal websites; use only authorized test targets. Arbitrary browser code, file uploads, new capabilities and other MCPs retain native approval. This does not grant Internet access to isolated tests or change managed restrictions. No keeps native tool approvals',
+        'Autoriser la navigation, les clics, formulaires, captures et vérifications responsive dans les navigateurs Playwright privés de ce projet sans validations Codex répétées ? Le navigateur peut modifier les données et atteindre des sites externes ; utilisez uniquement les cibles de test autorisées. Le code arbitraire, les téléversements, nouvelles capacités et autres MCP gardent la validation native. Aucun accès Internet aux tests isolés ni changement des restrictions gérées. Non conserve les validations natives'),
+        default=False,interactive=True,lang=lang)
+    return 'browser-v1' if accepted else 'native'
+
+
 def prompt(question, default='', *, interactive=True, optional=False):
     """Text prompt: show the actual Enter behavior, with one consistent default style."""
     if not interactive: return default
@@ -1554,6 +1568,11 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
             interactive=True,lang=lang,change=change_choices)
         ui.note(tr(lang,'Routine Gaston tool approvals: ','Validation des outils Gaston courants : ')+
                 pref['codex_routine_tools'],indent=4)
+        from playwright_tools import local_mcp_command
+        if local_mcp_command(root) or 'codex_browser_tools' in pref:
+            pref['codex_browser_tools']=select_codex_browser_tools(pref,interactive=True,lang=lang,change=change_choices)
+            ui.note(tr(lang,'Routine browser tool approvals: ','Validation des outils navigateur courants : ')+
+                    pref['codex_browser_tools'],indent=4)
         ui.note(tr(lang,'Interactive Codex approval request: ', 'Demande de validation Codex interactive : ')+
                 pref['codex_lead_approval']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
     checkpoint('native_sessions')
