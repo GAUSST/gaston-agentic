@@ -43,7 +43,9 @@ jobs:
           fi
           test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
           python - <<'PY'
-          import json, os, pathlib, re, subprocess, tomllib
+          import json, os, pathlib, re, subprocess, sys, tomllib
+          sys.path.insert(0, '.agentic')
+          from release_audit import validate_new_release
           manifest = json.loads(pathlib.Path(".agentic/manifest.json").read_text())
           tag = manifest["release"]
           assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
@@ -55,6 +57,7 @@ jobs:
           if version(tag) <= version(latest["tag_name"]):
               print("No newer version to publish:", tag)
           else:
+              validate_new_release(tag, latest['tag_name'])
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   out.write("tag="+tag+"\n")
           PY
