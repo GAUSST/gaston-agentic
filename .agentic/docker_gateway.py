@@ -52,6 +52,19 @@ ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
 class GatewayError(RuntimeError):pass
 class Denied(GatewayError):pass
 
+# Fixed, non-sensitive diagnostics for actual container-create requests.
+CONTRACT_ISSUES={
+    'DOCKER_FIXTURE_DECLARATION_REQUIRED': 'Host mounts are forbidden; no declared Docker fixture matches. Declare reviewed read-only files/folders in gaston-docker-fixtures.json.',
+    'DOCKER_FIXTURE_PAIR_UNDECLARED': 'Docker fixture mount was not explicitly declared. Match the exact reviewed source and target in gaston-docker-fixtures.json.',
+    'DOCKER_HOST_NETWORK_FORBIDDEN': 'Host networking is forbidden. Use an explicit scoped virtual TCP port and the private GASTON_CONTAINER_API_BASE_URL relay for a managed backend.',
+}
+
+class ContractDenied(Denied):
+    def __init__(self,codes):
+        self.codes=tuple(sorted(set(codes)))
+        super().__init__(' '.join(CONTRACT_ISSUES[code] for code in self.codes))
+
+
 def environment(env,enabled):
     if enabled:
         for key in tuple(env):
@@ -325,7 +338,7 @@ def _fixture_mounts(hc,fixtures):
     if not isinstance(binds,list) or not isinstance(mounts,list):
         raise Denied('Invalid Docker fixture mount declarations')
     if not binds and not mounts:return []
-    if not fixtures:raise Denied('Host mounts are forbidden; no declared Docker fixture matches')
+    if not fixtures:raise ContractDenied(('DOCKER_FIXTURE_DECLARATION_REQUIRED',))
     requested=[]
     for bind in binds:
         if not isinstance(bind,str) or len(bind.split(':'))!=3:
@@ -347,7 +360,7 @@ def _fixture_mounts(hc,fixtures):
     targets=[];result=[]
     for source,target in requested:
         if not isinstance(source,str) or not isinstance(target,str) or (source,target) not in fixtures:
-            raise Denied('Docker fixture mount was not explicitly declared')
+            raise ContractDenied(('DOCKER_FIXTURE_PAIR_UNDECLARED',))
         dest=PurePosixPath(target)
         if any(dest==x or dest.is_relative_to(x) or x.is_relative_to(dest) for x in targets):
             raise Denied('Overlapping Docker fixture mounts forbidden')
@@ -376,7 +389,15 @@ def sanitized_create(data,network,image,token,*,fixtures=None):
         raise Denied('Unsupported container configuration fields: '+', '.join(sorted(k for k,v in data.items() if k not in allowed and not empty(v))))
     hc=data.get('HostConfig') or {}
     if not isinstance(hc,dict):raise Denied('Invalid HostConfig')
-    fixture_mounts=_fixture_mounts(hc,fixtures)
+    # Report both independently observed configuration blockers in one request.
+    # No mount or network request is granted or rewritten on denial.
+    codes=['DOCKER_HOST_NETWORK_FORBIDDEN'] if hc.get('NetworkMode')=='host' else []
+    try:
+        fixture_mounts=_fixture_mounts(hc,fixtures)
+    except ContractDenied as exc:
+        codes.extend(exc.codes)
+        fixture_mounts=[]
+    if codes:raise ContractDenied(codes)
     hc={k:v for k,v in hc.items() if k not in ('Binds','Mounts')}
     safe={'PortBindings','NetworkMode','PublishAllPorts','AutoRemove','ShmSize','Memory',
           'MemorySwap','NanoCpus','CpuShares','CpuPeriod','CpuQuota','PidsLimit','ReadonlyRootfs','Init'}
@@ -524,6 +545,7 @@ class Broker:
     def __init__(self,docker,directory,*,fixtures=()):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
         self.fixture_specs=tuple(fixtures);self.fixture_volumes={}
+        self.contract_issues=set()
         self.network='gaston-offline-'+self.token;self.network_id=None
         self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.backend_host=None;self.execs={}
         self.lock=threading.RLock();self.servers=[]
@@ -614,8 +636,14 @@ class Broker:
     def create(self,data):
         with self.lock:
             if self.closing or len(self.containers)>=1024:raise Denied('Disposable container limit reached')
+            # Validate before contacting the real daemon for image metadata.
+            try:
+                clean,ports=sanitized_create(data,self.network_id,None,self.token,fixtures=self.fixture_volumes)
+            except ContractDenied as exc:
+                self.contract_issues.update(exc.codes)
+                raise
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
-            clean,ports=sanitized_create(data,self.network_id,image,self.token,fixtures=self.fixture_volumes)
+            clean['Image']=image
             if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')
             # Reserve all explicit ports before allocating automatic ones.
             # No port is reused during this run, even after container removal.

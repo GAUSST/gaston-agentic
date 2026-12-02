@@ -131,6 +131,51 @@ class GatewayPolicyTests(unittest.TestCase):
             dg.sanitized_create({'HostConfig':{'Binds':[src+':'+dest+':ro','/project/folder:/app:ro']}},
                                 'isolated','cached','token',fixtures=combined)
 
+    def test_hosted_contract_reports_both_blockers_before_daemon_access(self):
+        data={'Image':'cached','HostConfig':{'NetworkMode':'host',
+                    'Binds':['/private/example/default.conf:/etc/nginx/conf.d/default.conf:ro']}}
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp)
+            with patch.object(broker,'cached_image') as image,patch.object(broker,'call') as daemon:
+                with self.assertRaises(dg.ContractDenied) as denied:broker.create(data)
+                expected={'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'}
+                self.assertEqual(set(denied.exception.codes),expected)
+                self.assertEqual(broker.contract_issues,expected)
+                self.assertNotIn('/private/example',str(denied.exception))
+                image.assert_not_called();daemon.assert_not_called()
+                broker.fixture_volumes[('/another/file','/etc/nginx/conf.d/default.conf')]='owned'
+                with self.assertRaises(dg.ContractDenied) as mismatch:broker.create(data)
+                self.assertEqual(set(mismatch.exception.codes),
+                    {'DOCKER_FIXTURE_PAIR_UNDECLARED','DOCKER_HOST_NETWORK_FORBIDDEN'})
+                image.assert_not_called();daemon.assert_not_called()
+                broker.fixture_volumes[('/private/example/default.conf','/etc/nginx/conf.d/default.conf')]=('owned',dg.FIXTURE_FILE_ENTRY)
+                with self.assertRaises(dg.ContractDenied) as network:broker.create(data)
+                self.assertEqual(network.exception.codes,('DOCKER_HOST_NETWORK_FORBIDDEN',))
+                image.assert_not_called();daemon.assert_not_called()
+                self.assertFalse(broker.containers)
+
+    @unittest.skipUnless(sys.platform=='linux','Linux isolated verification')
+    def test_worker_retains_observed_contract_denials_without_overwriting_test_status(self):
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);broker=dg.Broker('unused',tmp)
+            @contextmanager
+            def session(**kwargs):
+                yield broker
+            def worker(*args,**kwargs):
+                with self.assertRaises(dg.ContractDenied):
+                    broker.create({'Image':'cached','HostConfig':{'NetworkMode':'host','Binds':['/project/config:/app/config:ro']}})
+                return {'status':'fail','evidence':{'exit_code':1},'network_enforced':True}
+            with patch.object(dg,'session',side_effect=session),patch.object(dg,'requested_fixtures',return_value=()),patch.object(network_isolation,'_local_runtime_directory',return_value=root),patch.object(network_isolation,'_run_worker',side_effect=worker):
+                result=network_isolation.run_worker('web_browser',root,'.',options={},timeout=5,allow_docker=True)
+            self.assertEqual(result['status'],'fail')
+            self.assertEqual(result['evidence']['exit_code'],1)
+            self.assertEqual(result['docker_fixture_count'],0)
+            self.assertEqual(result['docker_cleanup'],'complete')
+            self.assertEqual({item['code'] for item in result['docker_contract_denials']},
+                             {'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'})
+            self.assertNotIn('/project/config',json.dumps(result))
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
