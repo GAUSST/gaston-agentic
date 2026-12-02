@@ -31,7 +31,7 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 validate(candidate,previous)
 
     def test_current_release_package(self):
-        result = release_audit.audit(ROOT)
+        result = release_audit.audit(ROOT, publication=True)
         self.assertEqual(result['status'], 'pass', result)
         self.assertGreater(result['python_files'], 30)
 

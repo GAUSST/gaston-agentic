@@ -413,6 +413,20 @@ def yesno(question, default=False, *, interactive=True, lang='en', read=None, wr
                                   '    Répondez oui ou non, ou appuyez sur Entrée pour la valeur par défaut.'))
 
 
+def select_codex_lead_approval(preferences, *, interactive, lang='en', change=False):
+    """Record only an explicit developer choice; never change native config."""
+    saved=preferences.get('codex_lead_approval')
+    if saved in ('inherit','on-request') and not change:
+        return saved
+    if not interactive:
+        return saved if saved in ('inherit','on-request') else 'inherit'
+    accepted=yesno(tr(lang,
+        'Allow this project’s interactive Codex Lead to request native approval (on-request)? This does not approve tools, enable network access or override managed restrictions. No keeps native policy',
+        'Autoriser le Lead Codex interactif de ce projet à demander une validation native (on-request) ? Aucun outil ni accès réseau n’est autorisé automatiquement ; les restrictions gérées restent applicables. Non conserve la politique native'),
+        default=False,interactive=True,lang=lang)
+    return 'on-request' if accepted else 'inherit'
+
+
 def prompt(question, default='', *, interactive=True, optional=False):
     """Text prompt: show the actual Enter behavior, with one consistent default style."""
     if not interactive: return default
@@ -1417,6 +1431,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     from session_store import Store
     report_registered_sessions(Store(root), builder, reviewer, lang)
 
+    if reviewer=='codex' and interactive:
+        pref['codex_lead_approval']=select_codex_lead_approval(pref,interactive=True,lang=lang,change=change_choices)
+        ui.note(tr(lang,'Interactive Codex approval request: ', 'Demande de validation Codex interactive : ')+
+                pref['codex_lead_approval']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
     checkpoint('native_sessions')
     ui.step(4, tr(lang, 'Project testing — current readiness',
                        'Tests des projets — état actuel'))

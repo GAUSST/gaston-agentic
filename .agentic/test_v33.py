@@ -56,7 +56,7 @@ class BuilderAutonomyTests(unittest.TestCase):
             with self.subTest(role=role):
                 out=self.root/f'{role}.json'
                 def execute(args,path,**kwargs):
-                    out.write_text('{"status":"done"}')
+                    Path(args[args.index('--output-last-message')+1]).write_text('{"status":"done"}')
                     return subprocess.CompletedProcess(args,0,stdout=json.dumps({'type':'thread.started','thread_id':SID}))
                 with patch.object(eng,'SESSIONS',self.session),patch.object(eng,'command_exists',return_value=True),\
                      patch.object(eng,'codex_effort_args',return_value=['-c','model_reasoning_effort="low"']),\
