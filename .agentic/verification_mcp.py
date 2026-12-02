@@ -210,6 +210,55 @@ for _tool in TOOLS:
         _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
         _tool['inputSchema']['properties'].update(failure_kind={'type':'string','enum':['implementation','architecture','specification','test_fixture','environment','regression']},root_cause=_str,reproduction=_str)
 
+# Fixed, versioned list. Adding a tool is a new permission decision, not an
+# automatic consequence of upgrading Gaston. Never approve an entire server.
+MCP_READ_ONLY_TOOLS = frozenset({
+    'git_inspect','workspace_overview','workspace_logs','workspace_processes','inspect_workspace_files',
+})
+OFFLINE_MCP_ALIASES = {
+    'run_backend_tests_offline':'run_backend_tests',
+    'prepare_builder_dependencies_offline':'prepare_builder_dependencies',
+    'run_task_acceptance_check_offline':'run_task_acceptance_check',
+}
+CODEX_ROUTINE_TOOLS_V1 = MCP_READ_ONLY_TOOLS | frozenset({
+    'workspace_diagnostics','workspace_note','environment_status','plan_work',
+    'extend_work_plan','defer_work_item','work_plan_status','work_plan_usage',
+    'record_lead_inspection','start_lead_implementation','complete_lead_implementation',
+    'delegate_to_builder','request_builder_revision','wait_for_builder','delegation_status',
+    'task_metrics','task_verification_plan','task_acceptance_report','task_code_review',
+    'record_code_review','review_work_slice','prepare_checkpoint_acceptance',
+    'verification_reservation_status','project_roadmap_status','lead_context_budget',
+    'checkpoint_lead_context','run_web_smoke','run_http_smoke',
+    'run_backend_tests_offline','prepare_builder_dependencies_offline','run_task_acceptance_check_offline',
+})
+
+# Network-capable originals keep native approval. These aliases share their
+# implementation but cannot receive any network-consent parameters.
+import copy as _copy
+for _alias,_target in OFFLINE_MCP_ALIASES.items():
+    _entry=_copy.deepcopy(next(t for t in TOOLS if t['name']==_target))
+    _entry['name']=_alias
+    _entry['description']='Routine OFFLINE local verification; no Internet permission can be supplied. '+_entry['description']
+    _props=_entry['inputSchema']['properties']
+    for _key in ('allow_network','explicit_developer_approval','approval_quote','offline'):
+        _props.pop(_key,None)
+    if _alias=='run_task_acceptance_check_offline':
+        _props['kind']['enum']=['backend','api']
+    _entry['inputSchema']['additionalProperties']=False
+    TOOLS.append(_entry)
+
+
+def _offline_mcp_args(name,args):
+    schema=next(t['inputSchema'] for t in TOOLS if t['name']==name)
+    if not isinstance(args,dict) or set(args)-set(schema['properties']):
+        raise ValueError('Offline tool accepts only its declared local verification arguments')
+    if name=='run_task_acceptance_check_offline' and args.get('kind') not in ('backend','api'):
+        raise ValueError('Offline task alias supports only isolated backend and API checks')
+    args={**args,'allow_network':False,'explicit_developer_approval':False,'approval_quote':''}
+    if name=='run_backend_tests_offline':args['offline']=True
+    return args
+
+
 _VERIFICATION_CANCEL = ContextVar('verification_cancel', default=None)
 _VERIFICATION_JOB = ContextVar('verification_job', default=None)
 
@@ -2489,6 +2538,9 @@ CALLS={
        'run_http_smoke':lambda args:run_http_smoke(),
        'run_local_api_checks':lambda args:run_local_api_checks(args.get('relative_path'))}
 
+for _alias,_target in OFFLINE_MCP_ALIASES.items():
+    CALLS[_alias]=(lambda args, alias=_alias, target=_target:CALLS[target](_offline_mcp_args(alias,args)))
+
 
 def compact_tool_response(name,out,args):
     if not isinstance(out,dict):return out
@@ -2534,13 +2586,19 @@ def handle(request, *, cancel_event=None, progress=None):
         entries=[x for x in TOOLS if not central_mode() or x.get('name') not in CENTRAL_DISABLED_TOOLS]
         # Accurate logical read-only metadata; native approval remains authoritative.
         return {'tools':[{**x,'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False}}
-                          if x['name']=='git_inspect' else x for x in entries]}
+                          if x['name'] in MCP_READ_ONLY_TOOLS else x for x in entries]}
     if method=='tools/call':
         tool_started=time.monotonic()
         params=request.get('params',{})
         name=params.get('name');args=params.get('arguments') or {}
         if name not in CALLS or not isinstance(args,dict):
             return {'content':[{'type':'text','text':'Unknown tool or invalid input'}],'isError':True}
+        if name in OFFLINE_MCP_ALIASES:
+            try:args=_offline_mcp_args(name,args)
+            except ValueError as exc:return {'content':[{'type':'text','text':str(exc)}],'isError':True}
+            # Use the original path for authorization, cancellation, reservation,
+            # evidence, compact responses and telemetry; no second execution path.
+            name=OFFLINE_MCP_ALIASES[name]
         try:
             if LIVE_SERVER and name!='environment_status' and hashlib.sha256((runtime_manifest() if central_mode() else ROOT/'.agentic/manifest.json').read_bytes()).hexdigest()!=MANIFEST_SHA256:
                 out=response('blocked',reason='This MCP instance loaded an outdated toolkit. Close the stale session and reopen ./dev.')
@@ -2657,7 +2715,7 @@ def main():
                         if event:event.set()
                     continue
                 if 'id' not in req:continue
-                if req.get('method')=='tools/call' and req.get('params',{}).get('name') in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
+                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
                     event=Event()
                     with waits_lock:waits[req['id']]=event
                     Thread(target=background_wait,args=(req,event),daemon=req.get('params',{}).get('name')=='wait_for_builder').start()

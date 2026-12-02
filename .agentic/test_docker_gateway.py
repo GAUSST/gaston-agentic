@@ -67,6 +67,70 @@ class GatewayPolicyTests(unittest.TestCase):
                     dg.requested_fixtures(root,'.','backend')
                 path.unlink()
 
+    @unittest.skipUnless(sys.platform=='linux','Linux no-follow snapshot')
+    def test_single_file_fixture_snapshots_only_declared_file_and_rejects_unsafe_paths(self):
+        import io,tarfile
+        with tempfile.TemporaryDirectory(prefix='Gaston file fixture ') as tmp:
+            root=Path(tmp);folder=root/'fixtures';folder.mkdir()
+            source=folder/'default.conf';source.write_text('server fixture')
+            (folder/'sibling.txt').write_text('not declared')
+            target='/etc/nginx/conf.d/default.conf'
+            descriptor=root/dg.FIXTURE_DESCRIPTOR
+            def specs(path='fixtures/default.conf',dest=target,kind='files'):
+                descriptor.write_text(json.dumps({kind:[{'source':path,'target':dest}]}))
+                return dg.requested_fixtures(root,'.','backend')
+            spec,=specs()
+            self.assertEqual(spec[:2],(str(source),target))
+            self.assertEqual(spec[3],dg.FIXTURE_FILE_ENTRY)
+            with tarfile.open(fileobj=io.BytesIO(spec[2]),mode='r:') as archive:
+                self.assertEqual(archive.getnames(),[dg.FIXTURE_FILE_ENTRY])
+                self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'server fixture')
+            source.write_text('changed after snapshot')
+            with tarfile.open(fileobj=io.BytesIO(spec[2]),mode='r:') as archive:
+                self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'server fixture')
+            for dest in ('/etc/passwd','/etc/hosts','/etc/nginx','/var/run','/var/run/docker.sock','/proc/test','//app/file'):
+                with self.subTest(dest=dest),self.assertRaises(dg.Denied):specs(dest=dest)
+            with self.assertRaises(dg.Denied):specs(path='fixtures',kind='folders')
+            with self.assertRaises(dg.Denied):specs(path='fixtures')
+            for kind in ('symlink','hardlink','private','fifo','oversize','ancestor'):
+                with self.subTest(kind=kind):
+                    name='bad'
+                    if kind=='symlink':(folder/name).symlink_to(source)
+                    elif kind=='hardlink':os.link(source,folder/name)
+                    elif kind=='private':name='credentials.json';(folder/name).write_text('private')
+                    elif kind=='fifo':os.mkfifo(folder/name)
+                    elif kind=='oversize':
+                        with (folder/name).open('wb') as f:f.truncate(dg.MAX_FIXTURE_BYTES+1)
+                    else:
+                        (folder/name).symlink_to(folder,target_is_directory=True)
+                    path='fixtures/'+name+('/default.conf' if kind=='ancestor' else '')
+                    with self.assertRaises((dg.Denied,OSError)):specs(path=path)
+                    (folder/name).unlink()
+            self.assertEqual(source.read_text(),'changed after snapshot')
+
+    def test_declared_single_file_mount_uses_owned_volume_subpath(self):
+        src='/project/config.json';dest='/app/config.json'
+        fixtures={(src,dest):('owned-file-volume',dg.FIXTURE_FILE_ENTRY)}
+        for request in ({'Binds':[src+':'+dest+':ro']},
+                        {'Mounts':[{'Type':'bind','Source':src,'Target':dest,'ReadOnly':True}]}):
+            clean,_=dg.sanitized_create({'HostConfig':request},'isolated','cached','token',fixtures=fixtures)
+            self.assertEqual(clean['HostConfig']['Mounts'],[{'Type':'volume','Source':'owned-file-volume',
+                'Target':dest,'ReadOnly':True,'VolumeOptions':{'NoCopy':True,'Subpath':dg.FIXTURE_FILE_ENTRY}}])
+            self.assertNotIn('Binds',clean['HostConfig'])
+            self.assertEqual(clean['HostConfig']['NetworkMode'],'isolated')
+        for request in ({'Binds':[src+':'+dest+':rw']},
+                        {'Binds':['/project/sibling.json:'+dest+':ro']},
+                        {'Binds':[src+':/other:ro']},
+                        {'Binds':[src+':'+dest+':ro'],'NetworkMode':'host'},
+                        {'Mounts':[{'Type':'volume','Source':'owned-file-volume','Target':dest,'ReadOnly':True,
+                                    'VolumeOptions':{'Subpath':'../'}}]}):
+            with self.subTest(request=request),self.assertRaises(dg.Denied):
+                dg.sanitized_create({'HostConfig':request},'isolated','cached','token',fixtures=fixtures)
+        combined={**fixtures,('/project/folder','/app'):'owned-folder'}
+        with self.assertRaises(dg.Denied):
+            dg.sanitized_create({'HostConfig':{'Binds':[src+':'+dest+':ro','/project/folder:/app:ro']}},
+                                'isolated','cached','token',fixtures=combined)
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
@@ -224,7 +288,14 @@ class RealDockerTests(unittest.TestCase):
             fixture=front/'fixture';fixture.mkdir()
             html=b'<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Hosted fixture</h1><p id="wide">desktop</p><p id="narrow">mobile</p>'
             (fixture/'index.html').write_bytes(html)
-            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'folders':[{'source':'fixture','target':'/app/fixture'}]}))
+            config=front/'config';config.mkdir()
+            (config/'default.conf').write_text('synthetic hosted configuration')
+            (config/'settings.json').write_text('{"hosted": true}')
+            (config/'undeclared.txt').write_text('must not enter container')
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({
+                'folders':[{'source':'fixture','target':'/app/fixture'}],
+                'files':[{'source':'config/default.conf','target':'/etc/nginx/conf.d/default.conf'},
+                         {'source':'config/settings.json','target':'/app/settings.json'}]}))
             # Bind the same port on the actual host. The isolated webServer
             # must reach its own relay, not this socket or any published port.
             for port in range(dg.FIRST_VIRTUAL_PORT+100,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS):
@@ -235,6 +306,15 @@ class RealDockerTests(unittest.TestCase):
             url=f'http://{dg.HOST}:{port}'
             server_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+assert Path('/etc/nginx/conf.d/default.conf').read_text()=='synthetic hosted configuration'
+assert Path('/app/settings.json').read_text()=='{"hosted": true}'
+assert not Path('/app/undeclared.txt').exists()
+assert not Path('/etc/nginx/conf.d/undeclared.txt').exists()
+for filename in ('/etc/nginx/conf.d/default.conf','/app/settings.json'):
+    try:
+        Path(filename).write_text('must not write')
+    except OSError:pass
+    else:raise RuntimeError('single-file fixture mount is writable')
 try:
     Path('/app/fixture/forbidden.txt').write_text('must not write')
 except OSError:pass
@@ -250,7 +330,7 @@ HTTPServer(('0.0.0.0',8000),Handler).serve_forever()
             launcher=front/'launch.py'
             launcher.write_text(
                 'import subprocess\n'
-                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-v',str(fixture)+':/app/fixture:ro','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','-v',str(fixture)+':/app/fixture:ro','-v',str(config/'default.conf')+':/etc/nginx/conf.d/default.conf:ro','--mount','type=bind,source='+str(config/'settings.json')+',target=/app/settings.json,readonly','-p',f'{dg.HOST}:{port}:8000',dg.RELAY_IMAGE,'python','-u','-c',server_code])+',text=True,timeout=30).strip()\n'
                 'try: subprocess.run(["docker","wait",cid],check=True)\n'
                 'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n',encoding='utf-8')
             compile(launcher.read_bytes(), str(launcher), 'exec')
@@ -277,7 +357,10 @@ test('hosted desktop and mobile layouts', async ({page}) => {
             self.assertFalse(result['network_allowed'])
             self.assertEqual(result['docker_cleanup'],'complete')
             self.assertEqual(result['lifecycle'],'playwright_webServer')
-            self.assertEqual(result['docker_fixture_count'],1)
+            self.assertEqual(result['docker_fixture_count'],3)
+            self.assertEqual((config/'default.conf').read_text(),'synthetic hosted configuration')
+            self.assertEqual((config/'settings.json').read_text(),'{"hosted": true}')
+            self.assertEqual((config/'undeclared.txt').read_text(),'must not enter container')
             self.assertEqual((fixture/'index.html').read_bytes(),html)
             self.assertFalse((fixture/'forbidden.txt').exists())
             host.settimeout(.25)

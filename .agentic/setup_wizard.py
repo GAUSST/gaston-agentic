@@ -427,6 +427,20 @@ def select_codex_lead_approval(preferences, *, interactive, lang='en', change=Fa
     return 'on-request' if accepted else 'inherit'
 
 
+def select_codex_routine_tools(preferences, *, approval_mode, interactive, lang='en', change=False):
+    """Explicit, versioned permission choice; inheritance never grants overrides."""
+    if approval_mode!='on-request' or not interactive:
+        return 'native'
+    saved=preferences.get('codex_routine_tools')
+    if saved in ('native','routine-v1') and not change:
+        return saved
+    accepted=yesno(tr(lang,
+        'Allow routine Gaston planning, scoped delegation, evidence and isolated local checks without repeated Codex tool prompts in this project? Network-enabled checks, Git commits, arbitrary commands, source-edit helpers and external MCPs retain native approval. No keeps native tool approvals',
+        'Autoriser les opérations Gaston courantes (planification, délégation limitée, preuves et tests locaux isolés) sans validations Codex répétées pour ce projet ? Les tests avec accès réseau, commits Git, commandes arbitraires, modifications de code et MCP externes gardent la validation native. Non conserve les validations natives'),
+        default=False,interactive=True,lang=lang)
+    return 'routine-v1' if accepted else 'native'
+
+
 def prompt(question, default='', *, interactive=True, optional=False):
     """Text prompt: show the actual Enter behavior, with one consistent default style."""
     if not interactive: return default
@@ -1536,6 +1550,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     if reviewer=='codex' and interactive:
         pref['codex_lead_approval']=select_codex_lead_approval(pref,interactive=True,lang=lang,change=change_choices)
+        pref['codex_routine_tools']=select_codex_routine_tools(pref,approval_mode=pref['codex_lead_approval'],
+            interactive=True,lang=lang,change=change_choices)
+        ui.note(tr(lang,'Routine Gaston tool approvals: ','Validation des outils Gaston courants : ')+
+                pref['codex_routine_tools'],indent=4)
         ui.note(tr(lang,'Interactive Codex approval request: ', 'Demande de validation Codex interactive : ')+
                 pref['codex_lead_approval']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
     checkpoint('native_sessions')
