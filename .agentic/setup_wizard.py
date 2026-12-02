@@ -1383,8 +1383,27 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
         mark('Disposable MySQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
-        mark('Persistent development MySQL',False,
-             'MySQL development provisioning and project verification are not implemented yet.',optional=True)
+        if smoke_ok:
+            ui.note(smoke_detail,indent=6)
+        if interactive and smoke_ok:
+            import development_mysql as mysql
+            db=mysql.probe(root)
+            if db.get('status')!='ready' and yesno(tr(lang,
+                    'Prepare a persistent local MySQL development database (separate from tests)?',
+                    'Préparer une base MySQL locale persistante de développement (séparée des tests) ?'),
+                    default=True,interactive=True,lang=lang):
+                db=mysql.provision(root,host_setup.local_docker())
+            mark('Persistent development MySQL',db.get('status')=='ready',
+                 db.get('reason','Optional development database not configured'),optional=True)
+            if db.get('status')=='ready':
+                print(f"      MySQL Workbench / mysql: {db['host']}:{db['port']} · database {db['database']} · user {db['development_user']}")
+                print(f"      Private developer credentials: {db['credentials_file']}")
+                print(tr(lang,'      Configure your application locally; automated tests remain isolated.',
+                              '      Configurez votre application localement ; les tests restent isolés.'))
+        if interactive and yesno(tr(lang,'Show optional MySQL Workbench installation information?',
+                                        'Afficher les informations d’installation de MySQL Workbench ?'),
+                                 default=False,interactive=True,lang=lang):
+            print('      https://dev.mysql.com/downloads/workbench/')
 
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
     mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)

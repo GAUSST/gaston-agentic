@@ -90,3 +90,62 @@ class MySQLSmokeTests(TestCase):
             result=host.mysql_smoke(['docker'])
         self.assertEqual(result['status'],'failed')
         self.assertFalse(result['cleanup_confirmed'])
+
+
+class PersistentMySQLTests(TestCase):
+    def test_private_credentials_are_distinct_and_stable(self):
+        import development_mysql as mysql
+        import development_db as pg
+        with TemporaryDirectory() as root:
+            self.assertNotEqual(mysql.private_dir(root),pg.private_dir(root))
+            self.assertNotEqual(mysql.identity(root),pg.identity(root))
+            data=mysql.credentials(root,create=True)
+            self.assertEqual(mysql.credentials(root),data)
+            self.assertEqual(len({data[k] for k in ('admin_password','development_password','readonly_password')}),3)
+
+
+import os
+import unittest
+
+
+@unittest.skipUnless(os.environ.get('GASTON_REAL_MYSQL')=='1','requires real disposable MySQL Docker CI')
+class RealMySQLTests(TestCase):
+    def test_smoke_persistent_roles_and_restart(self):
+        import development_mysql as mysql
+        from development_db import inspect
+        prefix=host.local_docker()
+        self.assertTrue(prefix and host.daemon_id(prefix))
+        smoke=host.mysql_smoke(prefix)
+        self.assertEqual(smoke['status'],'pass',smoke)
+        self.assertTrue(smoke['cleanup_confirmed'])
+        with TemporaryDirectory(prefix='Gaston MySQL ') as root:
+            key,name,volume=mysql.identity(root)
+            try:
+                state=mysql.provision(root,prefix)
+                self.assertEqual(state['status'],'ready',state)
+                data=mysql.credentials(root)
+                self.assertEqual(mysql.probe(root)['status'],'ready')
+                def query(user,pw,sql):
+                    return mysql.host_query(state['port'],user,pw,sql)
+                dev=query(mysql.DEVELOPER,data['development_password'],'CREATE TABLE fixture(id INT PRIMARY KEY); INSERT INTO fixture VALUES (7);')
+                self.assertIsNotNone(dev);self.assertEqual(dev.returncode,0)
+                ro=query(mysql.READONLY,data['readonly_password'],'SELECT id FROM fixture;')
+                self.assertEqual(ro.stdout.strip(),'7')
+                denied=query(mysql.READONLY,data['readonly_password'],'DELETE FROM fixture;')
+                self.assertIsNotNone(denied);self.assertNotEqual(denied.returncode,0)
+                self.assertEqual(host.docker_run(prefix,['stop',name],timeout=60).returncode,0)
+                self.assertEqual(mysql.probe(root)['status'],'stopped')
+                state=mysql.provision(root,prefix)
+                self.assertEqual(state['status'],'ready',state)
+                self.assertEqual(mysql.credentials(root),data)
+                self.assertEqual(query(mysql.READONLY,data['readonly_password'],'SELECT id FROM fixture;').stdout.strip(),'7')
+            finally:
+                # Only this temporary CI workspace's explicitly owned objects.
+                obj=inspect(prefix,'container',name)
+                if obj:
+                    mysql.owned_container(obj,key,volume)
+                    self.assertEqual(host.docker_run(prefix,['rm','-f',name],timeout=60).returncode,0)
+                vol=inspect(prefix,'volume',volume)
+                if vol:
+                    mysql.owned_volume(vol,key)
+                    self.assertEqual(host.docker_run(prefix,['volume','rm',volume],timeout=60).returncode,0)
