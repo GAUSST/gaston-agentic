@@ -41,7 +41,8 @@ CONTAINER_BACKEND_PORT=18080
 FIXTURE_DESCRIPTOR='gaston-docker-fixtures.json'
 MAX_FIXTURE_BYTES=16*1024*1024
 MAX_FIXTURE_ENTRIES=1024
-MAX_FIXTURE_FOLDERS=8
+MAX_FIXTURE_FOLDERS=8  # combined folder and file declarations
+FIXTURE_FILE_ENTRY='fixture-file'
 GREETING=b'GASTON-DOCKER-GATEWAY-1\n'
 ID_RE=re.compile(r'[a-f0-9]{64}\Z')
 ENV={'DOCKER_HOST':f'tcp://{HOST}:{API_PORT}',
@@ -218,6 +219,61 @@ def _fixture_archive(project, parts):
     return out.getvalue()
 
 
+def _single_fixture_archive(project, parts):
+    """Snapshot just one ordinary file, with no ancestor or file symlinks."""
+    if sys.platform!='linux':
+        raise GatewayError('Docker fixture snapshots require Linux')
+    if Path(parts[-1]).suffix.lower() in ('.key','.pem','.p12','.pfx','.jks','.kdbx'):
+        raise Denied('Private credential files are not Docker fixtures')
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    current=os.open(project,flags)
+    try:
+        for part in parts[:-1]:
+            child=os.open(part,flags,dir_fd=current)
+            os.close(current);current=child
+        name=parts[-1]
+        before=os.stat(name,dir_fd=current,follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1:
+            raise Denied('Docker file fixture must be an ordinary unlinked file')
+        if before.st_size>MAX_FIXTURE_BYTES:
+            raise Denied('Docker fixture exceeds size limit')
+        identity=lambda st:(st.st_dev,st.st_ino,st.st_mode,st.st_nlink,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=current)
+        with os.fdopen(fd,'rb') as stream:
+            actual=os.fstat(stream.fileno())
+            if identity(actual)!=identity(before):
+                raise Denied('Docker fixture file changed')
+            content=stream.read(actual.st_size+1)
+            if len(content)!=actual.st_size or identity(os.fstat(stream.fileno()))!=identity(before):
+                raise Denied('Docker fixture file changed during snapshot')
+    finally:
+        os.close(current)
+    out=io.BytesIO()
+    with tarfile.open(fileobj=out,mode='w',format=tarfile.PAX_FORMAT) as archive:
+        entry=tarfile.TarInfo(FIXTURE_FILE_ENTRY)
+        entry.mtime=0;entry.mode=0o755 if before.st_mode&0o111 else 0o644
+        entry.size=len(content)
+        archive.addfile(entry,io.BytesIO(content))
+    return out.getvalue()
+
+
+def _fixture_target(target, *, single_file):
+    dest=PurePosixPath(target)
+    if (not dest.is_absolute() or dest.parts[0]!='/' or len(dest.parts)<2 or str(dest)!=target
+            or any(not _fixture_part(x) for x in dest.parts[1:])
+            or dest.parts[1] in {'dev','proc','sys','run'}
+            or target=='/var/run' or target.startswith('/var/run/')):
+        raise Denied('Invalid Docker fixture container target')
+    if dest.parts[1]=='etc':
+        # Allow only explicit web-server config files, not an arbitrary
+        # /etc subtree, identity, resolver, security or runtime configuration.
+        nginx=(target=='/etc/nginx/nginx.conf' or
+               bool(re.fullmatch(r'/etc/nginx/conf\.d/[A-Za-z0-9][A-Za-z0-9._-]*\.conf',target)))
+        if not single_file or not nginx:
+            raise Denied('Only declared Nginx configuration files may target /etc')
+    return dest
+
+
 def requested_fixtures(root, project, operation):
     """Read only explicit selected-project fixture declarations before isolation."""
     if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
@@ -239,26 +295,28 @@ def requested_fixtures(root, project, operation):
         if not descriptor.is_file() or descriptor.stat().st_size>65536:
             raise Denied('Invalid Docker fixture descriptor')
         cfg=json.loads(descriptor.read_text(encoding='utf-8'))
-        if not isinstance(cfg,dict) or set(cfg)!={'folders'} or not isinstance(cfg['folders'],list):
-            raise Denied('Docker fixture descriptor must contain a folders list')
-        for item in cfg['folders']:
-            if len(specs)>=MAX_FIXTURE_FOLDERS:raise Denied('Too many declared Docker fixture folders')
+        if (not isinstance(cfg,dict) or not cfg or set(cfg)-{'folders','files'}
+                or any(not isinstance(items,list) for items in cfg.values())):
+            raise Denied('Docker fixture descriptor must contain folders and/or files lists')
+        declarations=[(item,kind=='files') for kind in ('folders','files') for item in cfg.get(kind,[])]
+        for item,single_file in declarations:
+            if len(specs)>=MAX_FIXTURE_FOLDERS:raise Denied('Too many declared Docker fixtures')
             if not isinstance(item,dict) or set(item)!={'source','target'}:
                 raise Denied('Docker fixture requires source and target')
             source,target=item['source'],item['target']
             if not isinstance(source,str) or not isinstance(target,str):raise Denied('Invalid Docker fixture paths')
-            rel=PurePosixPath(source);dest=PurePosixPath(target)
+            rel=PurePosixPath(source)
             if rel.is_absolute() or not rel.parts or str(rel)!=source or any(not _fixture_part(x) for x in rel.parts):
-                raise Denied('Docker fixture source must be a safe project-relative folder')
-            if (not dest.is_absolute() or len(dest.parts)<2 or str(dest)!=target or
-                any(not _fixture_part(x) for x in dest.parts[1:]) or
-                dest.parts[1] in {'dev','proc','sys','run','etc'} or target.startswith('/var/run/')):
-                raise Denied('Invalid Docker fixture container target')
+                raise Denied('Docker fixture source must be a safe project-relative path')
+            _fixture_target(target,single_file=single_file)
             absolute=str(folder.joinpath(*rel.parts))
             if (absolute,target) in seen:raise Denied('Duplicate Docker fixture declaration')
-            archive=_fixture_archive(folder,rel.parts);total+=len(archive)
+            archive=(_single_fixture_archive(folder,rel.parts) if single_file else _fixture_archive(folder,rel.parts))
+            total+=len(archive)
             if total>MAX_FIXTURE_BYTES+2*1024*1024:raise Denied('Combined Docker fixture archive limit exceeded')
-            seen.add((absolute,target));specs.append((absolute,target,archive))
+            seen.add((absolute,target))
+            spec=(absolute,target,archive)
+            specs.append((*spec,FIXTURE_FILE_ENTRY) if single_file else spec)
     return tuple(specs)
 
 
@@ -294,8 +352,17 @@ def _fixture_mounts(hc,fixtures):
         if any(dest==x or dest.is_relative_to(x) or x.is_relative_to(dest) for x in targets):
             raise Denied('Overlapping Docker fixture mounts forbidden')
         targets.append(dest)
-        result.append({'Type':'volume','Source':fixtures[(source,target)],'Target':target,
-                       'ReadOnly':True,'VolumeOptions':{'NoCopy':True}})
+        staged=fixtures[(source,target)]
+        options={'NoCopy':True}
+        if isinstance(staged,tuple):
+            volume,subpath=staged
+            if subpath!=FIXTURE_FILE_ENTRY:raise Denied('Invalid staged file fixture')
+            # The daemon resolves only the engine-owned volume subpath.
+            # NoCopy prevents image seed data from overwriting the snapshot.
+            options['Subpath']=subpath
+        else:volume=staged
+        result.append({'Type':'volume','Source':volume,'Target':target,
+                       'ReadOnly':True,'VolumeOptions':options})
     return result
 
 
@@ -319,7 +386,7 @@ def sanitized_create(data,network,image,token,*,fixtures=None):
     if unsupported:
         raise Denied('Unsupported host configuration fields: '+', '.join(sorted(unsupported)))
     if hc.get('NetworkMode') not in (None,'','default','bridge') or hc.get('PublishAllPorts'):
-        raise Denied('Only explicit TCP test ports on the private network are supported')
+        raise Denied('Only explicit TCP test ports on the private network are supported; for hosted tests use the scoped port and GASTON_CONTAINER_API_BASE_URL instead of host networking')
     if not _default_networking(data.get('NetworkingConfig')):
         raise Denied('Custom Docker networks are not supported')
     ports=hc.get('PortBindings') or {}
@@ -519,7 +586,9 @@ class Broker:
             server=UnixServer(str(self.directory/path),handler);server.broker=self
             self.servers.append(background(server))
     def _stage_fixtures(self,image):
-        for index,(source,target,archive) in enumerate(self.fixture_specs):
+        for index,(source,target,archive,*file_subpath) in enumerate(self.fixture_specs):
+            if file_subpath and file_subpath!=[FIXTURE_FILE_ENTRY]:
+                raise GatewayError('Invalid single-file fixture snapshot')
             name=f'gaston-fixture-{self.token}-{index}'
             volume=self.call('POST','/volumes/create',{'Name':name,'Driver':'local','Labels':{LABEL:self.token}})
             if (volume.get('Name')!=name or volume.get('Driver')!='local' or
@@ -536,7 +605,7 @@ class Broker:
                 self.call('PUT','/containers/'+cid+'/archive?'+urlencode({'path':'/fixture','noOverwriteDirNonDir':'1'}),archive,ok=(200,))
             finally:
                 self.call('DELETE','/containers/'+cid+'?force=1&v=0',ok=(204,404))
-            self.fixture_volumes[(source,target)]=name
+            self.fixture_volumes[(source,target)]=(name,FIXTURE_FILE_ENTRY) if file_subpath else name
 
     def owned(self,cid):
         if not isinstance(cid,str) or not ID_RE.fullmatch(cid) or cid not in self.containers:
