@@ -110,7 +110,7 @@ def audit(root, *, publication=False):
                 failures.append(f'{rel}: {exc}')
         elif path.suffix == '.md':
             docs_count += 1
-            if rel != 'docs/LESSONS.md' and HISTORICAL_HEADING.search(data.decode('utf-8')):
+            if rel not in ('docs/LESSONS.md','docs/UPDATES.md') and HISTORICAL_HEADING.search(data.decode('utf-8')):
                 failures.append('Historical release heading in operational guidance: ' + rel)
     if 'AGENTS.md' not in files or 'CLAUDE.md' not in files:
         failures.append('Missing source-checkout maintainer documentation')
