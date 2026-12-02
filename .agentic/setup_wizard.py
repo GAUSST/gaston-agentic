@@ -441,6 +441,18 @@ def select_codex_routine_tools(preferences, *, approval_mode, interactive, lang=
     return 'routine-v1' if accepted else 'native'
 
 
+def select_codex_lead_tool_profile(preferences, *, interactive, lang='en', change=False):
+    """One explicit versioned Lead permission choice for verification and browsers."""
+    if not interactive:return 'native'
+    saved=preferences.get('codex_lead_tool_profile')
+    if saved in ('native','claude-v1') and not change:return saved
+    accepted=yesno(tr(lang,
+        'Use Claude-style permissions for this project’s Codex Lead? Allow the fixed Gaston coordination, scoped editing, testing, database diagnostics, semantic inspection and routine headed/headless browser tools without repeated tool prompts. Browser interactions can change application data or visit nonlocal websites: use authorized test targets only. Gaston’s explicit Internet, high-risk change and other action-specific consent checks remain required. Arbitrary native commands, unrestricted browser code, uploads and unrelated MCPs retain native restrictions. No keeps existing permissions',
+        'Utiliser les permissions de type Claude pour le Lead Codex de ce projet ? Autoriser les outils Gaston définis de coordination, édition limitée, tests, diagnostic de base de données, inspection sémantique et navigation courante sans validations répétées. Le navigateur peut modifier les données ou visiter des sites externes : utilisez seulement les cibles autorisées. Les accords explicites Gaston pour Internet, changements à risque et autres actions restent requis. Les commandes natives arbitraires, le code navigateur sans restriction, téléversements et MCP externes gardent les restrictions natives. Non conserve les permissions existantes'),
+        default=False,interactive=True,lang=lang)
+    return 'claude-v1' if accepted else 'native'
+
+
 def select_codex_browser_tools(preferences, *, interactive, lang='en', change=False):
     """A separate explicit choice: previous routine approval excluded browser MCPs."""
     if not interactive:
@@ -1563,18 +1575,15 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     report_registered_sessions(Store(root), builder, reviewer, lang)
 
     if reviewer=='codex' and interactive:
-        pref['codex_lead_approval']=select_codex_lead_approval(pref,interactive=True,lang=lang,change=change_choices)
-        pref['codex_routine_tools']=select_codex_routine_tools(pref,approval_mode=pref['codex_lead_approval'],
-            interactive=True,lang=lang,change=change_choices)
-        ui.note(tr(lang,'Routine Gaston tool approvals: ','Validation des outils Gaston courants : ')+
-                pref['codex_routine_tools'],indent=4)
-        from playwright_tools import local_mcp_command
-        if local_mcp_command(root) or 'codex_browser_tools' in pref:
-            pref['codex_browser_tools']=select_codex_browser_tools(pref,interactive=True,lang=lang,change=change_choices)
-            ui.note(tr(lang,'Routine browser tool approvals: ','Validation des outils navigateur courants : ')+
-                    pref['codex_browser_tools'],indent=4)
-        ui.note(tr(lang,'Interactive Codex approval request: ', 'Demande de validation Codex interactive : ')+
-                pref['codex_lead_approval']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
+        pref['codex_lead_tool_profile']=select_codex_lead_tool_profile(pref,interactive=True,lang=lang,change=change_choices)
+        if pref['codex_lead_tool_profile']=='native':
+            pref['codex_lead_approval']=select_codex_lead_approval(pref,interactive=True,lang=lang,change=change_choices)
+            if change_choices:
+                # An explicit change can revoke the previously selected narrow grants.
+                pref['codex_routine_tools']='native'
+                pref['codex_browser_tools']='native'
+        ui.note(tr(lang,'Codex Lead tool profile: ','Profil des outils Lead Codex : ')+
+                pref['codex_lead_tool_profile']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
     checkpoint('native_sessions')
     ui.step(4, tr(lang, 'Project testing — current readiness',
                        'Tests des projets — état actuel'))
