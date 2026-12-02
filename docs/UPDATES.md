@@ -1,5 +1,16 @@
 # Publishing and updating Gaston
 
+## v2.2.0
+
+- Java backend setup offers exactly one workspace database environment: PostgreSQL, MySQL, or no database. Existing PostgreSQL data and credentials are preserved; changing the choice never deletes or migrates database data. Installation remains consent-gated.
+- Optional persistent MySQL 8.4 runs in a workspace-owned Docker container with loopback-only publication, a separate named volume, private credentials, and a separately verified database-scoped read-only account. MySQL metadata diagnostics use fixed, bounded, read-only SQL; synthetic fixture data requires developer opt-in. MySQL tests use disposable cached images through the existing isolated Docker gateway, not the persistent development database.
+- Real CI fixtures exercise MySQL setup, read-only privilege enforcement, restart, scoped native verification and Java JDBC. MySQL Workbench remains optional; unsupported client installation routes report manual setup. Existing PostgreSQL and offline verification restrictions remain unchanged.
+- Includes the managed readiness improvements described in the v2.1.3 candidate below.
+
+## v2.1.3
+
+- Managed API and browser startup use a shared bounded 240-second readiness budget (previously 180 seconds), leaving teardown headroom in the browser worker. A transient curl subprocess timeout no longer aborts a live launcher immediately; deadline, launcher exit, last HTTP status, probe timeouts and elapsed startup are recorded before cleanup. This addresses slow local startup and improves diagnosis of the reported Linux browser readiness regression; downstream reproduction remains unconfirmed. No isolation, network approval or cleanup restrictions are relaxed.
+
 ## v2.1.2
 
 - Honor the maintainer's bounded release-number decision at publication, without rejecting historical signed payloads during install or update.
