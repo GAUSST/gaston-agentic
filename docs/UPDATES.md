@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.2.1
+
+- Interactive Codex Leads can explicitly opt into a fixed, project-local routine MCP permission set once, rather than repeatedly approve ordinary planning, coordination and isolated checks. Native approval remains for excluded tools, network-capable operations and managed restrictions. Read-only metadata is expanded accurately, and dedicated offline backend/API entry points cannot accept network authorization. Existing sessions, provider configuration and noninteractive review policy are preserved. Actual authenticated Codex prompt behavior still requires field verification.
+- Hosted browser fixtures support declared read-only single files alongside folders, including narrowly permitted Nginx configuration file destinations. Only disposable owned volume subpaths are mounted; original host files and sibling directories are not exposed. Host networking remains forbidden; use scoped virtual ports and the existing private managed-backend relay. Existing host-network launch scripts need adaptation. Real hosted desktop/mobile regression fixtures exercise file and folder mounts, read-only behavior and cleanup. Downstream hosted and responsive suite results remain unverified.
+- The reported Linux main-browser startup regression was no longer observed by the downstream v2.2.0 validation; a full-suite browser failure that passed on focused rerun remains a stability concern, not a confirmed toolkit defect.
+
 ## v2.2.0
 
 - Java backend setup offers exactly one workspace database environment: PostgreSQL, MySQL, or no database. Existing PostgreSQL data and credentials are preserved; changing the choice never deletes or migrates database data. Installation remains consent-gated.
