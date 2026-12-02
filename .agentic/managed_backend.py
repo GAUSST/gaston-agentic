@@ -11,6 +11,9 @@ from pathlib import Path
 import backend_runner
 
 DESCRIPTOR='gaston-e2e.json'
+# Shared by managed API and browser launches. The browser worker reserves
+# 300 seconds outside the test suite for startup and teardown.
+DEFAULT_STARTUP_TIMEOUT = 240
 
 def _inside(parent, value):
     if not isinstance(value,str) or Path(value).is_absolute() or '..' in Path(value).parts:
@@ -117,6 +120,47 @@ def _application_running(proc,job=None):
     return code==0 and job is not None and job.active_processes()>0
 
 
+def _wait_for_readiness(proc, job, *, curl, base, ready_path, ready_status, env, startup_timeout):
+    """Preserve pre-cleanup readiness facts, independently of final teardown."""
+    started=time.monotonic()
+    deadline=started+startup_timeout
+    probes=0
+    probe_timeouts=0
+    last_code=last_status=None
+    outcome='STARTUP_DEADLINE_EXCEEDED'
+    while True:
+        if not _application_running(proc,job):
+            outcome='STARTUP_LAUNCHER_EXITED'
+            break
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            break
+        probes+=1
+        try:
+            check=subprocess.run([curl,'--disable','--silent','--noproxy','*','--max-time',
+                str(min(2,remaining)),'--output',os.devnull,'--write-out','%{http_code}',base+ready_path],
+                capture_output=True,text=True,timeout=min(4,remaining),env=env)
+        except subprocess.TimeoutExpired:
+            probe_timeouts+=1
+            last_code=last_status=None
+        else:
+            status=check.stdout.strip()
+            last_code=check.returncode
+            last_status=int(status) if re.fullmatch(r'[0-9]{3}',status) else None
+            if check.returncode==0 and last_status==ready_status and _application_running(proc,job):
+                outcome='READY'
+                break
+        remaining=deadline-time.monotonic()
+        if remaining>0:
+            time.sleep(min(.5,remaining))
+    return {'startup_outcome':outcome,'startup_timeout_seconds':startup_timeout,
+            'startup_elapsed_seconds':round(time.monotonic()-started,3),
+            'startup_exit_code':proc.poll(),'readiness_curl_exit_code':last_code,
+            'readiness_last_http_status':last_status,'readiness_probe_count':probes,
+            'readiness_probe_timeouts':probe_timeouts,
+            'owned_application_processes':job.active_processes() if job is not None else None}
+
+
 def _stop(proc,job=None):
     # Never signal a PID taken from an untrusted file.
     from platform_compat import stop_owned
@@ -170,7 +214,7 @@ def _confirm_endpoint_closed(port, *, timeout=10):
         time.sleep(.05)
 
 
-def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
+def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
     """Keep app, readiness requests and scenario driver in one boundary."""
     options = dict(startup_timeout=startup_timeout, suite_timeout=suite_timeout,
@@ -188,7 +232,7 @@ def run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check
                                         **({'allow_docker':True} if allow_docker else {}))
 
 
-def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_check=None,
+def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
         allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
@@ -250,19 +294,14 @@ def _run(root,relative_path,*,startup_timeout=180,suite_timeout=240,browser_chec
         try:
             with open(Path(td)/'startup.log','wb') as log:
                 proc,job=_launch(cmd,cwd=project,env=env,log=log)
-                deadline=time.monotonic()+startup_timeout;ready=False
-                last_code=last_status=None
-                while time.monotonic()<deadline and _application_running(proc,job):
-                    check=subprocess.run([curl,'--disable','--silent','--noproxy','*','--max-time','2','--output',os.devnull,'--write-out','%{http_code}',base+ready_path],capture_output=True,text=True,timeout=4,env=env)
-                    status=check.stdout.strip()
-                    last_code=check.returncode
-                    last_status=int(status) if re.fullmatch(r'[0-9]{3}',status) else None
-                    if check.returncode==0 and last_status==ready_status and _application_running(proc,job):ready=True;break
-                    time.sleep(.5)
-                if not ready:
-                    result.update(reason='Application did not become HTTP-ready; inspect test launcher, profile, migrations and database',startup_exit_code=proc.poll(),
-                                  readiness_curl_exit_code=last_code,readiness_last_http_status=last_status,
-                                  owned_application_processes=job.active_processes() if job is not None else None)
+                readiness=_wait_for_readiness(proc,job,curl=curl,base=base,ready_path=ready_path,
+                    ready_status=ready_status,env=env,startup_timeout=startup_timeout)
+                result.update(readiness)
+                if readiness['startup_outcome']!='READY':
+                    reason=('Managed backend launcher exited before HTTP readiness'
+                            if readiness['startup_outcome']=='STARTUP_LAUNCHER_EXITED'
+                            else 'Managed backend exceeded its HTTP readiness startup deadline')
+                    result.update(reason=reason,reason_code=readiness['startup_outcome'])
                 elif browser_check is not None:
                     # Fresh isolated application; do not consume one-time setup
                     # tokens with the API scenarios before the browser suite.
