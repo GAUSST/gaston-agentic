@@ -18,16 +18,17 @@ import uuid
 import tempfile
 
 IMAGE = 'docker.io/library/postgres:16'
+MYSQL_IMAGE = 'docker.io/library/mysql:8.4'
 LABEL = 'com.gaston.setup-smoke'
 PACKAGES = {
     'apt': {'git':'git', 'java':'openjdk-17-jdk', 'curl':'curl',
-            'psql':'postgresql-client', 'docker':'docker.io', 'maven':'maven',
+            'psql':'postgresql-client', 'mysql':'default-mysql-client', 'docker':'docker.io', 'maven':'maven',
             'gradle':'gradle', 'node':'nodejs', 'npm':'npm'},
     'dnf': {'git':'git', 'java':'java-17-openjdk-devel', 'curl':'curl',
-            'psql':'postgresql', 'maven':'maven', 'gradle':'gradle',
+            'psql':'postgresql', 'mysql':'mysql', 'maven':'maven', 'gradle':'gradle',
             'node':'nodejs', 'npm':'npm'},
     'brew': {'git':'git', 'java':'openjdk@17', 'curl':'curl',
-             'psql':'libpq', 'maven':'maven', 'gradle':'gradle',
+             'psql':'libpq', 'mysql':'mysql-client', 'maven':'maven', 'gradle':'gradle',
              'node':'node@22', 'npm':'node@22'},
     'winget': {'git':'Git.Git','java':'EclipseAdoptium.Temurin.17.JDK',
                'docker':'Docker.DockerDesktop','maven':'Apache.Maven','gradle':'Gradle.Gradle',
@@ -75,7 +76,7 @@ def refresh_tool_path():
     bundled = Path('/Applications/Docker.app/Contents/Resources/bin')
     if bundled.is_dir() and str(bundled) not in paths: paths.append(str(bundled))
     for base in roots:
-        for candidate in [base/'bin', *(base/'opt'/name/'bin' for name in ('libpq','openjdk@17','node@22'))]:
+        for candidate in [base/'bin', *(base/'opt'/name/'bin' for name in ('libpq','mysql-client','openjdk@17','node@22'))]:
             if candidate.is_dir() and str(candidate) not in paths:
                 paths.append(str(candidate))
     os.environ['PATH'] = os.pathsep.join(paths)
@@ -84,12 +85,13 @@ def refresh_tool_path():
 def manual_guidance(names):
     if platform.system() == 'Windows':
         hints = []
+        if 'mysql' in names: hints.append('Install the official MySQL command-line client without starting a local server; ensure mysql.exe is on PATH.')
         if 'psql' in names: hints.append('Install only Command Line Tools from https://www.postgresql.org/download/windows/ (deselect server, pgAdmin and Stack Builder). Restart the terminal if needed.')
         if 'docker' in names: hints.append('Install/start Docker Desktop for Windows in Linux-container mode.')
         if 'curl' in names: hints.append('Windows 11 includes curl.exe; repair Windows or its PATH if missing.')
         return ' '.join(hints)
     if 'docker' not in names:
-        return ''
+        return 'Install the MySQL-compatible command-line client (mysql) using your distribution packages; no server is required.' if 'mysql' in names else ''
     if is_wsl():
         return 'Start Docker Desktop on Windows and enable WSL integration for this distribution (or configure a local Linux Docker engine explicitly).'
     if platform.system() == 'Darwin':
@@ -181,7 +183,7 @@ def install(missing, *, interactive, ask, lang='en'):
             return 'failed'
     if commands[0][0] in ('brew','winget'):
         refresh_tool_path()
-    if commands[0][0] == 'brew' and set(names) & {'psql','java','node','npm'}:
+    if commands[0][0] == 'brew' and set(names) & {'psql','mysql','java','node','npm'}:
         print('    '+('Si un outil reste absent, ajoutez le dossier bin de la formule Homebrew à votre PATH puis relancez init.' if french else
                       'If a keg-only tool is still missing, add its Homebrew formula bin directory to PATH and rerun init.'))
     return 'installed'
@@ -228,6 +230,13 @@ def psql_ready():
         return False
     result = run(['psql','--version'], timeout=8)
     return bool(result and result.returncode == 0 and re.search(r'\bpsql\b',result.stdout or '',re.I))
+
+
+def mysql_ready():
+    if not shutil.which('mysql'):
+        return False
+    result = run(['mysql','--version'],timeout=8)
+    return bool(result and result.returncode == 0 and re.search(r'\b(mysql|mariadb)\b',result.stdout or '',re.I))
 
 
 def run(argv, *, timeout=15, env=None, input_text=None):
@@ -286,8 +295,8 @@ def daemon_id(prefix):
     return value or None
 
 
-def image_id(prefix):
-    result = docker_run(prefix,['image','inspect','--format','{{.Id}}',IMAGE],timeout=8)
+def image_id(prefix, *, image=IMAGE):
+    result = docker_run(prefix,['image','inspect','--format','{{.Id}}',image],timeout=8)
     value = (result.stdout or '').strip() if result and result.returncode == 0 else ''
     return value if re.fullmatch(r'sha256:[a-f0-9]{64}',value) else None
 
@@ -337,6 +346,49 @@ def postgres_smoke(prefix, *, poll_seconds=60):
         if not result['cleanup_confirmed']:
             result['status'] = 'failed'
             result['reason'] = f'Cleanup unconfirmed. Inspect only Gaston container {name} before retrying.'
+
+
+def mysql_fingerprint(prefix):
+    engine = daemon_id(prefix)
+    image = image_id(prefix,image=MYSQL_IMAGE) if engine else None
+    return {'daemon':engine,'image':image} if engine and image else None
+
+
+def mysql_smoke(prefix, *, poll_seconds=120):
+    """Isolated MySQL SQL smoke; never expose ports, mounts or app credentials."""
+    token = uuid.uuid4().hex
+    name = 'gaston-mysql-smoke-'+token
+    result = {'status':'failed','container':name,'cleanup_confirmed':False}
+    try:
+        # The empty password is for this disposable, network-none container
+        # only. No host or application credential is accessed.
+        created = docker_run(prefix,['run','--detach','--rm','--pull=missing','--name',name,
+            '--label',f'{LABEL}={token}','--network','none',
+            '--env','MYSQL_ALLOW_EMPTY_PASSWORD=yes',MYSQL_IMAGE],timeout=300)
+        if not created or created.returncode != 0:
+            result['reason'] = 'MySQL image download or container startup failed.'
+            return result
+        deadline = time.monotonic()+poll_seconds
+        while time.monotonic() < deadline:
+            # TCP excludes the temporary initialization server (socket only).
+            query = docker_run(prefix,['exec',name,'mysql','--no-defaults',
+                '--protocol=TCP','--host=127.0.0.1','--user=root','--batch',
+                '--skip-column-names','--execute=SELECT 1'],timeout=10)
+            if query and query.returncode == 0 and (query.stdout or '').strip() == '1':
+                result.update(status='pass',reason='Disposable MySQL executed SELECT 1.')
+                return result
+            time.sleep(1)
+        result['reason'] = 'MySQL readiness or SQL query failed.'
+        return result
+    finally:
+        inspected = docker_run(prefix,['container','inspect','--format',
+            f'{{{{index .Config.Labels "{LABEL}"}}}}',name],timeout=8)
+        if inspected and inspected.returncode == 0 and (inspected.stdout or '').strip() == token:
+            docker_run(prefix,['rm','-f','-v',name],timeout=20)
+        listed = docker_run(prefix,['container','ls','-a','--filter',f'name=^/?{name}$','--format','{{.Names}}'],timeout=8)
+        result['cleanup_confirmed'] = bool(listed and listed.returncode == 0 and not (listed.stdout or '').strip())
+        if not result['cleanup_confirmed']:
+            result.update(status='failed',reason=f'Cleanup unconfirmed. Inspect only Gaston container {name} before retrying.')
 
 
 PGADMIN_URL = 'https://www.pgadmin.org/download/'

@@ -782,7 +782,45 @@ def validate_selected_models(current: dict, active_roles, mark):
 
 
 
-def backend_test_readiness(root: Path, java: str | None) -> dict[str, bool]:
+DATABASE_ENGINES = ('postgresql','mysql','none')
+
+
+def select_database_engine(preferences, *, interactive, lang='en', change=False):
+    """One active setup environment. Never uninstall or migrate existing data."""
+    saved = preferences.get('database_engine')
+    default = saved if saved in DATABASE_ENGINES else 'postgresql'
+    if not interactive or (saved in DATABASE_ENGINES and not change):
+        return default
+    print(tr(lang,'    Choose one database environment for this workspace:',
+                  '    Choisissez un seul environnement de base de données :'))
+    print('    1. PostgreSQL')
+    print('    2. MySQL')
+    print(tr(lang,'    3. No database','    3. Sans base de données'))
+    print(tr(lang,'    Existing database data is preserved.','    Les données existantes sont conservées.'))
+    choices = dict(zip(('1','2','3'),DATABASE_ENGINES))
+    while True:
+        answer = input(ui.prompt_label(tr(lang,
+            f'    Database (1/2/3) [default: {default}]: ',
+            f'    Base de données (1/2/3) [défaut : {default}] : '))).strip().lower()
+        if not answer:
+            return default
+        answer = choices.get(answer,answer)
+        if answer in DATABASE_ENGINES:
+            return answer
+        print(tr(lang,'    Choose exactly one option.','    Choisissez exactement une option.'))
+
+
+def database_tools(engine):
+    if engine == 'postgresql':
+        return ('PostgreSQL client (psql)','psql','Docker engine (disposable PostgreSQL prerequisite)')
+    if engine == 'mysql':
+        return ('MySQL client (mysql)','mysql','Docker engine (disposable MySQL prerequisite)')
+    if engine == 'none':
+        return (None,None,None)
+    raise ValueError('Unsupported database environment')
+
+
+def backend_test_readiness(root: Path, java: str | None, *, database='postgresql') -> dict[str, bool]:
     """Check runnable backend tooling without modifying the application or host OS."""
     if java is None:
         return {}
@@ -793,12 +831,14 @@ def backend_test_readiness(root: Path, java: str | None) -> dict[str, bool]:
     runner_ok = bool(command and
                      ((base/command).is_file() and os.access(base/command,os.X_OK)
                       if command.startswith('./') else ok_bin(command)))
-    docker = host_setup.daemon_id(host_setup.local_docker()) if ok_bin('docker') else None
-    return {'Java >= 17': (installed_java_major() or 0) >= 17,
-            'Java test runner': runner_ok,
-            'curl':ok_bin('curl'),
-            'PostgreSQL client (psql)':ok_bin('psql') and host_setup.psql_ready(),
-            'Docker engine (disposable PostgreSQL prerequisite)': bool(docker)}
+    client_label, client, docker_label = database_tools(database)
+    checks = {'Java >= 17': (installed_java_major() or 0) >= 17,
+              'Java test runner': runner_ok, 'curl':ok_bin('curl')}
+    if client:
+        ready = host_setup.psql_ready if database == 'postgresql' else host_setup.mysql_ready
+        checks[client_label] = ok_bin(client) and ready()
+        checks[docker_label] = bool(host_setup.daemon_id(host_setup.local_docker())) if ok_bin('docker') else False
+    return checks
 
 
 def mobile_test_readiness(e2e: str, *, flutter: str | None, lead_agents=()) -> dict[str, bool]:
@@ -841,13 +881,16 @@ def testing_category_approval(name: str, checks: dict[str, bool], *, interactive
     return approved
 
 
-def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str):
+def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str, database='postgresql'):
     """Install only explicitly authorized system packages; never alter the app."""
     if java is None or not approved:
         return
-    state = backend_test_readiness(root, java)
-    missing = [key for name, key in [('Java >= 17','java'), ('curl','curl'),
-                    ('PostgreSQL client (psql)','psql')] if not state.get(name)]
+    state = backend_test_readiness(root, java, database=database)
+    client_label, client, docker_label = database_tools(database)
+    tools = [('Java >= 17','java'), ('curl','curl')]
+    if client:
+        tools.append((client_label,client))
+    missing = [key for name, key in tools if not state.get(name)]
     if not state.get('Java test runner'):
         base = Path(root)/java
         # Wrappers belong to the app; do not chmod or replace them implicitly.
@@ -855,7 +898,7 @@ def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, 
             if (base/'pom.xml').exists(): missing.append('maven')
             elif any((base/n).exists() for n in ('build.gradle','build.gradle.kts')):
                 missing.append('gradle')
-    if not state.get('Docker engine (disposable PostgreSQL prerequisite)'):
+    if docker_label and not state.get(docker_label):
         if not ok_bin('docker'):
             missing.append('docker')
         else:
@@ -864,7 +907,7 @@ def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, 
     host_setup.install(missing, interactive=True, ask=yesno, lang=lang)
     if 'docker' in missing:
         host_setup.offer_mac_docker_install(interactive=True,ask=yesno,lang=lang)
-    if not host_setup.daemon_id(host_setup.local_docker()):
+    if docker_label and not host_setup.daemon_id(host_setup.local_docker()):
         host_setup.offer_docker_start(interactive=True,ask=yesno,lang=lang)
         if not host_setup.daemon_id(host_setup.local_docker()):
             print('    '+host_setup.manual_guidance(['docker']))
@@ -889,6 +932,28 @@ def postgres_setup_check(*, interactive, lang, progress, save_progress):
     result = host_setup.postgres_smoke(prefix)
     result['fingerprint'] = host_setup.fingerprint(prefix) if result['status'] == 'pass' else None
     progress['postgres_smoke'] = result
+    save_progress()
+    return result['status'] == 'pass', True, result['reason']
+
+
+def mysql_setup_check(*, interactive, lang, progress, save_progress):
+    prefix = host_setup.local_docker()
+    if not prefix or not host_setup.daemon_id(prefix):
+        return False, False, 'Local Docker engine unavailable; MySQL smoke test not run.'
+    previous = progress.get('mysql_smoke')
+    current = host_setup.mysql_fingerprint(prefix)
+    if current and isinstance(previous,dict) and previous.get('fingerprint') == current and previous.get('status') == 'pass':
+        return True, False, 'Previously verified on this Docker engine and MySQL image; not rerun.'
+    if not interactive or not sys.stdin.isatty():
+        return False, False, 'MySQL smoke test not run (non-interactive setup).'
+    print(tr(lang,f'    Disposable MySQL check: {host_setup.MYSQL_IMAGE}; may download the official image. No exposed ports or application data.',
+                  f'    Test MySQL jetable : {host_setup.MYSQL_IMAGE} ; téléchargement possible. Aucun port exposé ni donnée applicative.'))
+    if not yesno(tr(lang,'Run disposable MySQL smoke test now?', 'Lancer maintenant le test MySQL jetable ?'),
+                 default=True,interactive=True,lang=lang):
+        return False, False, 'MySQL smoke test declined; no database verification claimed.'
+    result = host_setup.mysql_smoke(prefix)
+    result['fingerprint'] = host_setup.mysql_fingerprint(prefix) if result['status'] == 'pass' else None
+    progress['mysql_smoke'] = result
     save_progress()
     return result['status'] == 'pass', True, result['reason']
 
@@ -1256,9 +1321,20 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     # Backend: only relevant if a Java project is detected. Do not assume a
     # Docker engine exists or silently modify system packages/application POMs.
-    backend_before=backend_test_readiness(root, java)
+    database = 'none'
+    if java is not None:
+        saved = pref.get('database_engine')
+        change_database = bool(interactive and saved in DATABASE_ENGINES and
+            yesno(tr(lang,'Change saved database environment? Existing data will be preserved.',
+                          'Modifier la base de données enregistrée ? Les données existantes seront conservées.'),
+                  default=False,interactive=True,lang=lang))
+        database = select_database_engine(pref,interactive=interactive,lang=lang,change=change_database)
+        pref['database_engine'] = database
+        checkpoint('database_environment')
+    backend_before=backend_test_readiness(root, java, database=database)
     def approval_for(category):
-        return f'{category}:{mode}:{java or "no-java"}'
+        key = f'{category}:{mode}:{java or "no-java"}'
+        return f'{key}:{database}' if category == 'backend' else key
     def remember_approval(category):
         progress.setdefault('approvals', {})[approval_for(category)] = True
         save_progress()
@@ -1266,8 +1342,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                                                  interactive=interactive, lang=lang,
         resume_approved=bool(progress.get('approvals',{}).get(approval_for('backend'))),
         on_approve=lambda:remember_approval('backend'))
-    prepare_backend_essentials(root,java,approved=backend_approved,lang=lang)
-    backend_after=backend_test_readiness(root, java)
+    prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database)
+    backend_after=backend_test_readiness(root, java, database=database)
     for tool,ready in backend_after.items():
         mark('Backend '+tool,ready,
              (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
@@ -1275,7 +1351,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
               if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
              optional=not backend_approved)
 
-    if java is not None:
+    if java is not None and database == 'postgresql':
         smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
@@ -1301,6 +1377,33 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
         gui=host_setup.offer_pgadmin(interactive=interactive,ask=yesno,lang=lang)
         mark('pgAdmin (optional desktop GUI)',gui=='ready',gui,optional=True)
+
+    elif java is not None and database == 'mysql':
+        smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
+            interactive=interactive and (backend_approved or all(backend_before.values())),
+            lang=lang,progress=progress,save_progress=save_progress)
+        mark('Disposable MySQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
+        if smoke_ok:
+            ui.note(smoke_detail,indent=6)
+        if interactive and smoke_ok:
+            import development_mysql as mysql
+            db=mysql.probe(root)
+            if db.get('status')!='ready' and yesno(tr(lang,
+                    'Prepare a persistent local MySQL development database (separate from tests)?',
+                    'Préparer une base MySQL locale persistante de développement (séparée des tests) ?'),
+                    default=True,interactive=True,lang=lang):
+                db=mysql.provision(root,host_setup.local_docker())
+            mark('Persistent development MySQL',db.get('status')=='ready',
+                 db.get('reason','Optional development database not configured'),optional=True)
+            if db.get('status')=='ready':
+                print(f"      MySQL Workbench / mysql: {db['host']}:{db['port']} · database {db['database']} · user {db['development_user']}")
+                print(f"      Private developer credentials: {db['credentials_file']}")
+                print(tr(lang,'      Configure your application locally; automated tests remain isolated.',
+                              '      Configurez votre application localement ; les tests restent isolés.'))
+        if interactive and yesno(tr(lang,'Show optional MySQL Workbench installation information?',
+                                        'Afficher les informations d’installation de MySQL Workbench ?'),
+                                 default=False,interactive=True,lang=lang):
+            print('      https://dev.mysql.com/downloads/workbench/')
 
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
     mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)

@@ -427,6 +427,7 @@ JAVA_POM='''<project xmlns="http://maven.apache.org/POM/4.0.0">
 <dependencies>
 <dependency><groupId>org.testcontainers</groupId><artifactId>postgresql</artifactId><version>1.21.4</version><scope>test</scope></dependency>
 <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.7</version><scope>test</scope></dependency>
+<dependency><groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId><version>8.4.0</version><scope>test</scope></dependency>
 <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>1.7.36</version><scope>test</scope></dependency>
 <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
 </dependencies>
@@ -474,12 +475,51 @@ public class RealTestcontainersTest {
 }
 '''
 
+JAVA_MYSQL_TEST=r'''
+import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+import java.sql.*;
+import java.time.Duration;
+import static org.junit.jupiter.api.Assertions.*;
+public class RealMySQLTest {
+  @Test void mysqlJdbc() throws Exception {
+    try (GenericContainer<?> mysql=new GenericContainer<>(DockerImageName.parse("mysql:8.4"))
+            .withEnv("MYSQL_ROOT_PASSWORD","root-fixture-only")
+            .withEnv("MYSQL_DATABASE","fixture")
+            .withEnv("MYSQL_USER","fixture")
+            .withEnv("MYSQL_PASSWORD","fixture-only")
+            .withExposedPorts(3306)
+            .waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofSeconds(120)))) {
+      mysql.start();
+      String url="jdbc:mysql://"+mysql.getHost()+":"+mysql.getMappedPort(3306)+
+        "/fixture?connectTimeout=3000&socketTimeout=5000&allowPublicKeyRetrieval=true&useSSL=false";
+      Connection conn=null;
+      long until=System.nanoTime()+Duration.ofSeconds(30).toNanos();
+      while (conn==null) {
+        try { conn=DriverManager.getConnection(url,"fixture","fixture-only"); }
+        catch(SQLException e) { if(System.nanoTime()>=until) throw e; Thread.sleep(500); }
+      }
+      try (Connection c=conn; Statement s=c.createStatement()) {
+        s.execute("create table events(id integer primary key)");
+        s.execute("insert into events values (42)");
+        try(ResultSet rs=s.executeQuery("select id from events")) {
+          assertTrue(rs.next());assertEquals(42,rs.getInt(1));assertFalse(rs.next());
+        }
+      }
+    }
+  }
+}
+'''
+
 def prepare_java(root):
     # CI-only dependency preparation, outside the isolated verification gate.
     root=Path(root).resolve();project=root/'backend';project.mkdir(parents=True)
     (project/'pom.xml').write_text(JAVA_POM,encoding='utf-8')
     source=project/'src/test/java';source.mkdir(parents=True)
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
+    (source/'RealMySQLTest.java').write_text(JAVA_MYSQL_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
     cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
     command=['mvn','-B','-ntp','-U','-Dmaven.repo.local='+str(cache),
@@ -576,6 +616,16 @@ class JavaTestcontainersTests(unittest.TestCase):
         self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
         self.assertEqual(result['docker_cleanup'],'complete')
         self.assertEqual(len(result['docker_images']),2)
+
+    def test_real_mysql_jdbc_offline(self):
+        root=Path(os.environ['GASTON_JAVA_DOCKER_FIXTURE']).resolve()
+        with patch.dict(os.environ,{'GASTON_ENGINE_MODE':'legacy'}):
+            result=backend_runner.run(root,'backend',test_filter='RealMySQLTest',timeout=210,allow_docker=True)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertIn('Tests run: 1, Failures: 0, Errors: 0',result['evidence']['stdout_tail'])
+        self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
+        self.assertEqual(result['docker_cleanup'],'complete')
+        self.assertEqual(len(result['docker_images']),1)
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--prepare-java':prepare_java(sys.argv[2])

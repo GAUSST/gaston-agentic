@@ -135,6 +135,16 @@ jobs:
           docker pull postgres:16-alpine
           docker pull axllent/mailpit:v1.24.0
           PYTHONPATH=.agentic python .agentic/test_docker_gateway.py --prepare-java "$RUNNER_TEMP/gaston-java-docker"
+      - name: Real MySQL development lifecycle
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          if ! command -v mysql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
+          docker pull mysql:8.4
+          GASTON_REAL_MYSQL=1 PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_central_database_selection.py' -v
       - name: Real scoped Docker backend, API and Chromium fixture
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash
