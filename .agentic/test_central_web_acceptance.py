@@ -102,5 +102,51 @@ class WebAcceptanceTests(unittest.TestCase):
         self.assertFalse(self.calls)
 
 
+class ManagedStartupEvidenceTests(unittest.TestCase):
+    def run_probes(self, responses, *, exit_code=None, budget=1):
+        import subprocess
+        from types import SimpleNamespace
+        now=[0.0]
+        def sleep(seconds):
+            now[0]+=seconds
+        proc=SimpleNamespace(poll=lambda:exit_code)
+        def probe(*args,**kwargs):
+            value=responses.pop(0)
+            if isinstance(value,Exception):
+                raise value
+            return SimpleNamespace(returncode=value[0],stdout=value[1])
+        with patch.object(managed_backend.time,'monotonic',side_effect=lambda:now[0]), \
+             patch.object(managed_backend.time,'sleep',side_effect=sleep), \
+             patch.object(managed_backend.subprocess,'run',side_effect=probe) as run:
+            result=managed_backend._wait_for_readiness(proc,None,curl='curl',
+                base='http://127.0.0.1:54321',ready_path='/health',ready_status=200,
+                env={},startup_timeout=budget)
+        return result,run.call_count
+
+    def test_pre_cleanup_launcher_exit_is_distinct_from_timeout(self):
+        result,calls=self.run_probes([],exit_code=7)
+        self.assertEqual(result['startup_outcome'],'STARTUP_LAUNCHER_EXITED')
+        self.assertEqual(result['startup_exit_code'],7)
+        self.assertEqual(calls,0)
+
+    def test_readiness_deadline_preserves_last_http_status(self):
+        result,calls=self.run_probes([(0,'503'),(0,'503')])
+        self.assertEqual(result['startup_outcome'],'STARTUP_DEADLINE_EXCEEDED')
+        self.assertEqual(result['startup_elapsed_seconds'],1)
+        self.assertEqual(result['readiness_last_http_status'],503)
+        self.assertEqual(result['readiness_probe_count'],2)
+        self.assertIsNone(result['startup_exit_code'])
+        self.assertEqual(calls,2)
+
+    def test_transient_probe_timeout_does_not_abort_live_launcher(self):
+        import subprocess
+        result,calls=self.run_probes([subprocess.TimeoutExpired('curl',.1),(0,'200')])
+        self.assertEqual(result['startup_outcome'],'READY')
+        self.assertEqual(result['readiness_probe_timeouts'],1)
+        self.assertEqual(result['readiness_probe_count'],2)
+        self.assertEqual(result['readiness_last_http_status'],200)
+        self.assertEqual(calls,2)
+
+
 if __name__=='__main__':
     unittest.main()
