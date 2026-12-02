@@ -65,7 +65,7 @@ def validate_new_release(tag, latest):
         raise ValueError('The next release must be '+FIRST_BOUNDED_RELEASE)
 
 
-def audit(root):
+def audit(root, *, publication=False):
     """Check every declared file; semantic and provider verification remain separate."""
     import uninstall
 
@@ -79,7 +79,7 @@ def audit(root):
         failures.append('Invalid canonical release')
     if not isinstance(build, str) or not re.fullmatch(r'\d+\.\d+\.\d+', build) or not isinstance(release, str) or build != release.removeprefix('v'):
         failures.append('Canonical build does not match release')
-    if isinstance(release,str) and release != LAST_PRE_POLICY_RELEASE:
+    if publication and isinstance(release,str) and release != LAST_PRE_POLICY_RELEASE:
         try:
             candidate=version_tuple(release)
             if any(component>10 for component in candidate):
@@ -125,6 +125,6 @@ def audit(root):
 
 
 if __name__ == '__main__':
-    result = audit(Path(__file__).resolve().parent.parent)
+    result = audit(Path(__file__).resolve().parent.parent, publication=True)
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result['status'] == 'pass' else 1)
