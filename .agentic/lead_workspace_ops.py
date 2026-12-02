@@ -35,7 +35,7 @@ STATIC_SUFFIXES = {'.html', '.htm', '.css', '.js', '.mjs', '.svg', '.png', '.jpg
 REDACT = [
     # Handles both JSON (quoted keys) and log/environment key=value pairs.
     (re.compile(r"(?i)([\"']?(?:password|passwd|secret|token|api[_-]?key|authorization|access[_-]?key|private[_-]?key)[\"']?\s*[:=]\s*)([\"']?)[^\"'\r\n,}\]]+"), r'\1[REDACTED]'),
-    (re.compile(r'(?i)(postgres(?:ql)?://)[^\s@]+@'), r'\1[REDACTED]@'),
+    (re.compile(r'(?i)((?:postgres(?:ql)?|mysql)://)[^\s@]+@'), r'\1[REDACTED]@'),
     (re.compile(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{12,}'), r'\1[REDACTED]'),
 ]
 
@@ -507,10 +507,36 @@ DB_ACTIONS = ('status',) + DB_METADATA_ACTIONS + DB_FIXTURE_ACTIONS
 
 
 def database(root, action='connectivity', schema='public', table='', columns=None, limit=20):
-    """Bounded local PostgreSQL diagnostics. No arbitrary SQL or application writes."""
+    """Bounded local PostgreSQL or MySQL diagnostics. No arbitrary SQL or writes."""
     from urllib.parse import unquote
     url=os.environ.get('GASTON_READONLY_DATABASE_URL','')
     managed=None
+    # Existing unconfigured projects retain PostgreSQL behavior. A saved
+    # exclusive choice controls automatic discovery; explicit mismatches block.
+    engine=None
+    try:
+        config=project_state(root)/'config.json'
+        if config.is_symlink() or config.parent.is_symlink():
+            return response('blocked',reason='Linked database configuration refused')
+        if config.is_file():
+            engine=json.loads(config.read_text(encoding='utf-8')).get('preferences',{}).get('database_engine')
+        if engine not in (None,'postgresql','mysql','none'):
+            return response('blocked',reason='Invalid saved database environment')
+    except (OSError,ValueError,TypeError,AttributeError):
+        return response('blocked',reason='Database environment configuration unavailable')
+    if engine=='none':
+        return response('ready',engine='none',readonly_url_configured=False,note='No database selected') if action=='status' else response('blocked',reason='No database selected')
+    if engine=='mysql' or (engine is None and url.startswith('mysql://')):
+        import mysql_diagnostics
+        if url and not url.startswith('mysql://'):
+            return response('blocked',reason='Database URL does not match selected MySQL environment')
+        if not url:
+            import development_mysql
+            managed=development_mysql.probe(root)
+            if managed.get('status')=='ready':url=development_mysql.readonly_url(root)
+        return mysql_diagnostics.database(root,url,action,schema,table,columns,limit,managed)
+    if url.startswith('mysql://'):
+        return response('blocked',reason='Database URL does not match selected PostgreSQL environment')
     if not url:
         import development_db
         try:
