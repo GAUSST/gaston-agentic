@@ -15,6 +15,21 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class ReleaseIntegrityTests(unittest.TestCase):
+    def test_release_numbering_policy(self):
+        validate=release_audit.validate_new_release
+        validate('v2.1.2','v1.9.11')
+        validate('v2.1.3','v2.1.2')
+        validate('v2.1.10','v2.1.9')
+        validate('v2.2.0','v2.1.10')
+        validate('v10.10.10','v9.10.10')
+        for candidate,previous in (
+                ('v1.9.12','v1.9.11'),('v2.0.0','v1.9.11'),
+                ('v2.1.3','v1.9.11'),('v2.1.11','v2.1.10'),
+                ('v2.11.0','v2.10.10'),('v11.0.0','v10.10.10'),
+                ('v2.01.2','v1.9.11'),('v2.1.2','v2.1.2')):
+            with self.subTest(candidate=candidate,previous=previous),self.assertRaises(ValueError):
+                validate(candidate,previous)
+
     def test_current_release_package(self):
         result = release_audit.audit(ROOT)
         self.assertEqual(result['status'], 'pass', result)
