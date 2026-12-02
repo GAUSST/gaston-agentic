@@ -227,3 +227,10 @@ class MySQLDiagnosticTests(TestCase):
             self.assertTrue(result['read_only'])
             self.assertIn('START TRANSACTION READ ONLY;',run.call_args.args[3])
             self.assertNotIn('secret',str(result))
+
+    def test_non_string_table_is_rejected_without_connection(self):
+        import mysql_diagnostics as diag
+        with patch('development_mysql.host_query') as run:
+            result=diag.database('.','mysql://reader@127.0.0.1/fixture','tables','public',0,None,20,None)
+            self.assertEqual(result['status'],'blocked')
+            run.assert_not_called()
