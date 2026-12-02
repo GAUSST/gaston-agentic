@@ -615,6 +615,94 @@ def lead_verification_mcp_config(*, include_maestro=False, include_browsers=True
 
 
 
+# These are the existing Claude Lead exclusions. Both providers use the
+# same selector; Codex's versioned opt-in additionally freezes known names.
+LEAD_NATIVE_APPROVAL_EXCLUSIONS=frozenset({
+    'git_commit','workspace_preview','workspace_housekeeping','workspace_document',
+    'validate_evolution','export_toolkit','recover_verification_reservation','run_native_project_tests',
+})
+
+
+def lead_safe_verification_names():
+    from verification_mcp import TOOLS, CENTRAL_DISABLED_TOOLS
+    excluded=set(LEAD_NATIVE_APPROVAL_EXCLUSIONS)
+    if central_mode():excluded.update(CENTRAL_DISABLED_TOOLS)
+    return {tool['name'] for tool in TOOLS if tool['name'] not in excluded}
+
+
+CODEX_LEAD_PARITY_V1=frozenset({
+    'abandon_empty_lead_task',
+    'acceptance_evidence_detail',
+    'browser_diagnose',
+    'checkpoint_lead_context',
+    'code_health',
+    'complete_lead_implementation',
+    'declare_review_only_documents',
+    'defer_work_item',
+    'delegate_to_builder',
+    'delegation_status',
+    'environment_status',
+    'extend_task_scope',
+    'extend_work_plan',
+    'finalize_delegated_task',
+    'finish_mobile_verification',
+    'git_inspect',
+    'inspect_web_application',
+    'inspect_workspace_files',
+    'lead_context_budget',
+    'lead_edit_files',
+    'learning_report',
+    'plan_work',
+    'prepare_builder_dependencies',
+    'prepare_builder_dependencies_offline',
+    'prepare_checkpoint_acceptance',
+    'project_roadmap_status',
+    'quota_recovery_decision',
+    'reconcile_builder_scope',
+    'record_code_review',
+    'record_engineering_lesson',
+    'record_lead_inspection',
+    'record_project_roadmap',
+    'record_quota_recovery_job',
+    'register_project_context_sources',
+    'request_builder_revision',
+    'request_docker_approval',
+    'request_network_approval',
+    'resolve_builder_questions',
+    'resume_builder',
+    'review_work_slice',
+    'run_backend_tests',
+    'run_backend_tests_offline',
+    'run_http_smoke',
+    'run_local_api_checks',
+    'run_maestro_tests',
+    'run_project_web_tests',
+    'run_task_acceptance_check',
+    'run_task_acceptance_check_offline',
+    'run_web_smoke',
+    'runtime_recovery_status',
+    'start_existing_emulator',
+    'start_lead_implementation',
+    'supersede_work_item',
+    'take_over_builder_task',
+    'task_acceptance_report',
+    'task_code_review',
+    'task_metrics',
+    'task_verification_plan',
+    'verification_reservation_status',
+    'verify_delegated_backend_task',
+    'wait_for_builder',
+    'work_plan_status',
+    'work_plan_usage',
+    'workspace_database',
+    'workspace_diagnostics',
+    'workspace_logs',
+    'workspace_note',
+    'workspace_overview',
+    'workspace_processes',
+})
+
+
 def lead_safe_mcp_permission_rules() -> list[str]:
     """Individual Claude CLI permission rules, never a single CSV-like rule.
 
@@ -622,11 +710,7 @@ def lead_safe_mcp_permission_rules() -> list[str]:
     uses comma-separated built-in names. Treating both flags the same can leave
     intended MCP permissions ineffective even though the server is configured.
     """
-    from verification_mcp import TOOLS, CENTRAL_DISABLED_TOOLS
-    excluded={'git_commit','workspace_preview','workspace_housekeeping','workspace_document','validate_evolution','export_toolkit','recover_verification_reservation','run_native_project_tests'}
-    if central_mode():excluded.update(CENTRAL_DISABLED_TOOLS)
-    approved = ['mcp__gaston_verify__' + tool['name'] for tool in TOOLS
-                if tool['name'] not in excluded]
+    approved = ['mcp__gaston_verify__' + name for name in sorted(lead_safe_verification_names())]
     # Unknown native tools and MCPs keep Claude's own permissions; do not
     # preapprove broad shell patterns when the old syntactic guard is removed.
     approved += ['Bash(pwd)']
@@ -777,6 +861,38 @@ def codex_interactive_routine_mode(cfg, approval_mode):
     return mode
 
 
+def codex_interactive_lead_tool_profile(cfg):
+    """One workspace choice, retained on resume; never broaden older consent silently."""
+    from setup_wizard import select_codex_lead_tool_profile
+    prefs=cfg.get('preferences',{})
+    interactive=sys.stdin.isatty() and sys.stdout.isatty()
+    if not interactive:return 'native'
+    profile=select_codex_lead_tool_profile(prefs,interactive=True,lang=prefs.get('setup_language','en'))
+    if prefs.get('codex_lead_tool_profile')!=profile:
+        import orchestration
+        with orchestration.mutation_guard(ROOT):
+            saved=load_json(CFG_FILE)
+            saved.setdefault('preferences',{})['codex_lead_tool_profile']=profile
+            write_json(CFG_FILE,saved)
+        prefs['codex_lead_tool_profile']=profile
+    return profile
+
+
+def codex_interactive_lead_tool_modes(cfg):
+    """No nested approval questionnaires on every interactive Lead resume."""
+    profile=codex_interactive_lead_tool_profile(cfg)
+    prefs=cfg.get('preferences',{})
+    policy=prefs.get('codex_lead_approval','inherit')
+    if policy not in ('inherit','on-request'):policy='inherit'
+    if profile=='claude-v1':
+        return policy,'native','native',profile
+    # A declined new profile preserves already granted narrow choices only.
+    interactive=sys.stdin.isatty() and sys.stdout.isatty()
+    routine='routine-v1' if interactive and policy=='on-request' and prefs.get('codex_routine_tools')=='routine-v1' else 'native'
+    browser='browser-v1' if interactive and prefs.get('codex_browser_tools')=='browser-v1' else 'native'
+    return policy,routine,browser,profile
+
+
 def codex_interactive_browser_mode(cfg):
     """Remember separate consent for ordinary browser tools in this workspace."""
     from setup_wizard import select_codex_browser_tools
@@ -804,6 +920,22 @@ CODEX_BROWSER_TOOLS_V1=frozenset({
     'browser_press_key','browser_hover','browser_drag','browser_resize',
     'browser_wait_for','browser_take_screenshot','browser_tabs','browser_close',
 })
+
+
+# Additional ordinary browser inspection tools in the explicitly selected
+# Claude-style profile. No arbitrary Node/Playwright code or file upload.
+CODEX_BROWSER_PARITY_V1=CODEX_BROWSER_TOOLS_V1 | frozenset({
+    'browser_console_messages','browser_network_requests','browser_network_request',
+    'browser_handle_dialog','browser_emulate_media','browser_find','browser_drop',
+})
+
+
+def codex_lead_serena_args(*, profile='native'):
+    args=serena_tools.codex_args(ROOT)
+    if args and profile=='claude-v1':
+        for tool in sorted(serena_tools.SEMANTIC_TOOLS):
+            args+=['-c','mcp_servers.gaston_serena.tools.'+tool+'.approval_mode="approve"']
+    return args
 
 
 def codex_last_turn_policy(root, sid):
@@ -841,12 +973,14 @@ def codex_last_turn_policy(root, sid):
         return 'unknown'
 
 
-def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mode='native', browser_mode='native') -> list[str]:
+def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mode='native', browser_mode='native', profile='native') -> list[str]:
     """Forward role-local servers and only explicitly selected routine approvals."""
     if routine_mode not in ('native','routine-v1'):
         raise ValueError('Unknown Codex routine-tool permission preference')
     if browser_mode not in ('native','browser-v1'):
         raise ValueError('Unknown Codex browser-tool permission preference')
+    if profile not in ('native','claude-v1'):
+        raise ValueError('Unknown Codex Lead tool profile')
     servers=load_json(lead_verification_mcp_config(
         include_browsers=interactive, include_maestro=interactive and include_maestro))['mcpServers']
     names=['gaston_verify']
@@ -866,14 +1000,20 @@ def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mod
         if name=='gaston_verify':
             result+=['-c',prefix+'env_vars='+json.dumps(
                 ['GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA'])]
-            if interactive and routine_mode=='routine-v1':
+            approved=set()
+            if interactive and profile=='claude-v1':
+                approved=CODEX_LEAD_PARITY_V1 & lead_safe_verification_names()
+            elif interactive and routine_mode=='routine-v1':
                 from verification_mcp import CODEX_ROUTINE_TOOLS_V1, TOOLS, CENTRAL_DISABLED_TOOLS
                 registered={tool['name'] for tool in TOOLS}
                 if central_mode():registered.difference_update(CENTRAL_DISABLED_TOOLS)
-                for tool in sorted(CODEX_ROUTINE_TOOLS_V1 & registered):
-                    result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
-        elif interactive and browser_mode=='browser-v1' and name in ('gaston_browser','gaston_browser_visible'):
-            for tool in sorted(CODEX_BROWSER_TOOLS_V1):
+                approved=CODEX_ROUTINE_TOOLS_V1 & registered
+            for tool in sorted(approved):
+                result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
+        elif interactive and name in ('gaston_browser','gaston_browser_visible'):
+            approved=(CODEX_BROWSER_PARITY_V1 if profile=='claude-v1' else
+                      CODEX_BROWSER_TOOLS_V1 if browser_mode=='browser-v1' else ())
+            for tool in sorted(approved):
                 result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
     return result
 
@@ -1923,6 +2063,7 @@ def show_sessions():
                   ' | Last recorded native turn: '+codex_last_turn_policy(ROOT,entry['id']))
             print(' '*19+'Requested routine Gaston approvals: '+str(prefs.get('codex_routine_tools','not selected'))+' (native execution not verified)')
             print(' '*19+'Requested browser approvals: '+str(prefs.get('codex_browser_tools','not selected'))+' (native execution not verified)')
+            print(' '*19+'Requested Lead tool profile: '+str(prefs.get('codex_lead_tool_profile','not selected'))+' (native execution not verified)')
     print('')
     show_native_process_diagnostics()
     for provider in ('claude','codex'):
@@ -2165,9 +2306,9 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     model=cfg.get('models',{}).get(agent+'_'+role,'')
     # Choose before a fresh bootstrap so a cancelled choice does not consume
     # model quota or create a new session. Never edit native config files.
-    approval_mode=codex_interactive_approval_mode(cfg) if agent=='codex' and role=='reviewer' else 'inherit'
-    routine_mode=codex_interactive_routine_mode(cfg,approval_mode) if agent=='codex' and role=='reviewer' else 'native'
-    browser_mode=codex_interactive_browser_mode(cfg) if agent=='codex' and role=='reviewer' else 'native'
+    approval_mode,routine_mode,browser_mode,tool_profile=(
+        codex_interactive_lead_tool_modes(cfg) if agent=='codex' and role=='reviewer'
+        else ('inherit','native','native','native'))
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
@@ -2181,11 +2322,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
                 print('Codex Lead session policy request: '+approval_mode+
                       '; routine Gaston approvals: '+routine_mode+
                       '; browser approvals: '+browser_mode+
+                      '; Lead tool profile: '+tool_profile+
                       '; last recorded turn: '+codex_last_turn_policy(ROOT,existing['id'])+
                       '. Actual native approval prompts and tool execution remain authoritative.',flush=True)
             cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
-                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode,browser_mode=browser_mode) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
+                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode,browser_mode=browser_mode,profile=tool_profile) if role=='reviewer' else []), *codex_lead_serena_args(profile=tool_profile),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
