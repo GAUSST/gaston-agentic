@@ -25,7 +25,7 @@ PACKAGES = {
             'psql':'postgresql-client', 'mysql':'default-mysql-client', 'docker':'docker.io', 'maven':'maven',
             'gradle':'gradle', 'node':'nodejs', 'npm':'npm'},
     'dnf': {'git':'git', 'java':'java-17-openjdk-devel', 'curl':'curl',
-            'psql':'postgresql', 'maven':'maven', 'gradle':'gradle',
+            'psql':'postgresql', 'mysql':'mysql', 'maven':'maven', 'gradle':'gradle',
             'node':'nodejs', 'npm':'npm'},
     'brew': {'git':'git', 'java':'openjdk@17', 'curl':'curl',
              'psql':'libpq', 'mysql':'mysql-client', 'maven':'maven', 'gradle':'gradle',
