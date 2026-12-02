@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.1.2",
+  "release": "v2.1.3",
   "files": {
     ".agentic/hook_review_terminal.py": "dbc3683aaf77e68a0e0d111c726c7fefedbdcec844150aa8eb4fe5e35fd0997d",
     ".agentic/isolated_display.py": "d7757fdb1467fa2eccdb88b3f1581a1acd870ed5a689cb18cfd3e57823e58389",
@@ -25,7 +25,7 @@
     ".agentic/lead_workspace_ops.py": "04baf1b09f865343630b118160e0d5e85e70d07a20b2713f1d4ee766fca06c78",
     ".agentic/learning_engine.py": "a99626de754c7fdb3c3ecfd8f14edf51f2510372eac67aaeefa1c3fece242dd7",
     ".agentic/live_builder_worker.py": "80d9b027aff8653c38a9d421a56b1e4de473695afe1a405a58b4b45a3c86c80e",
-    ".agentic/managed_backend.py": "4961864f7c942403fbee8ce0969f610571ade1439ee2db66e1f57e48d2170bdc",
+    ".agentic/managed_backend.py": "58057006ab2aaded7df30d984c41e52b799763bacbcc0beb6ce6c29085977d2b",
     ".agentic/model_menu.py": "45af0e01fc7c16111e033e274103c9cefb8e80ae489107b25dc0953a6c8bcb56",
     ".agentic/native_hooks.py": "64042deae1c8f31017a4245c4ef3f84d6379c3f13f87a6c35a37fbae69d8c5b9",
     ".agentic/orchestration.py": "fefe539ab6ebd586838ba62da2b9a0de8e7d8eed353b3ee85972e1cb7a99dd73",
@@ -96,16 +96,16 @@
     "CLAUDE.md": "47288c30a9632f8f03f759b9d99792ab0d5d4e3eae62e3b4bc1bacde1950b3e3",
     "README.md": "b76e4ef66323bfe6330c40863ab183effc3d662d730f38095e4ebcd722ded48c",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "9cc4552391af78371dbb851d6a1142dcc6077cf3ba375d153fd5f66b4abc45c8",
+    "docs/BACKEND_VERIFICATION.md": "d281094f20fc6e657525391187e86aa89efe8463b8ec5423ae1458d548ea4dcc",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "2adc9ef85d76b1e2cd92192808cefa13828370c0cd1b6a1d4bc30da9fccb7aba",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "1826348b031caf64558f5150c7cf2d206caebd486025cc180fafd0d3d845b4fa",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "9a6568e0f68f72aab3497bb5feddd671bc19363bd67277e3570f6b2c0aa53209",
+    "pyproject.toml": "0d9b0a3ed5ee0a9cf426e8cd07fcbd1b5840ed0322667f6c4b73fc84f26935b4",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "f507b16300e3bd47ce062ed6e55f2f6c3c6a68f4ab68ccfe8039dd28c37dfecc",
-    "docs/UPDATES.md": "41e62826a0772a6e1de5bbb5210ed87f458ead379fb76b852ac205856e263f7f",
+    "docs/UPDATES.md": "8125fb4713f2dbaabb6a6f7929f40fb2557001c2b9da700d619c3298ca883528",
     ".agentic/test_engineering_quality_contract.py": "88793c3a11f7cb1793c81e7090000e4434e8200fc64b2e950fdd83c685bddd5c",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -125,7 +125,7 @@
     ".agentic/wait_guard.py": "dc26bebd423914ea2c45c54ff2124fc9e2ebd38a6c5c56d32818edae00021d5c",
     ".agentic/test_central_wait_guard.py": "152b60eb20c9a6cb10a4563a9a87f544e7df88a404c295754475864fdcdb194b",
     ".agentic/web_acceptance.py": "7aa1ebf5f4bdd010d5d327095f0273d57e479aa070fea50088980cbbc1a11fd2",
-    ".agentic/test_central_web_acceptance.py": "44376d079aeb0303c41c294875afdefa3b8f9edd3a15ecd044196be4d25bd9ab",
+    ".agentic/test_central_web_acceptance.py": "a38e0b525f2573315c2db49927ad41641546d473e171715b75519760114dd2d1",
     ".agentic/verification_coordination.py": "9029e16b7be2f78c69de53fa900f6fb2f1a5bbeff0b0503ae18b3810dbb5b14f",
     ".agentic/test_central_verification_coordination.py": "2021b0e04669744e032c0b86fb1d105641c8c640f91635703e178b3d8d75de75",
     ".agentic/test_central_context_continuation.py": "ed5851430e580007d7da55e4ae730f5fbf6be1caeb67d7746ff0f60114b54295",
@@ -147,5 +147,5 @@
     ".agentic/test_docker_gateway.py": "fea79a15a08c6ca0cff75f3cceccdcfdc410b7fe7c8ebfbe79987f342b849a58",
     ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039"
   },
-  "build": "2.1.2"
+  "build": "2.1.3"
 }

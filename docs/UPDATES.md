@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.1.3
+
+- Managed API and browser startup use a shared bounded 240-second readiness budget (previously 180 seconds), leaving teardown headroom in the browser worker. A transient curl subprocess timeout no longer aborts a live launcher immediately; deadline, launcher exit, last HTTP status, probe timeouts and elapsed startup are recorded before cleanup. This addresses slow local startup and improves diagnosis of the reported Linux browser readiness regression; downstream reproduction remains unconfirmed. No isolation, network approval or cleanup restrictions are relaxed.
+
 ## v2.1.2
 
 - Honor the maintainer's bounded release-number decision at publication, without rejecting historical signed payloads during install or update.
