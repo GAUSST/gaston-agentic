@@ -302,9 +302,15 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 images=sorted(broker.image_ids)
+                with broker.lock:
+                    issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
+                            for code in sorted(broker.contract_issues)]
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete',
-                    **({'docker_fixture_count':len(fixtures)} if fixtures else {})}
+                    'docker_fixture_count':len(fixtures),
+                    **({'docker_contract_denials':issues,
+                        'docker_contract_note':'Observed rejected container-create requests; not proof of the cause of every test failure.'}
+                       if issues else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
