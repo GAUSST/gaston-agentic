@@ -39,6 +39,57 @@ class RoutineCodexPermissionsTests(TestCase):
         self.assertIn('approval_policy="on-request"',eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'))
         self.assertIn('approval_policy="never"',eng.codex_lead_permission_args(interactive=False))
 
+    def test_browser_approval_is_separate_explicit_and_revocable(self):
+        prefs={'codex_routine_tools':'routine-v1'}
+        with patch.object(wizard,'yesno',return_value=True) as ask:
+            self.assertEqual(wizard.select_codex_browser_tools(prefs,interactive=True),'browser-v1')
+            self.assertFalse(ask.call_args.kwargs['default'])
+            self.assertEqual(wizard.select_codex_browser_tools({'codex_browser_tools':'browser-v1'},interactive=True),'browser-v1')
+            self.assertEqual(wizard.select_codex_browser_tools({'codex_browser_tools':'browser-v1'},interactive=False),'native')
+            ask.assert_called_once()
+        with patch.object(wizard,'yesno',return_value=False):
+            self.assertEqual(wizard.select_codex_browser_tools({'codex_browser_tools':'browser-v1'},interactive=True,change=True),'native')
+
+    def test_browser_overrides_are_fixed_and_apply_to_both_private_servers_only(self):
+        servers={'gaston_verify':{'command':'python','args':['verify.py']},
+                 'gaston_browser':{'command':'node','args':['browser.js','--headless']},
+                 'gaston_browser_visible':{'command':'node','args':['browser.js']},
+                 'maestro':{'command':'maestro','args':['mcp']},
+                 'other_browser':{'command':'node','args':['browser.js']}}
+        with patch.object(eng,'lead_verification_mcp_config'),patch.object(eng,'load_json',return_value={'mcpServers':servers}):
+            args=eng.codex_lead_mcp_args(interactive=True,include_maestro=True,browser_mode='browser-v1')
+            native=eng.codex_lead_mcp_args(interactive=True,browser_mode='native')
+            review=eng.codex_lead_mcp_args(interactive=False,browser_mode='browser-v1')
+            expected={'mcp_servers.'+server+'.tools.'+tool+'.approval_mode="approve"'
+                      for server in ('gaston_browser','gaston_browser_visible')
+                      for tool in eng.CODEX_BROWSER_TOOLS_V1}
+            self.assertEqual({a for a in args if 'approval_mode=' in a},expected)
+            for server in ('gaston_browser','gaston_browser_visible'):
+                self.assertIn('mcp_servers.'+server+'.tools.browser_navigate.approval_mode="approve"',args)
+            self.assertFalse(any('approval_mode=' in a for a in native+review))
+            self.assertFalse(any('default_tools_approval_mode' in a for a in args))
+            self.assertFalse(eng.CODEX_BROWSER_TOOLS_V1 & {'browser_evaluate','browser_run_code','browser_run_code_unsafe','browser_file_upload','browser_install','browser_handle_dialog','browser_network_requests'})
+            self.assertFalse(any('other_browser' in a for a in args))
+
+    def test_browser_choice_persists_on_existing_project_and_is_not_asked_without_browser(self):
+        from contextlib import nullcontext
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);config=root/'config.json'
+            config.write_text(json.dumps({'preferences':{'codex_lead_approval':'inherit','codex_routine_tools':'routine-v1'},'other':'retained'}),encoding='utf-8')
+            cfg=json.loads(config.read_text(encoding='utf-8'))
+            with patch.object(eng,'ROOT',root),patch.object(eng,'CFG_FILE',config),patch.object(eng.sys.stdin,'isatty',return_value=True),patch.object(eng.sys.stdout,'isatty',return_value=True),patch.object(eng.playwright_tools,'local_mcp_command',return_value=None) as browser,patch.object(wizard,'yesno',return_value=True) as ask,patch('orchestration.mutation_guard',return_value=nullcontext()):
+                self.assertEqual(eng.codex_interactive_browser_mode(cfg),'native')
+                ask.assert_not_called()
+                browser.return_value=['node','browser.js']
+                self.assertEqual(eng.codex_interactive_browser_mode(cfg),'browser-v1')
+                saved=json.loads(config.read_text(encoding='utf-8'))
+                self.assertEqual(saved['preferences']['codex_browser_tools'],'browser-v1')
+                self.assertEqual(saved['preferences']['codex_lead_approval'],'inherit')
+                self.assertEqual(saved['preferences']['codex_routine_tools'],'routine-v1')
+                self.assertEqual(saved['other'],'retained')
+                self.assertEqual(eng.codex_interactive_browser_mode(saved),'browser-v1')
+                ask.assert_called_once()
+
     def test_tool_metadata_and_offline_contract(self):
         tools={t['name']:t for t in vm.handle({'method':'tools/list'})['tools']}
         for name in vm.MCP_READ_ONLY_TOOLS:

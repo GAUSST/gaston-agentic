@@ -777,6 +777,35 @@ def codex_interactive_routine_mode(cfg, approval_mode):
     return mode
 
 
+def codex_interactive_browser_mode(cfg):
+    """Remember separate consent for ordinary browser tools in this workspace."""
+    from setup_wizard import select_codex_browser_tools
+    prefs=cfg.get('preferences',{})
+    interactive=sys.stdin.isatty() and sys.stdout.isatty()
+    if not interactive or not playwright_tools.local_mcp_command(ROOT):
+        return 'native'
+    mode=select_codex_browser_tools(prefs,interactive=True,lang=prefs.get('setup_language','en'))
+    if prefs.get('codex_browser_tools')!=mode:
+        import orchestration
+        with orchestration.mutation_guard(ROOT):
+            saved=load_json(CFG_FILE)
+            saved.setdefault('preferences',{})['codex_browser_tools']=mode
+            write_json(CFG_FILE,saved)
+        prefs['codex_browser_tools']=mode
+    return mode
+
+
+# Fixed names only: do not silently approve newly installed MCP capabilities.
+# Browser interaction can submit forms and navigate outside localhost; this
+# separately consented interactive browser is NOT the offline test worker.
+CODEX_BROWSER_TOOLS_V1=frozenset({
+    'browser_navigate','browser_navigate_back','browser_snapshot',
+    'browser_click','browser_type','browser_fill_form','browser_select_option',
+    'browser_press_key','browser_hover','browser_drag','browser_resize',
+    'browser_wait_for','browser_take_screenshot','browser_tabs','browser_close',
+})
+
+
 def codex_last_turn_policy(root, sid):
     """Bounded native transcript facts, not proof of current approval policy."""
     path=ti._native_file('codex',sid)
@@ -812,10 +841,12 @@ def codex_last_turn_policy(root, sid):
         return 'unknown'
 
 
-def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mode='native') -> list[str]:
+def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mode='native', browser_mode='native') -> list[str]:
     """Forward role-local servers and only explicitly selected routine approvals."""
     if routine_mode not in ('native','routine-v1'):
         raise ValueError('Unknown Codex routine-tool permission preference')
+    if browser_mode not in ('native','browser-v1'):
+        raise ValueError('Unknown Codex browser-tool permission preference')
     servers=load_json(lead_verification_mcp_config(
         include_browsers=interactive, include_maestro=interactive and include_maestro))['mcpServers']
     names=['gaston_verify']
@@ -841,6 +872,9 @@ def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mod
                 if central_mode():registered.difference_update(CENTRAL_DISABLED_TOOLS)
                 for tool in sorted(CODEX_ROUTINE_TOOLS_V1 & registered):
                     result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
+        elif interactive and browser_mode=='browser-v1' and name in ('gaston_browser','gaston_browser_visible'):
+            for tool in sorted(CODEX_BROWSER_TOOLS_V1):
+                result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
     return result
 
 
@@ -1888,6 +1922,7 @@ def show_sessions():
             print(' '*19+'Requested interactive policy: '+str(prefs.get('codex_lead_approval','not selected'))+
                   ' | Last recorded native turn: '+codex_last_turn_policy(ROOT,entry['id']))
             print(' '*19+'Requested routine Gaston approvals: '+str(prefs.get('codex_routine_tools','not selected'))+' (native execution not verified)')
+            print(' '*19+'Requested browser approvals: '+str(prefs.get('codex_browser_tools','not selected'))+' (native execution not verified)')
     print('')
     show_native_process_diagnostics()
     for provider in ('claude','codex'):
@@ -2132,6 +2167,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     # model quota or create a new session. Never edit native config files.
     approval_mode=codex_interactive_approval_mode(cfg) if agent=='codex' and role=='reviewer' else 'inherit'
     routine_mode=codex_interactive_routine_mode(cfg,approval_mode) if agent=='codex' and role=='reviewer' else 'native'
+    browser_mode=codex_interactive_browser_mode(cfg) if agent=='codex' and role=='reviewer' else 'native'
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
@@ -2144,11 +2180,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
                 print(codex_approval_notice(ROOT),flush=True)
                 print('Codex Lead session policy request: '+approval_mode+
                       '; routine Gaston approvals: '+routine_mode+
+                      '; browser approvals: '+browser_mode+
                       '; last recorded turn: '+codex_last_turn_policy(ROOT,existing['id'])+
                       '. Actual native approval prompts and tool execution remain authoritative.',flush=True)
             cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
-                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
+                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode,browser_mode=browser_mode) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
