@@ -757,6 +757,26 @@ def codex_interactive_approval_mode(cfg):
                                      lang=pref.get('setup_language','en'))
 
 
+def codex_interactive_routine_mode(cfg, approval_mode):
+    """Migrate an existing Lead once, without changing provider config or session."""
+    from setup_wizard import select_codex_routine_tools
+    prefs=cfg.get('preferences',{})
+    interactive=sys.stdin.isatty() and sys.stdout.isatty()
+    mode=select_codex_routine_tools(prefs,approval_mode=approval_mode,interactive=interactive,
+                                    lang=prefs.get('setup_language','en'))
+    if interactive and approval_mode=='on-request' and prefs.get('codex_routine_tools')!=mode:
+        # Persist the actual developer choice only; reload within the normal
+        # workspace mutation guard to avoid losing other saved preferences.
+        import orchestration
+        with orchestration.mutation_guard(ROOT):
+            saved=load_json(CFG_FILE)
+            saved_pref=saved.setdefault('preferences',{})
+            saved_pref.update(codex_lead_approval=approval_mode,codex_routine_tools=mode)
+            write_json(CFG_FILE,saved)
+        prefs.update(codex_lead_approval=approval_mode,codex_routine_tools=mode)
+    return mode
+
+
 def codex_last_turn_policy(root, sid):
     """Bounded native transcript facts, not proof of current approval policy."""
     path=ti._native_file('codex',sid)
@@ -792,8 +812,10 @@ def codex_last_turn_policy(root, sid):
         return 'unknown'
 
 
-def codex_lead_mcp_args(*, interactive=False, include_maestro=False) -> list[str]:
-    """Forward role-local servers without changing native approvals."""
+def codex_lead_mcp_args(*, interactive=False, include_maestro=False, routine_mode='native') -> list[str]:
+    """Forward role-local servers and only explicitly selected routine approvals."""
+    if routine_mode not in ('native','routine-v1'):
+        raise ValueError('Unknown Codex routine-tool permission preference')
     servers=load_json(lead_verification_mcp_config(
         include_browsers=interactive, include_maestro=interactive and include_maestro))['mcpServers']
     names=['gaston_verify']
@@ -813,6 +835,12 @@ def codex_lead_mcp_args(*, interactive=False, include_maestro=False) -> list[str
         if name=='gaston_verify':
             result+=['-c',prefix+'env_vars='+json.dumps(
                 ['GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA'])]
+            if interactive and routine_mode=='routine-v1':
+                from verification_mcp import CODEX_ROUTINE_TOOLS_V1, TOOLS, CENTRAL_DISABLED_TOOLS
+                registered={tool['name'] for tool in TOOLS}
+                if central_mode():registered.difference_update(CENTRAL_DISABLED_TOOLS)
+                for tool in sorted(CODEX_ROUTINE_TOOLS_V1 & registered):
+                    result+=['-c',prefix+'tools.'+tool+'.approval_mode="approve"']
     return result
 
 
@@ -1859,6 +1887,7 @@ def show_sessions():
         if provider=='codex' and role=='reviewer':
             print(' '*19+'Requested interactive policy: '+str(prefs.get('codex_lead_approval','not selected'))+
                   ' | Last recorded native turn: '+codex_last_turn_policy(ROOT,entry['id']))
+            print(' '*19+'Requested routine Gaston approvals: '+str(prefs.get('codex_routine_tools','not selected'))+' (native execution not verified)')
     print('')
     show_native_process_diagnostics()
     for provider in ('claude','codex'):
@@ -2102,6 +2131,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     # Choose before a fresh bootstrap so a cancelled choice does not consume
     # model quota or create a new session. Never edit native config files.
     approval_mode=codex_interactive_approval_mode(cfg) if agent=='codex' and role=='reviewer' else 'inherit'
+    routine_mode=codex_interactive_routine_mode(cfg,approval_mode) if agent=='codex' and role=='reviewer' else 'native'
     if agent=='codex' and not existing:
         # Bootstrap outside the interactive role lock: codex_structured locks itself.
         path=LOCAL/(f'bootstrap-{agent}-{role}.json')
@@ -2113,11 +2143,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             if role=='reviewer':
                 print(codex_approval_notice(ROOT),flush=True)
                 print('Codex Lead session policy request: '+approval_mode+
+                      '; routine Gaston approvals: '+routine_mode+
                       '; last recorded turn: '+codex_last_turn_policy(ROOT,existing['id'])+
                       '. Actual native approval prompts and tool execution remain authoritative.',flush=True)
             cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
-                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
+                 *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode) if role=='reviewer' else []), *serena_tools.codex_args(ROOT),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
