@@ -131,6 +131,15 @@ class RealMySQLTests(TestCase):
                 self.assertIsNotNone(dev);self.assertEqual(dev.returncode,0)
                 ro=query(mysql.READONLY,data['readonly_password'],'SELECT id FROM fixture;')
                 self.assertEqual(ro.stdout.strip(),'7')
+                import mysql_diagnostics as diag
+                url=mysql.readonly_url(root)
+                self.assertEqual(diag.database(root,url,'connectivity','public','',None,20,state)['status'],'ready')
+                self.assertEqual(diag.database(root,url,'tables','public','',None,20,state)['status'],'ready')
+                self.assertEqual(diag.database(root,url,'count','public','fixture',None,20,state)['status'],'blocked')
+                with patch.dict(os.environ,{'GASTON_DATABASE_ALLOW_FIXTURE_DATA':'1'}):
+                    count=diag.database(root,url,'count','public','fixture',None,20,state)
+                    self.assertEqual(count['status'],'ready',count)
+                    self.assertEqual(count['rows'].strip(),'1')
                 denied=query(mysql.READONLY,data['readonly_password'],'DELETE FROM fixture;')
                 self.assertIsNotNone(denied);self.assertNotEqual(denied.returncode,0)
                 self.assertEqual(host.docker_run(prefix,['stop',name],timeout=60).returncode,0)
@@ -149,3 +158,72 @@ class RealMySQLTests(TestCase):
                 if vol:
                     mysql.owned_volume(vol,key)
                     self.assertEqual(host.docker_run(prefix,['volume','rm',volume],timeout=60).returncode,0)
+
+
+    def test_cached_mysql_through_isolated_native_verification(self):
+        import network_isolation
+        import sys
+        import textwrap
+        with TemporaryDirectory(prefix='Gaston MySQL offline ') as root:
+            folder=Path(root)/'fixture';folder.mkdir()
+            (folder/'check.py').write_text(textwrap.dedent("""
+                import os, subprocess, time, json
+                cid=subprocess.check_output(['docker','run','-d','--pull=never','-e','MYSQL_ROOT_PASSWORD=fixture-only',
+                    '-e','MYSQL_ROOT_HOST=%','-e','MYSQL_DATABASE=fixture','-p','3306','mysql:8.4'],text=True,timeout=45).strip()
+                try:
+                    info=json.loads(subprocess.check_output(['docker','inspect',cid],text=True,timeout=10))[0]
+                    port=info['NetworkSettings']['Ports']['3306/tcp'][0]['HostPort']
+                    argv=['mysql','--no-defaults','--protocol=TCP','--host=127.0.0.2','--port='+port,
+                          '--user=root','--database=fixture','--batch','--skip-column-names','--connect-timeout=2']
+                    env=dict(os.environ,MYSQL_PWD='fixture-only')
+                    end=time.monotonic()+120
+                    while True:
+                        result=subprocess.run(argv,input='SELECT 1;',env=env,capture_output=True,text=True,timeout=5)
+                        if result.returncode==0 and result.stdout.strip()=='1':break
+                        if time.monotonic()>end:raise RuntimeError('MySQL not ready')
+                        time.sleep(1)
+                    result=subprocess.run(argv,input='CREATE TABLE item(id INT); INSERT INTO item VALUES(42); SELECT id FROM item;',
+                                          env=env,capture_output=True,text=True,timeout=10)
+                    assert result.returncode==0 and result.stdout.strip()=='42'
+                    from pathlib import Path
+                    Path('result.xml').write_text('<testsuite><testcase name="mysql fixture"/></testsuite>')
+                finally:
+                    subprocess.run(['docker','rm','-f',cid],check=True,timeout=30)
+            """),encoding='utf-8')
+            result=network_isolation.run_worker('native_tests',root,'fixture',
+                options={'argv':[sys.executable,'check.py'],'reports':['result.xml'],'timeout_seconds':180},
+                timeout=240,allow_docker=True)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertTrue(result['network_enforced'])
+            self.assertFalse(result['network_allowed'])
+            self.assertEqual(result['docker_cleanup'],'complete')
+
+
+class MySQLDiagnosticTests(TestCase):
+    def test_no_database_preference_disables_automatic_diagnostics(self):
+        import json
+        import lead_workspace_ops as ops
+        from project_layout import project_state
+        with TemporaryDirectory() as root:
+            state=project_state(Path(root));state.mkdir()
+            (state/'config.json').write_text(json.dumps({'preferences':{'database_engine':'none'}}))
+            with patch('development_db.probe',side_effect=AssertionError('unexpected probe')):
+                self.assertEqual(ops.database(root,'status')['engine'],'none')
+                self.assertEqual(ops.database(root)['status'],'blocked')
+
+    def test_mysql_diagnostics_reject_remote_and_arbitrary_actions(self):
+        import mysql_diagnostics as diag
+        for url,action in [('mysql://fixture@remote/db','tables'),('mysql://fixture@127.0.0.1/db','query')]:
+            with patch('development_mysql.host_query') as run:
+                self.assertEqual(diag.database('.',url,action,'public','',None,20,None)['status'],'blocked')
+                run.assert_not_called()
+
+    def test_read_only_mode_and_fixed_query(self):
+        import mysql_diagnostics as diag
+        with patch('mysql_diagnostics.shutil.which',return_value='mysql'), \
+             patch('development_mysql.host_query',return_value=SimpleNamespace(returncode=0,stdout='fixture\treader\t1\n')) as run:
+            result=diag.database('.','mysql://reader:secret@127.0.0.1/fixture','connectivity','public','',None,20,None)
+            self.assertEqual(result['status'],'ready')
+            self.assertTrue(result['read_only'])
+            self.assertIn('START TRANSACTION READ ONLY;',run.call_args.args[3])
+            self.assertNotIn('secret',str(result))
