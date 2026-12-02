@@ -15,8 +15,23 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class ReleaseIntegrityTests(unittest.TestCase):
+    def test_release_numbering_policy(self):
+        validate=release_audit.validate_new_release
+        validate('v2.1.2','v1.9.11')
+        validate('v2.1.3','v2.1.2')
+        validate('v2.1.10','v2.1.9')
+        validate('v2.2.0','v2.1.10')
+        validate('v10.10.10','v9.10.10')
+        for candidate,previous in (
+                ('v1.9.12','v1.9.11'),('v2.0.0','v1.9.11'),
+                ('v2.1.3','v1.9.11'),('v2.1.11','v2.1.10'),
+                ('v2.11.0','v2.10.10'),('v11.0.0','v10.10.10'),
+                ('v2.01.2','v1.9.11'),('v2.1.2','v2.1.2')):
+            with self.subTest(candidate=candidate,previous=previous),self.assertRaises(ValueError):
+                validate(candidate,previous)
+
     def test_current_release_package(self):
-        result = release_audit.audit(ROOT)
+        result = release_audit.audit(ROOT, publication=True)
         self.assertEqual(result['status'], 'pass', result)
         self.assertGreater(result['python_files'], 30)
 
@@ -57,6 +72,54 @@ class ReleaseIntegrityTests(unittest.TestCase):
         self.assertEqual(status['toolkit_build'],manifest['build'])
         self.assertEqual(status['manifest_sha256'],hashlib.sha256(manifest_bytes).hexdigest())
         self.assertEqual(Path(status['server_path']),ROOT/'.agentic/verification_mcp.py')
+
+    def test_real_role_local_mcp_plan_dispatch_requires_live_lease(self):
+        """Exercise the actual stdio verifier, not a model or fake plan result."""
+        import os
+        from unittest.mock import patch
+        import eng
+        import orchestration as orch
+        from session_store import Store
+        with tempfile.TemporaryDirectory(prefix='gaston MCP fixture ') as td:
+            root=Path(td).resolve()
+            with patch.dict(os.environ,{'GASTON_ENGINE_MODE':'central','GASTON_ENGINE_PROJECT':str(root)}):
+                local=root/'.gaston/local'
+                local.mkdir(parents=True)
+                (root/'.gaston/config.json').write_text(json.dumps({'preferences':{'builder':'codex','reviewer':'codex'}}),encoding='utf8')
+                store=Store(root)
+                sid='00000000-0000-4000-8000-000000000008'
+                store.bind('codex',sid,role='reviewer')
+                messages=[{'jsonrpc':'2.0','id':1,'method':'tools/list'},
+                          {'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'plan_work','arguments':{
+                              'goal':'Fixture only','items':[{'id':'inspect','owner':'lead','kind':'inspect','goal':'Inspect fixture'}]}}}]
+                payload='\n'.join(map(json.dumps,messages))+'\n'
+                with store.locked('codex','reviewer'):
+                    with patch.object(eng,'ROOT',root),patch.object(eng,'LOCAL',local), \
+                         patch.object(eng,'SESSIONS',store),patch.object(eng.serena_tools,'config',return_value=None):
+                        config=json.loads(eng.lead_verification_mcp_config(include_browsers=False).read_text(encoding='utf8'))['mcpServers']['gaston_verify']
+                    self.assertEqual(config['env']['GASTON_LEAD_PROVIDER'],'codex')
+                    def call(lease):
+                        env={**os.environ,**config['env'],'GASTON_SESSION_LEASE':lease}
+                        proc=subprocess.Popen([config['command'],*config['args']],cwd=root,env=env,
+                                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                        try:
+                            store.record_child(proc.pid)
+                            stdout,stderr=proc.communicate(payload,timeout=30)
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill();proc.communicate()
+                        self.assertEqual(proc.returncode,0,stderr)
+                        replies={x['id']:x['result'] for x in map(json.loads,stdout.splitlines())}
+                        tools={x['name']:x for x in replies[1]['tools']}
+                        self.assertTrue(tools['git_inspect']['annotations']['readOnlyHint'])
+                        self.assertFalse(tools['plan_work'].get('annotations',{}).get('readOnlyHint',False))
+                        return json.loads(replies[2]['content'][0]['text'])
+                    denied=call('invalid-fixture-lease')
+                    self.assertEqual(denied['status'],'blocked',denied)
+                    allowed=call(config['env']['GASTON_SESSION_LEASE'])
+                    self.assertIn('plan_id',allowed,allowed)
+                    self.assertEqual(orch.plan_status(root,allowed['plan_id'])['items'][0]['id'],'inspect')
+                self.assertEqual(store.get('codex','reviewer')['id'],sid)
 
     def test_audit_catches_stale_headings_even_with_valid_hash(self):
         with tempfile.TemporaryDirectory() as tmp:

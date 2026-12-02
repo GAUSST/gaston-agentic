@@ -26,8 +26,11 @@ LEAD_TOOL_GUIDANCE = (
     'Use real project-owned specs for end-to-end acceptance; screenshots are visual inspection only. '
     'Before substantial implementation check that Gaston coordination tools are actually callable (git_inspect, then plan_work when needed). '
     'An MCP approval denial under approval_policy=never is a native policy conflict, not a project defect. '
-    'Explain it once, preserve work, and request a compatible native approval-enabled session if needed; '
-    'do not bypass coordination or claim managed acceptance. Authorization to download public resources '
+    'An interactive on-request policy permits a native approval question, not automatic permission. '
+    'Before making changes, obtain actual successful scoped coordination for the current task. '
+    'If approval is denied or unavailable, preserve work, identify the exact denied operation and report the blocker once; '
+    'do not route around it using shell, another agent or an alternate MCP. Read-only calls and server registration '
+    'are not proof of write-capable coordination. Authorization to download public resources '
     'is not evidence that native terminal network access is enabled; report actual access failures.'
 )
 

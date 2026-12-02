@@ -42,7 +42,30 @@ def instruction_reference_failures(rel, text):
             if _OPTIONAL_PROVIDER_DOCUMENT.search(line) and line.strip() not in allowed]
 
 
-def audit(root):
+# Release numbering is a maintainer policy, not an updater parsing rule.
+# The already-published predecessor is immutable and remains installable.
+LAST_PRE_POLICY_RELEASE = 'v1.9.11'
+FIRST_BOUNDED_RELEASE = 'v2.1.2'
+
+
+def version_tuple(tag):
+    if not isinstance(tag,str) or not re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',tag):
+        raise ValueError('Expected a canonical numeric release tag')
+    return tuple(map(int,tag[1:].split('.')))
+
+
+def validate_new_release(tag, latest):
+    """Validate a new publication without changing historical compatibility."""
+    candidate, previous = version_tuple(tag), version_tuple(latest)
+    if candidate <= previous:
+        raise ValueError('New release must increase numerically')
+    if any(component>10 for component in candidate):
+        raise ValueError('Release components must be between 0 and 10 inclusive')
+    if previous < version_tuple(FIRST_BOUNDED_RELEASE) and tag != FIRST_BOUNDED_RELEASE:
+        raise ValueError('The next release must be '+FIRST_BOUNDED_RELEASE)
+
+
+def audit(root, *, publication=False):
     """Check every declared file; semantic and provider verification remain separate."""
     import uninstall
 
@@ -56,6 +79,15 @@ def audit(root):
         failures.append('Invalid canonical release')
     if not isinstance(build, str) or not re.fullmatch(r'\d+\.\d+\.\d+', build) or not isinstance(release, str) or build != release.removeprefix('v'):
         failures.append('Canonical build does not match release')
+    if publication and isinstance(release,str) and release != LAST_PRE_POLICY_RELEASE:
+        try:
+            candidate=version_tuple(release)
+            if any(component>10 for component in candidate):
+                failures.append('Release components must be between 0 and 10 inclusive')
+            if candidate < version_tuple(FIRST_BOUNDED_RELEASE):
+                failures.append('Release identity predates required transition to '+FIRST_BOUNDED_RELEASE)
+        except ValueError:
+            failures.append('Noncanonical release identity')
     if not isinstance(files, dict) or not files:
         raise ValueError('Missing or invalid manifest file map')
     for rel, expected in sorted(files.items()):
@@ -78,7 +110,7 @@ def audit(root):
                 failures.append(f'{rel}: {exc}')
         elif path.suffix == '.md':
             docs_count += 1
-            if rel != 'docs/LESSONS.md' and HISTORICAL_HEADING.search(data.decode('utf-8')):
+            if rel not in ('docs/LESSONS.md','docs/UPDATES.md') and HISTORICAL_HEADING.search(data.decode('utf-8')):
                 failures.append('Historical release heading in operational guidance: ' + rel)
     if 'AGENTS.md' not in files or 'CLAUDE.md' not in files:
         failures.append('Missing source-checkout maintainer documentation')
@@ -93,6 +125,6 @@ def audit(root):
 
 
 if __name__ == '__main__':
-    result = audit(Path(__file__).resolve().parent.parent)
+    result = audit(Path(__file__).resolve().parent.parent, publication=True)
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result['status'] == 'pass' else 1)

@@ -142,7 +142,85 @@ class NativeLeadTests(unittest.TestCase):
             self.assertIn('declares approval_policy=never',eng.codex_approval_notice(self.root))
         self.assertFalse(any('approval_policy' in arg for arg in eng.codex_lead_permission_args(interactive=True)))
 
+    def test_codex_interactive_approval_is_explicit_and_scoped(self):
+        import setup_wizard as sw
+        pref={}
+        with patch.object(sw,'yesno',return_value=True) as ask:
+            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=True),'on-request')
+            ask.assert_called_once()
+            self.assertFalse(ask.call_args.kwargs['default'])
+        self.assertEqual(pref,{})
+        with patch.object(sw,'yesno',return_value=False) as ask:
+            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=True),'inherit')
+            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=False),'inherit')
+            self.assertEqual(sw.select_codex_lead_approval({'codex_lead_approval':'on-request'},interactive=True),'on-request')
+            self.assertEqual(ask.call_count,1)
+        self.assertEqual(eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'),
+                         ['--sandbox','workspace-write','-c','approval_policy="on-request"'])
+        self.assertEqual(eng.codex_lead_permission_args(interactive=False,approval_mode='on-request'),
+                         ['--sandbox','read-only','-c','approval_policy="never"'])
+
+    def test_native_turn_diagnostics_require_exact_session_and_workspace(self):
+        sid='00000000-0000-4000-8000-000000000009'
+        transcript=self.root/'native.jsonl'
+        def write(cwd,session=sid):
+            events=[{'type':'session_meta','payload':{'id':session,'cwd':str(cwd)}},
+                    {'type':'turn_context','payload':{'cwd':str(cwd),'approval_policy':'never'}},
+                    {'type':'response_item','payload':{'approval_policy':'on-request','output':'private fixture'}},
+                    {'type':'turn_context','payload':{'cwd':str(cwd),'approval_policy':'on-request'}}]
+            transcript.write_text('\n'.join(map(json.dumps,events))+'\n',encoding='utf8')
+        with patch.object(eng.ti,'_native_file',return_value=transcript):
+            write(self.root)
+            self.assertEqual(eng.codex_last_turn_policy(self.root,sid),'on-request')
+            write(self.repo)
+            self.assertEqual(eng.codex_last_turn_policy(self.root,sid),'unknown')
+            write(self.root,'00000000-0000-4000-8000-000000000008')
+            self.assertEqual(eng.codex_last_turn_policy(self.root,sid),'unknown')
+
 class LauncherContractTests(unittest.TestCase):
+    def test_codex_fresh_and_resumed_lead_requests_approved_policy_without_rotating(self):
+        from contextlib import ExitStack,nullcontext
+        from types import SimpleNamespace
+        sid='00000000-0000-4000-8000-000000000009'
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            for fresh in (True,False):
+                for mode in ('on-request','inherit'):
+                    with self.subTest(fresh=fresh,mode=mode),ExitStack() as stack:
+                        entry=None if fresh else {'id':sid}
+                        session=SimpleNamespace(get=lambda *a:entry,locked=lambda *a:nullcontext(),
+                                                mark=lambda *a,**kw:None)
+                        def bootstrap(*args,**kwargs):
+                            nonlocal entry
+                            self.assertEqual(args[4],'read-only')
+                            self.assertEqual(kwargs['role'],'review')
+                            entry={'id':sid}
+                        cfg={'preferences':{'builder':'codex','reviewer':'codex','codex_lead_approval':mode}}
+                        mocks=(patch.object(eng,'ROOT',root),patch.object(eng,'LOCAL',root/'.gaston/local'),
+                               patch.object(eng,'SESSIONS',session),patch.object(eng,'load_config',return_value=cfg),
+                               patch.object(eng,'command_exists',return_value=True),patch.object(eng,'ensure_local_context'),
+                               patch.object(eng,'central_mode',return_value=False),
+                               patch.object(eng.ti,'_checkpoint_read_path',return_value=None),
+                               patch.object(eng.ti,'lead_context',return_value={}),
+                               patch('project_continuity.status',return_value={'status':'missing'}),
+                               patch.object(eng,'codex_effort_args',return_value=[]),
+                               patch.object(eng,'codex_lead_mcp_args',return_value=['-c','mcp_servers.gaston_verify.command="fixture"']),
+                               patch.object(eng.serena_tools,'codex_args',return_value=[]),
+                               patch.object(eng,'codex_approval_notice',return_value='fixture'),
+                               patch.object(eng,'codex_last_turn_policy',return_value='never'),
+                               patch.object(eng,'native_hooks_installed',return_value=False))
+                        for mock in mocks:stack.enter_context(mock)
+                        start=stack.enter_context(patch.object(eng,'codex_structured',side_effect=bootstrap))
+                        run=stack.enter_context(patch.object(eng,'run_interactive_provider',return_value=0))
+                        eng.chat_command('codex',handoff_after=False,role='reviewer')
+                        self.assertEqual(start.call_count,int(fresh))
+                        argv=run.call_args.args[0]
+                        self.assertEqual(argv[-2:],['resume',sid])
+                        self.assertIn('workspace-write',argv)
+                        self.assertNotIn('approval_policy="never"',argv)
+                        self.assertEqual('approval_policy="on-request"' in argv,mode=='on-request')
+                        self.assertEqual(entry['id'],sid)
+
     def test_existing_lead_session_gets_live_mcp_bash_and_updated_prompt(self):
         from unittest.mock import patch
         from types import SimpleNamespace
