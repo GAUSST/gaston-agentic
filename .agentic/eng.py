@@ -1864,11 +1864,24 @@ def show_sessions():
     for provider in ('claude','codex'):
         if provider != prefs.get('reviewer') and SESSIONS.active(provider,'reviewer'):
             print(f'  WARNING: inactive-provider Lead {provider} still owns a session or its ownership is uncertain.')
-    import development_db
-    database=development_db.probe(ROOT)
-    if database.get('status')=='ready':
-        print(f"  Persistent PostgreSQL: {database['host']}:{database['port']} / {database['database']} (user {database['development_user']}); credentials in {database['credentials_file']}")
-    elif database.get('status')!='not_configured':print('  Persistent PostgreSQL:',database.get('reason',database['status']))
+    engine=prefs.get('database_engine','postgresql')
+    if engine=='none':
+        print('  Database environment: none')
+    elif engine in ('postgresql','mysql'):
+        if engine=='mysql':
+            import development_mysql as selected_db
+            label='MySQL'
+        else:
+            import development_db as selected_db
+            label='PostgreSQL'
+        database=selected_db.probe(ROOT)
+        print('  Database environment: '+label)
+        if database.get('status')=='ready':
+            print(f"  Persistent {label}: {database['host']}:{database['port']} / {database['database']} (user {database['development_user']}); credentials in {database['credentials_file']}")
+        elif database.get('status')!='not_configured':
+            print('  Persistent '+label+':',database.get('reason',database['status']))
+    else:
+        print('  Database environment: invalid; rerun dev init')
     print('Native hooks:', 'configured (activation not verified)' if hooks_ok else 'not configured')
     if hooks_ok and 'codex' in (prefs.get('builder'),prefs.get('reviewer')):
         from native_hooks import codex_trust_status

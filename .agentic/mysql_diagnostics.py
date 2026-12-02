@@ -32,7 +32,7 @@ def database(root,url,action,schema,table,columns,limit,managed):
         # The MCP's historical default is public (PostgreSQL). MySQL uses its
         # configured database as schema; do not inspect other databases.
         if schema=='public':schema=db
-        if schema!=db or (table and not ident(table)):raise ValueError('Invalid database or table')
+        if schema!=db or (table!='' and not ident(table)):raise ValueError('Invalid database or table')
         if action in ('columns','constraints','indexes','table_stats')+ops.DB_FIXTURE_ACTIONS and not table:
             raise ValueError('Choose an exact table')
         if type(limit) is not int or not 1<=limit<=50:raise ValueError('Invalid row limit')
