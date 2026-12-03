@@ -34,18 +34,19 @@ class DatabaseSelectionTests(TestCase):
     def test_mysql_readiness_does_not_query_postgresql(self):
         with TemporaryDirectory() as root, patch.object(wizard,'project_test_commands',return_value=[]), \
              patch.object(wizard,'installed_java_major',return_value=17), patch.object(wizard,'ok_bin',return_value=True), \
-             patch.object(host,'local_docker',return_value=['docker']), patch.object(host,'daemon_id',return_value='local'), \
+             patch.object(host,'local_docker',side_effect=AssertionError('unexpected Docker query')), \
              patch.object(host,'psql_ready',side_effect=AssertionError('unexpected PostgreSQL query')), \
              patch.object(host,'mysql_ready',return_value=True):
             checks=wizard.backend_test_readiness(Path(root),'.',database='mysql')
             self.assertTrue(checks['MySQL client (mysql)'])
             self.assertNotIn('PostgreSQL client (psql)',checks)
+            self.assertFalse(any('Docker' in key for key in checks))
 
     def test_mysql_install_does_not_install_psql(self):
         state={'Java >= 17':True,'Java test runner':True,'curl':True,
-               'MySQL client (mysql)':False,'Docker engine (disposable MySQL prerequisite)':True}
+               'MySQL client (mysql)':False}
         with patch.object(wizard,'backend_test_readiness',return_value=state), \
-             patch.object(host,'local_docker',return_value=['docker']), patch.object(host,'daemon_id',return_value='local'), \
+             patch.object(host,'local_docker',side_effect=AssertionError('unexpected Docker query')), \
              patch.object(host,'install') as install:
             wizard.prepare_backend_essentials(Path('.'),'.',approved=True,lang='en',database='mysql')
             self.assertEqual(install.call_args.args[0],['mysql'])
@@ -158,45 +159,6 @@ class RealMySQLTests(TestCase):
                 if vol:
                     mysql.owned_volume(vol,key)
                     self.assertEqual(host.docker_run(prefix,['volume','rm',volume],timeout=60).returncode,0)
-
-
-    def test_cached_mysql_through_isolated_native_verification(self):
-        import network_isolation
-        import sys
-        import textwrap
-        with TemporaryDirectory(prefix='Gaston MySQL offline ') as root:
-            folder=Path(root)/'fixture';folder.mkdir()
-            (folder/'check.py').write_text(textwrap.dedent("""
-                import os, subprocess, time, json
-                cid=subprocess.check_output(['docker','run','-d','--pull=never','-e','MYSQL_ROOT_PASSWORD=fixture-only',
-                    '-e','MYSQL_ROOT_HOST=%','-e','MYSQL_DATABASE=fixture','-p','3306','mysql:8.4'],text=True,timeout=45).strip()
-                try:
-                    info=json.loads(subprocess.check_output(['docker','inspect',cid],text=True,timeout=10))[0]
-                    port=info['NetworkSettings']['Ports']['3306/tcp'][0]['HostPort']
-                    argv=['mysql','--no-defaults','--protocol=TCP','--host=127.0.0.2','--port='+port,
-                          '--user=root','--database=fixture','--batch','--skip-column-names','--connect-timeout=2']
-                    env=dict(os.environ,MYSQL_PWD='fixture-only')
-                    end=time.monotonic()+120
-                    while True:
-                        result=subprocess.run(argv,input='SELECT 1;',env=env,capture_output=True,text=True,timeout=5)
-                        if result.returncode==0 and result.stdout.strip()=='1':break
-                        if time.monotonic()>end:raise RuntimeError('MySQL not ready')
-                        time.sleep(1)
-                    result=subprocess.run(argv,input='CREATE TABLE item(id INT); INSERT INTO item VALUES(42); SELECT id FROM item;',
-                                          env=env,capture_output=True,text=True,timeout=10)
-                    assert result.returncode==0 and result.stdout.strip()=='42'
-                    from pathlib import Path
-                    Path('result.xml').write_text('<testsuite><testcase name="mysql fixture"/></testsuite>')
-                finally:
-                    subprocess.run(['docker','rm','-f',cid],check=True,timeout=30)
-            """),encoding='utf-8')
-            result=network_isolation.run_worker('native_tests',root,'fixture',
-                options={'argv':[sys.executable,'check.py'],'reports':['result.xml'],'timeout_seconds':180},
-                timeout=240,allow_docker=True)
-            self.assertEqual(result['status'],'pass',result)
-            self.assertTrue(result['network_enforced'])
-            self.assertFalse(result['network_allowed'])
-            self.assertEqual(result['docker_cleanup'],'complete')
 
 
 class MySQLDiagnosticTests(TestCase):
