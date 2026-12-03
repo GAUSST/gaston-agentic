@@ -176,6 +176,43 @@ class GatewayPolicyTests(unittest.TestCase):
                              {'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'})
             self.assertNotIn('/project/config',json.dumps(result))
 
+    def test_legacy_hosted_compatibility_requires_explicit_exact_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);front=root/'web';front.mkdir()
+            desc=front/dg.FIXTURE_DESCRIPTOR
+            self.assertIsNone(dg.requested_hosted_compatibility(root,'web','web_browser'))
+            desc.write_text(json.dumps({'hosted_compatibility':{'image':'cached','web_port':4173}}))
+            spec=dg.requested_hosted_compatibility(root,'web','web_browser')
+            self.assertEqual(spec,{'image':'cached','web_port':4173,'backend_port':None})
+            self.assertIsNone(dg.requested_hosted_compatibility(root,'web','backend'))
+            for invalid in ({'image':'cached','web_port':True},{'image':'cached','web_port':80},
+                            {'image':'cached','web_port':4173,'backend_port':4173},
+                            {'image':'cached','web_port':4173,'backend_port':8080},
+                            {'image':'cached','web_port':4173,'namespace':'host'}):
+                desc.write_text(json.dumps({'hosted_compatibility':invalid}))
+                with self.assertRaises(dg.Denied):
+                    dg.requested_hosted_compatibility(root,'web','web_browser')
+            broker=dg.Broker('unused',tmp,hosted_compatibility=spec)
+            broker.network_id='private';broker.sidecar='a'*64;broker.backend_host='172.18.0.2'
+            broker.ready.update(range(dg.FIRST_VIRTUAL_PORT,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS))
+            data={'Image':'cached','HostConfig':{'NetworkMode':'host'}}
+            with patch.object(broker,'cached_image',return_value='sha256:cached'),patch.object(broker,'call',return_value={'Id':'b'*64}) as daemon:
+                for bad in ({**data,'Image':'different'},
+                            {**data,'HostConfig':{'NetworkMode':'container:'+'c'*64}},
+                            {**data,'HostConfig':{'NetworkMode':'host','Privileged':True}},
+                            {**data,'HostConfig':{'NetworkMode':'host','Binds':['/etc:/host:ro']}},
+                            {**data,'HostConfig':{'NetworkMode':'host','PortBindings':{'4173/tcp':[{'HostPort':'4173'}]}}}):
+                    with self.assertRaises(dg.Denied):broker.create(bad)
+                daemon.assert_not_called()
+                broker.create(data)
+                body=daemon.call_args.args[2]
+                self.assertEqual(body['HostConfig']['NetworkMode'],'container:'+'a'*64)
+                self.assertNotIn('PortBindings',body['HostConfig'])
+                self.assertNotIn('DNS',body['HostConfig'])
+                self.assertEqual(broker.hosted_ports,{dg.FIRST_VIRTUAL_PORT:4173})
+                with self.assertRaises(dg.Denied):broker.create(data)
+                daemon.assert_called_once()
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
@@ -517,6 +554,13 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
             (front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
             (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend","container_backend":true}')
+            config=front/'config';config.mkdir()
+            (config/'default.conf').write_text('legacy hosted nginx configuration')
+            (config/'settings.json').write_text('{"legacy":true}')
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({
+                'files':[{'source':'config/default.conf','target':'/etc/nginx/conf.d/default.conf'},
+                         {'source':'config/settings.json','target':'/app/settings.json'}],
+                'hosted_compatibility':{'image':dg.RELAY_IMAGE,'web_port':4173,'backend_port':8080}}))
             (front/'e2e/db.spec.ts').write_text('''
 import {test,expect} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
@@ -533,6 +577,37 @@ test('database and SMTP backed page', async ({page}) => {
         expect(body).toEqual({rows:1,email:true});
     } finally {
         execFileSync('docker',['rm','-f',cid],{timeout:30000});
+    }
+    // Reproduce the reported legacy shape: two file binds plus --network host.
+    // The launcher and URLs are unchanged; only the reviewed descriptor differs.
+    const legacyCode = [
+        'from http.server import BaseHTTPRequestHandler, HTTPServer',
+        'from pathlib import Path',
+        'import urllib.request',
+        'assert Path("/etc/nginx/conf.d/default.conf").read_text()=="legacy hosted nginx configuration"',
+        'assert Path("/app/settings.json").read_text()==\\'{"legacy":true}\\'',
+        'class Handler(BaseHTTPRequestHandler):',
+        '    def do_GET(self):',
+        '        data=urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=5).read()',
+        '        self.send_response(200);self.end_headers();self.wfile.write(data)',
+        'HTTPServer(("127.0.0.1",4173),Handler).serve_forever()'
+    ].join('\\n');
+    const legacy=execFileSync('docker',['run','-d','--pull=never','--network','host',
+        '-v',process.cwd()+'/config/default.conf:/etc/nginx/conf.d/default.conf:ro',
+        '-v',process.cwd()+'/config/settings.json:/app/settings.json:ro',
+        'python:3.12-alpine','python','-u','-c',legacyCode],{encoding:'utf8',timeout:30000}).trim();
+    try {
+        await expect.poll(async()=>{
+            try { const r=await page.request.get('http://127.0.0.1:4173',{timeout:2000});return await r.json(); }
+            catch { return null; }
+        },{timeout:20000}).toEqual({rows:1,email:true});
+        await page.setViewportSize({width:1280,height:800});
+        await page.goto('http://127.0.0.1:4173');
+        await expect(page.locator('body')).toContainText('"rows": 1');
+        await page.setViewportSize({width:390,height:844});
+        await expect(page.locator('body')).toContainText('"email": true');
+    } finally {
+        execFileSync('docker',['rm','-f',legacy],{timeout:30000});
     }
 });
 ''')
