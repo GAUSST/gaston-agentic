@@ -104,7 +104,8 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
                 # links when a Builder reports a parent application directory.
                 # Keep package.json, lockfiles and every ordinary source path.
                 children=[]
-                for current,dirs,names in os.walk(path,topdown=True,followlinks=False):
+                def walk_error(error):raise error
+                for current,dirs,names in os.walk(path,topdown=True,followlinks=False,onerror=walk_error):
                     here=Path(current)
                     if (here/'package.json').is_file() and not (here/'package.json').is_symlink():
                         dirs[:]=[name for name in dirs if name!='node_modules']
