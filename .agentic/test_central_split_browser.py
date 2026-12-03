@@ -84,6 +84,82 @@ class SplitBrowserTests(unittest.TestCase):
             self.assertEqual(result['status'],'blocked',result)
             worker.assert_called_once()
 
+    @unittest.skipUnless(os.environ.get('GASTON_NATIVE_BROWSER_MODULES'),'opt-in real cross-platform Chromium')
+    def test_real_native_playwright_existing_config_without_server_or_docker(self):
+        import shutil
+        modules=Path(os.environ['GASTON_NATIVE_BROWSER_MODULES']).resolve()
+        shutil.copytree(modules,self.front/'node_modules',dirs_exist_ok=True)
+        (self.front/'gaston-web-e2e.json').unlink()
+        (self.front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
+        (self.front/'e2e/login.spec.ts').write_text(
+            "import {test,expect} from '@playwright/test';\n"
+            "test('native Chromium', async ({page}) => {\n"
+            "  await page.setViewportSize({width:390,height:844});\n"
+            "  await page.setContent('<h1>Native Chromium fixture</h1>');\n"
+            "  await expect(page.getByRole('heading',{name:'Native Chromium fixture'})).toBeVisible();\n"
+            "});\n")
+        result=web.run_browser(self.root,'admin',execute=web.execute_owned,native_host=True,timeout_seconds=90)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['lifecycle'],'project_playwright_config')
+        self.assertIn('1 passed',result['evidence']['stdout'])
+
+    def test_native_browser_requires_approval_and_never_falls_back(self):
+        with patch.object(vm,'ROOT',self.root),patch.object(vm,'_run_native_browser') as native, \
+             patch('network_isolation.run_worker',return_value={'status':'blocked','reason_code':'NETWORK_ISOLATION_UNAVAILABLE'}) as offline:
+            self.assertEqual(vm.run_project_web_tests('admin',allow_network=True)['reason_code'],'NETWORK_APPROVAL_REQUIRED')
+            result=vm.run_project_web_tests('admin')
+            self.assertEqual(result['status'],'blocked')
+            self.assertIn('native_execution_option',result)
+            offline.assert_called_once()
+            native.assert_not_called()
+
+    def test_approved_host_browser_uses_native_process_without_docker(self):
+        (self.front/'gaston-web-e2e.json').unlink()
+        (self.front/'playwright.config.ts').write_text('export default { use: { baseURL: "http://127.0.0.1:4173" } };')
+        (self.front/'node_modules/@playwright/test/cli.js').write_text('print("synthetic native command executed")')
+        import sys
+        with patch.object(vm,'ROOT',self.root),patch.object(vm,'LOCAL',self.root/'logs'), \
+             patch.object(vm,'_grant_network',return_value=None) as grant, \
+             patch.object(web.shutil,'which',return_value=sys.executable), \
+             patch('network_isolation.run_worker') as isolated, \
+             patch.dict(os.environ,{'PLAYWRIGHT_BASE_URL':''}):
+            result=vm.run_project_web_tests('admin',allow_network=True,explicit_developer_approval=True,approval_quote='fixture consent')
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['lifecycle'],'project_playwright_config')
+        self.assertIn('synthetic native command executed',result['evidence']['stdout'])
+        self.assertEqual(result['execution_mode'],'native_host')
+        self.assertFalse(result['network_enforced'])
+        self.assertFalse(result['docker_allowed'])
+        grant.assert_called_once_with('browser_test','admin','fixture consent',goal='native_browser',test_filter=None)
+        isolated.assert_not_called()
+
+    def test_approved_native_docker_preserves_project_backend_url(self):
+        (self.front/'gaston-web-e2e.json').write_text(json.dumps({'backend_project':'backend','frontend':'playwright_webServer','container_backend':True}))
+        calls=[]
+        def execute(argv,**kwargs):
+            calls.append(kwargs)
+            return {'exit_code':0}
+        def launch(root,backend,*,browser_check,native_docker):
+            self.assertTrue(native_docker)
+            return browser_check('http://127.0.0.1:18080')
+        def docker_env(env):
+            env['DOCKER_HOST']='unix:///example/local.sock'
+            return env
+        with patch.object(vm,'ROOT',self.root),patch.object(vm,'_grant_network',return_value=None) as grant, \
+             patch.object(vm,'execute',side_effect=execute),patch.object(web.shutil,'which',return_value='node'), \
+             patch.object(managed_backend,'_run',side_effect=launch), \
+             patch.object(managed_backend,'local_docker_environment',side_effect=docker_env), \
+             patch('network_isolation.run_worker') as isolated:
+            result=vm.run_project_web_tests('admin',allow_network=True,allow_docker=True,
+                explicit_developer_approval=True,approval_quote='fixture consent',visible=True)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['docker_cleanup'],'not_independently_verified')
+        self.assertEqual(calls[0]['env']['GASTON_CONTAINER_API_BASE_URL'],'http://127.0.0.1:18080')
+        self.assertEqual(calls[0]['env']['DOCKER_HOST'],'unix:///example/local.sock')
+        self.assertFalse(result['network_enforced'])
+        grant.assert_called_once_with('browser_test','admin','fixture consent',goal='native_browser_docker',test_filter=None)
+        isolated.assert_not_called()
+
     def test_separate_frontend_and_api_urls(self):
         calls=[]
         def execute(argv,**kwargs):

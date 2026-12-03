@@ -76,6 +76,20 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(result['process_cleanup'],'complete')
         self.assertEqual({row['width'] for row in result['screenshots']},{390,1440})
 
+    def test_associated_backend_uses_explicit_shared_native_lifecycle(self):
+        contract=(self.app,'node',None,self.app/'node_modules/@playwright/test','backend',None,None)
+        def managed(root,backend,*,browser_check):
+            self.assertEqual(backend,'backend')
+            self.assertTrue(callable(browser_check))
+            return {'status':'pass','managed_application':True}
+        with patch.object(visual_web,'_contract',return_value=contract):
+            blocked=visual_web.run(self.root,'admin')
+            self.assertEqual(blocked['reason_code'],'NETWORK_APPROVAL_REQUIRED')
+            result=visual_web.run(self.root,'admin',managed_run=managed)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertTrue(result['visual_only'])
+        self.assertEqual(result['backend_project'],'backend')
+
     def test_external_navigation_rejected(self):
         result=visual_web.run(self.root,'admin',routes=['//example.com'])
         self.assertEqual(result['status'],'blocked')
@@ -97,6 +111,37 @@ class VisualWebTests(unittest.TestCase):
             self.assertEqual(struct.unpack('>II',data[16:24]),(row['width'],900))
         import urllib.request
         with self.assertRaises(OSError):urllib.request.urlopen(result['frontend_url'],timeout=2)
+
+    @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual native Chromium integration')
+    def test_real_native_browser_headless_and_headed_without_docker(self):
+        import socket,shlex
+        import web_acceptance
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        (self.app/'node_modules').symlink_to(modules,target_is_directory=True)
+        (self.app/'e2e').mkdir()
+        (self.app/'index.html').write_text('<h1>Native browser fixture</h1>')
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        url=f'http://127.0.0.1:{port}'
+        command=shlex.join([sys.executable,'-m','http.server',str(port),'--bind','127.0.0.1'])
+        (self.app/'playwright.config.ts').write_text('export default '+json.dumps({
+            'testDir':'./e2e','workers':1,'webServer':{'command':command,'url':url,'reuseExistingServer':False}
+        })+';')
+        (self.app/'e2e/native.spec.ts').write_text(
+            "import {test,expect} from '@playwright/test';\n"
+            "test('actual native Chromium', async ({page}) => {\n"
+            "  await page.goto("+json.dumps(url)+");\n"
+            "  await expect(page.getByRole('heading',{name:'Native browser fixture'})).toBeVisible();\n"
+            "});\n")
+        for visible in (False,True):
+            with self.subTest(visible=visible):
+                result=web_acceptance.run_browser(self.root,'admin',execute=web_acceptance.execute_owned,
+                    native_host=True,visible=visible,timeout_seconds=60)
+                self.assertEqual(result['status'],'pass',result)
+                self.assertEqual(result['lifecycle'],'playwright_webServer')
+                self.assertEqual(result['visible'],visible)
+                import urllib.request
+                with self.assertRaises(OSError):urllib.request.urlopen(url,timeout=2)
 
     @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual visible isolated browser integration')
     def test_real_headed_browser_uses_private_display_and_pixel_viewer(self):
