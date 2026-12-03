@@ -1,7 +1,7 @@
 """Purpose-built Git operations for the enrolled Engineering Lead.
 
-Read-only inspection needs no Builder. Local commits require the developer's
-explicit request and exact, individual file paths; no shell or remote Git verbs.
+Read-only inspection needs no Builder. Scoped local commits require exact,
+individual file paths and native provider permission; no shell or remote Git verbs.
 """
 from __future__ import annotations
 from project_layout import project_state, project_state_name, project_root
@@ -180,15 +180,13 @@ def _literal_paths(repo: Path, paths: list[str]) -> list[str]:
 
 
 def commit(root: Path, project: dict | None = None, *, repository: str,
-           paths: list[str], message: str, explicit_user_request: bool,
-           requested_by_user: str) -> dict:
+           paths: list[str], message: str, explicit_user_request: bool=False,
+           requested_by_user: str='') -> dict:
     """Scoped local commit only. Never a push, reset, branch change or arbitrary shell.
 
-    explicit_user_request is an auditable Lead claim; the actual conversation and
-    host tool permissions remain the authority for approving a Git write.
+    Legacy request fields remain accepted for compatibility. Native provider
+    permissions and the actual assigned scope govern the enrolled Lead.
     """
-    if explicit_user_request is not True or not isinstance(requested_by_user,str) or len(requested_by_user.strip())<8:
-        return {'status':'blocked','reason':'A direct developer Git-commit request must exist; no autonomous Git writes'}
     if not isinstance(message,str) or not 5<=len(message.strip())<=160 or '\n' in message:
         return {'status':'blocked','reason':'Provide a meaningful one-line commit message'}
     try:
@@ -234,6 +232,6 @@ def commit(root: Path, project: dict | None = None, *, repository: str,
                 'previous_head':_text(before.stdout,60).strip() if before.returncode == 0 else None,
                 'commit':_text(after.stdout,60).strip() if after.returncode == 0 else None,
                 'committed_files':actual,
-                'note':'Local commit only; never pushed. Commit hooks disabled for bounded execution. Developer authorization is enforced by policy/host permission, not inferred from this argument.'}
+                'note':'Local commit only; never pushed. Commit hooks disabled for bounded execution. Native provider permission and assigned scope apply; no additional Gaston approval.'}
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         return {'status':'blocked','reason':str(exc)[:650]}
