@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.2.6
+
+- Restore the v2.2.3 engine and scoped Docker verification subsystem after the v2.2.4/v2.2.5 changes. Existing signed releases and user data remain untouched. Later native verification and Docker-removal changes are intentionally not carried forward.
+- Retain only the reviewed per-run hosted fixture contract from the intervening work: exact selected cached image, read-only mounts and fixed private relay ports may be passed to browser verification without creating a project declaration. Existing declarations must match. Actual host networking remains prohibited.
+- Record loaded engine release, host load samples, CPU count, elapsed time and browser selection/timeout in isolated browser results, preserving failure status. These are diagnostic observations, not a fix or proof of cause for application layout races.
+
 ## v2.2.3
 
 - Explicit reviewed hosted compatibility contracts allow one matching cached legacy hosted container to retain its host-mode launcher argument while Gaston uses only its owned isolated relay network namespace. A declared worker-loopback web port and optional distinct managed backend port preserve compatible existing URLs. Actual host networking, host sockets, real host port publishing and undeclared mounts remain denied. Exact read-only fixture declarations and selected cached image remain required.

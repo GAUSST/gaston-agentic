@@ -54,9 +54,9 @@ class Denied(GatewayError):pass
 
 # Fixed, non-sensitive diagnostics for actual container-create requests.
 CONTRACT_ISSUES={
-    'DOCKER_FIXTURE_DECLARATION_REQUIRED': 'Host mounts are forbidden; no declared Docker fixture matches. Declare reviewed read-only files/folders in gaston-docker-fixtures.json.',
-    'DOCKER_FIXTURE_PAIR_UNDECLARED': 'Docker fixture mount was not explicitly declared. Match the exact reviewed source and target in gaston-docker-fixtures.json.',
-    'DOCKER_HOST_NETWORK_FORBIDDEN': 'Host networking is forbidden. Use an explicit scoped virtual TCP port and the private GASTON_CONTAINER_API_BASE_URL relay for a managed backend.',
+    'DOCKER_FIXTURE_DECLARATION_REQUIRED': 'Host mounts are forbidden; no declared Docker fixture matches. Supply reviewed read-only files/folders in the browser invocation or gaston-docker-fixtures.json.',
+    'DOCKER_FIXTURE_PAIR_UNDECLARED': 'Docker fixture mount was not explicitly declared. Match the exact reviewed source and target in the browser invocation or gaston-docker-fixtures.json.',
+    'DOCKER_HOST_NETWORK_FORBIDDEN': 'Host networking is forbidden. Use scoped virtual TCP ports and the private backend relay, or supply the reviewed legacy hosted compatibility contract in the browser invocation.',
 }
 
 class ContractDenied(Denied):
@@ -287,26 +287,37 @@ def _fixture_target(target, *, single_file):
     return dest
 
 
-def _fixture_descriptor(folder):
-    descriptor=folder/FIXTURE_DESCRIPTOR
-    if descriptor.is_symlink():raise Denied('Linked Docker fixture descriptor forbidden')
-    if not descriptor.exists():return {}
-    if not descriptor.is_file() or descriptor.stat().st_size>65536:
-        raise Denied('Invalid Docker fixture descriptor')
-    cfg=json.loads(descriptor.read_text(encoding='utf-8'))
+def _validate_fixture_descriptor(cfg):
     if (not isinstance(cfg,dict) or not cfg or set(cfg)-{'folders','files','hosted_compatibility'}
-            or any(not isinstance(cfg[k],list) for k in ('folders','files') if k in cfg)):
-        raise Denied('Docker fixture descriptor must contain folders, files or hosted_compatibility')
+            or any(not isinstance(cfg[k],list) for k in ('folders','files') if k in cfg)
+            or len(json.dumps(cfg,ensure_ascii=True).encode('utf-8'))>65536):
+        raise Denied('Invalid Docker fixture contract: expected folders, files or hosted_compatibility')
     return cfg
 
 
-def requested_hosted_compatibility(root, project, operation):
+def _fixture_descriptor(folder, invocation=None):
+    """Use the same reviewed contract without requiring an application file."""
+    descriptor=folder/FIXTURE_DESCRIPTOR
+    if descriptor.is_symlink():raise Denied('Linked Docker fixture descriptor forbidden')
+    cfg={}
+    if descriptor.exists():
+        if not descriptor.is_file() or descriptor.stat().st_size>65536:
+            raise Denied('Invalid Docker fixture descriptor')
+        cfg=_validate_fixture_descriptor(json.loads(descriptor.read_text(encoding='utf-8')))
+    if invocation is None:return cfg
+    supplied=_validate_fixture_descriptor(invocation)
+    if cfg and cfg!=supplied:
+        raise Denied('Invocation and existing project Docker fixture contracts differ')
+    return supplied
+
+
+def requested_hosted_compatibility(root, project, operation, *, invocation=None):
     """Explicit, selected frontend-only contract for one legacy launcher."""
     if operation!='web_browser' or not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
         return None
     root=Path(root).resolve();folder=(root/project).resolve()
     if not folder.is_relative_to(root) or not folder.is_dir():return None
-    cfg=_fixture_descriptor(folder)
+    cfg=_fixture_descriptor(folder,invocation)
     if 'hosted_compatibility' not in cfg:return None
     value=cfg['hosted_compatibility']
     if (not isinstance(value,dict) or set(value)-{'image','web_port','backend_port'} or
@@ -324,8 +335,10 @@ def requested_hosted_compatibility(root, project, operation):
     return {'image':image,'web_port':web,'backend_port':backend}
 
 
-def requested_fixtures(root, project, operation):
+def requested_fixtures(root, project, operation, *, invocation=None):
     """Read only explicit selected-project fixture declarations before isolation."""
+    if invocation is not None and operation!='web_browser':
+        raise Denied('Invocation Docker fixture contracts are for browser verification only')
     if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
         return ()
     root=Path(root).resolve();folder=(root/project).resolve()
@@ -338,8 +351,9 @@ def requested_fixtures(root, project, operation):
             other=(root/backend).resolve()
             if other not in folders:folders.append(other)
     specs=[];seen=set();total=0
+    selected=folders[0]
     for folder in folders:
-        cfg=_fixture_descriptor(folder)
+        cfg=_fixture_descriptor(folder,invocation if folder==selected else None)
         if not cfg:continue
         declarations=[(item,kind=='files') for kind in ('folders','files') for item in cfg.get(kind,[])]
         for item,single_file in declarations:

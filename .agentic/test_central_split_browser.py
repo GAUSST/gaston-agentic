@@ -84,6 +84,20 @@ class SplitBrowserTests(unittest.TestCase):
             self.assertEqual(result['status'],'blocked',result)
             worker.assert_called_once()
 
+    def test_reviewed_invocation_contract_reaches_public_worker_without_file_write(self):
+        contract={'files':[{'source':'config.conf','target':'/etc/nginx/nginx.conf'}],
+                  'hosted_compatibility':{'image':'cached','web_port':4173}}
+        with patch.object(vm,'ROOT',self.root), patch.object(vm,'_grant_docker',return_value=None), \
+             patch('network_isolation.run_worker',return_value={'status':'pass'}) as worker:
+            denied=vm.run_project_web_tests('admin',docker_fixture_contract=contract)
+            self.assertEqual(denied['status'],'blocked')
+            worker.assert_not_called()
+            result=vm.run_project_web_tests('admin',allow_docker=True,docker_fixture_contract=contract)
+            self.assertEqual(result['status'],'pass')
+            self.assertEqual(worker.call_args.kwargs['options']['docker_fixture_contract'],contract)
+            self.assertTrue(worker.call_args.kwargs['allow_docker'])
+        self.assertFalse((self.front/'gaston-docker-fixtures.json').exists())
+
     def test_separate_frontend_and_api_urls(self):
         calls=[]
         def execute(argv,**kwargs):
