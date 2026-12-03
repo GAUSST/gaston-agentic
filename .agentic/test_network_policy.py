@@ -194,6 +194,43 @@ class ExplicitApprovalTests(unittest.TestCase):
                 user('yes',5)
                 self.assertIsNotNone(vm._grant_network('prepare_dependencies','backend','yes',goal='test-compile'))
 
+    def test_native_browser_and_command_approval_is_exact_and_not_legacy(self):
+        from session_store import Store
+        import token_intelligence as ti
+        import workspace_checks
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'app').mkdir();transcript=root/'native.jsonl'
+            def append(event):
+                with transcript.open('a',encoding='utf-8') as out:out.write(json.dumps(event)+'\n')
+            def user(message,n):
+                append({'type':'event_msg','timestamp':str(n),'payload':{'type':'user_message','message':message}})
+            user('Run the existing project tests',1)
+            argv=[sys.executable,'-V'];reports=['report.xml']
+            checks=[{'operation':'browser_test','project':'app','goal':'native_browser'},
+                    {'operation':'native_tests','project':'app','goal':'native_tests','argv':argv,'reports':reports}]
+            with patch.object(vm,'ROOT',root),patch.object(vm,'LIVE_SERVER',True), \
+                 patch.object(vm,'_authorized_delegate',return_value=True), \
+                 patch.object(Store,'get',return_value={'id':'12345678-1234-1234-1234-123456789abc'}), \
+                 patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex'}), \
+                 patch.object(workspace_checks,'web_projects',return_value=['app']):
+                requested=vm.request_network_approval(checks)
+                self.assertEqual(requested['status'],'approval_required',requested)
+                self.assertIn('no Gaston isolation',requested['approval_prompt'])
+                self.assertIn('argv=',requested['approval_prompt'])
+                append({'type':'event_msg','payload':{'type':'agent_message','message':requested['approval_prompt']}})
+                quote='I approve those specific host test runs.'
+                user(quote,2)
+                self.assertIsNone(vm._grant_network('browser_test','app',quote,goal='native_browser'))
+                self.assertIsNotNone(vm._grant_network('browser_test','app',quote,goal='native_browser_docker'))
+                self.assertIsNotNone(vm._grant_network('browser_test','app',quote,goal='native_browser',test_filter='other'))
+                scope=requested['checks'][1]
+                self.assertTrue(vm._consume_network_request(scope,quote))
+                self.assertFalse(vm._consume_network_request({**scope,'argv':[sys.executable,'--version']},quote))
+                self.assertFalse(vm._consume_network_request({**scope,'reports':['other.xml']},quote))
+                user('Stop',3)
+                self.assertFalse(vm._consume_network_request(scope,quote))
+                self.assertIsNotNone(vm._grant_network('browser_test','app',quote,goal='native_browser'))
+
     def test_fabricated_quote_does_not_start_online_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

@@ -117,6 +117,18 @@ jobs:
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         run: |
           GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic xvfb-run -a python -m unittest discover -s .agentic -p 'test_central_visual_web.py' -v
+      - name: Real native Chromium on Windows and macOS
+        if: runner.os != 'Linux' && matrix.python-version == '3.11'
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'gaston-native-browser'
+          npm install --prefix $fixture --no-audit --no-fund @playwright/test@1.51.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node (Join-Path $fixture 'node_modules/@playwright/test/cli.js') install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GASTON_NATIVE_BROWSER_MODULES = Join-Path $fixture 'node_modules'
+          $env:PYTHONPATH = '.agentic'
+          python -m unittest discover -s .agentic -p 'test_central_split_browser.py' -v
       - name: Real isolated PostgreSQL backend, API and browser fixture
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash

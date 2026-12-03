@@ -197,7 +197,7 @@ def _contract(root, project, routes, widths, height, visible):
     return folder,node,vite,module,backend,setup,api_env
 
 
-def run(root,project,*,routes=None,widths=None,height=900,visible=False):
+def run(root,project,*,routes=None,widths=None,height=900,visible=False,managed_run=None):
     root=Path(root).resolve()
     routes=['/'] if routes is None else routes
     widths=[1440,820,390] if widths is None else widths
@@ -285,7 +285,9 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
         return result
 
     if backend:
-        import managed_backend
-        result=managed_backend.run(root,backend,browser_check=inspect)
+        if managed_run is None:
+            return {'status':'blocked','project':project,'visual_only':True,'backend_project':backend,
+                    'reason_code':'NETWORK_APPROVAL_REQUIRED','reason':'Managed visual inspection needs a shared native backend lifecycle; request scoped native host approval for visual_web, or run actual offline Playwright specs.'}
+        result=managed_run(root,backend,browser_check=inspect)
         return {**result,'project':project,'visual_only':True,'backend_project':backend}
     return inspect()
