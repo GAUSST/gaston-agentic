@@ -44,12 +44,9 @@ class GitCapabilities(unittest.TestCase):
         self.assertEqual(result['repositories'][0]['repository'],self.repo)
         self.assertFalse(result['repositories'][0]['head_exists'])
 
-    def test_commit_requires_user_request_and_succeeds_on_untracked(self):
+    def test_scoped_commit_needs_no_duplicate_gaston_approval(self):
         (self.backend/'first.txt').write_text('first')
         result=self.commit(['first.txt'],explicit=False)
-        self.assertEqual(result['status'],'blocked')
-        self.assertFalse(lead_git.inspect(self.root)['repositories'][0]['head_exists'])
-        result=self.commit(['first.txt'])
         self.assertEqual(result['status'],'pass')
         self.assertEqual(result['committed_files'],['first.txt'])
         self.assertTrue(result['commit'])
@@ -135,6 +132,30 @@ class DeletionFinalization(unittest.TestCase):
         launcher=backend/'src/test/java/example/E2eLauncher.java';launcher.parent.mkdir(parents=True);launcher.write_text('class E2eLauncher {}')
         (backend/'http.json').write_text(json.dumps({'cases':[{'path':'/health','expected_status':200,'expect_json':{'ok':True}}]}))
         (backend/'gaston-e2e.json').write_text(json.dumps({'main_class':'example.E2eLauncher','suite':'http.json','readiness_path':'/health'}))
+
+    def test_directory_fingerprint_ignores_generated_npm_links_not_source_changes(self):
+        if sys.platform=='win32':self.skipTest('Symlink creation may require privileges')
+        front=self.root/'web';front.mkdir()
+        (front/'package.json').write_text('{}')
+        (front/'package-lock.json').write_text('{}')
+        (front/'source.ts').write_text('initial')
+        deps=front/'node_modules';deps.mkdir();(deps/'link').symlink_to(front/'source.ts')
+        (self.folder/'build.json').write_text(json.dumps({'changed_files':['web']}))
+        before=acceptance_audit.revision_fingerprint(self.folder)
+        self.assertIsNotNone(before)
+        (deps/'another-link').symlink_to(front/'source.ts')
+        self.assertEqual(acceptance_audit.revision_fingerprint(self.folder),before)
+        (front/'source.ts').write_text('changed')
+        self.assertNotEqual(acceptance_audit.revision_fingerprint(self.folder),before)
+        (front/'source-link').symlink_to(front/'source.ts')
+        self.assertIsNone(acceptance_audit.revision_fingerprint(self.folder))
+
+    def test_task_api_timeout_reaches_http_runner(self):
+        import managed_backend
+        with patch.object(managed_backend,'run',return_value={'status':'blocked','reason':'fixture'}) as runner:
+            vm._run_reserved_acceptance(self.folder.name,'api','backend',None,None,False,self.folder,{},
+                {'parallel_with':[],'fingerprints':None,'read_scope':['.']},None,timeout_seconds=77)
+        self.assertEqual(runner.call_args.kwargs['suite_timeout'],77)
 
     def record_api(self):
         acceptance_audit.record(self.folder,'api',{'status':'pass','project':'backend','managed_application':True,'exit_code':0},parameters={'project':'backend'})
