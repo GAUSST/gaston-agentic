@@ -1,6 +1,6 @@
 """Run trusted project-native test commands with fresh JUnit evidence.
 
-Default to network_isolation.run_worker; native host execution requires verified scoped consent. Not a filesystem sandbox.
+Use through network_isolation.run_worker. Not a filesystem sandbox.
 """
 from __future__ import annotations
 import hashlib
@@ -109,7 +109,7 @@ def _native_maven_command(root, folder, argv, env):
     return command
 
 
-def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,native_host=False,native_docker=False,execute=None):
+def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped_docker=False):
     from web_acceptance import execute_owned
     from project_layout import project_state
     import offline_postgres
@@ -119,23 +119,16 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,native
         keep={'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','JAVA_HOME','JDK_HOME',
               'MAVEN_USER_HOME','GRADLE_USER_HOME','ANDROID_HOME','ANDROID_SDK_ROOT',
               'FLUTTER_ROOT','PUB_CACHE','VIRTUAL_ENV','XDG_CACHE_HOME','SYSTEMROOT','TMPDIR'}
-        if native_host:
-            keep.update({'USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','TEMP','TMP','WINDIR','SYSTEMDRIVE','PROGRAMFILES','PLAYWRIGHT_BROWSERS_PATH'})
-        if native_docker and not native_host:raise ValueError('Native Docker requires approved native host execution')
         env=offline_postgres.clean_environment({k:v for k,v in os.environ.items() if k in keep},database_env)
         env['CI']='true'
-        if native_docker:
-            from managed_backend import local_docker_environment
-            local_docker_environment(env)
-        if not native_host:
-            argv=_native_maven_command(root,folder,argv,env)
-        if execute is not None:
-            result=execute(argv,cwd=folder,env=env,timeout=timeout_seconds)
-        else:
-            from platform_compat import prepare_subprocess
-            argv,env,_=prepare_subprocess(argv,env)
-            result=execute_owned(argv,cwd=folder,env=env,timeout=timeout_seconds,
-                                 log_dir=project_state(root)/'local/verification-logs')
+        if scoped_docker:
+            import docker_gateway
+            docker_gateway.environment(env,True)
+        argv=_native_maven_command(root,folder,argv,env)
+        from platform_compat import prepare_subprocess
+        argv,env,_=prepare_subprocess(argv,env)
+        result=execute_owned(argv,cwd=folder,env=env,timeout=timeout_seconds,
+                             log_dir=project_state(root)/'local/verification-logs')
         if result.get('exit_code') is None:
             return {'status':'blocked','project':project,'reason':'Native test command did not complete','evidence':result}
         if result['exit_code']!=0:

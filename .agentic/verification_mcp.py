@@ -68,8 +68,8 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'action':{'type':'string','enum':['status','connectivity','tables','columns','migrations','constraints','indexes','table_stats','count','duplicates','sample']},'schema':{'type':'string'},'table':{'type':'string'},'columns':{'type':'array','items':{'type':'string'},'maxItems':8,'uniqueItems':True},'limit':{'type':'integer','minimum':1,'maximum':50}},'additionalProperties':False}},
     {'name':'git_inspect','description':'Read-only Git status for every workspace repository (including nested repos and unborn branches), with optional bounded diff and Builder-task reported-vs-observed changes. No Git writes, no Codex delegation.',
      'inputSchema':{'type':'object','properties':{'repository':{'type':'string','description':'Optional workspace-relative repository path returned by this tool'},'diff':{'type':'boolean','description':'Return bounded tracked-file diffs (untracked paths listed separately)'},'task_id':{'type':'string','description':'Optional Builder task for changed-path attribution diagnostics'}},'additionalProperties':False}},
-    {'name':'git_commit','description':'Create ONE local commit in a selected discovered repository using only explicitly named changed files. Use within the assigned project scope under native provider permissions. No additional Gaston approval, no push/reset/rebase or arbitrary shell. Refuses unrelated staged changes.',
-     'inputSchema':{'type':'object','properties':{'repository':{'type':'string','description':'Exact workspace-relative Git repository, e.g. sample-backend'},'paths':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':75,'description':'Exact repository-relative file paths to commit, no directories or globs'},'message':{'type':'string','description':'Meaningful one-line commit message'},'explicit_user_request':{'type':'boolean','description':'Legacy audit field; not required for routine scoped commits'},'requested_by_user':{'type':'string','description':'Optional legacy audit field; do not invent a quote'}},'required':['repository','paths','message'],'additionalProperties':False}},
+    {'name':'git_commit','description':'Create ONE local commit in a selected discovered repository using only explicitly named changed files. Requires an explicit developer request; never automatic, no push/reset/rebase, no arbitrary shell. Refuses existing staged changes.',
+     'inputSchema':{'type':'object','properties':{'repository':{'type':'string','description':'Exact workspace-relative Git repository, e.g. sample-backend'},'paths':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':75,'description':'Exact repository-relative file paths to commit, no directories or globs'},'message':{'type':'string','description':'One-line user-authorized commit message'},'explicit_user_request':{'type':'boolean','description':'True ONLY if developer expressly asked for this Git commit in chat'},'requested_by_user':{'type':'string','description':'Brief verbatim quote of the developer commit request for audit; not independent proof of authorization'}},'required':['repository','paths','message','explicit_user_request','requested_by_user'],'additionalProperties':False}},
     {'name':'finalize_delegated_task','description':'Finalize only after independent review and every required current-revision application acceptance gate passes. Reuse task-linked evidence; missing or failing gates prevent completion. documentation_reviews may include __integration__ for a current cross-file impact review; unchanged per-document reviews are reused by content hash. Optionally mark a superseded deletion record.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'reviewed':{'type':'boolean'},'review_notes':{'type':'string','description':'Specific code/deletion review evidence'},'deleted_paths':{'type':'array','items':{'type':'string'},'description':'Builder-reported workspace-relative files confirmed absent after the deletion'},'project':{'type':'string','description':'Discovered Java project if targeted backend tests need to run'},'test_filter':{'type':'string','description':'Real remaining JUnit test selector, e.g. HealthControllerTest,PingControllerTest'},'supersedes_task_id':{'type':'string','description':'Optional earlier verified task replaced by this deletion; only when its entire file set matches deleted_paths'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','reviewed','review_notes'],'additionalProperties':False}},
     {'name':'delegate_to_builder','description':'Submit one scoped development task to the persistent Builder without closing the Lead chat; report a task ID. Only use for developer-authorized local changes. High-risk changes need explicit human approval outside this tool.',
@@ -80,8 +80,8 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
     {'name':'wait_for_builder','description':'Register one completion wait after delegation or revision; default waits for the actual Builder outcome (up to one hour, covering the normal provider execution deadline). Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. timeout_seconds bounds the backend test, HTTP assertion suite, Playwright run, project web script or Flutter test/analyze command (default 600, maximum 3600 for browser and 1200 otherwise); startup, cleanup and mobile pipeline have separate budgets. kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
-      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Native browser only: use the existing project Docker launcher after scoped host approval'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded test command timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200). API startup/stateful driver and mobile pipeline have separate budgets.'}},'required':['task_id','kind'],'additionalProperties':False}},
+     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
+      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real recorded backend/API/web/mobile checks against the task risk-based plan; expose missing checks and any untested cross-component paths.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files, discovered project test gates, and cross-component impacts. Reports missing coverage; does not run or pass tests.',
@@ -96,16 +96,16 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'run_web_smoke','description':'Run an isolated temporary Playwright counter test; default headless. Set visible=true to show a dedicated browser window for observation on a graphical desktop; clean up temporary fixtures.',
      'inputSchema':{'type':'object','properties':{'visible':{'type':'boolean','description':'Show a dedicated isolated Chromium window for visual debugging (default false). Requires a desktop display.'}},'additionalProperties':False}},
-     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using the project-owned launcher. Offline mode uses Linux isolation and does not expose the host Docker daemon. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
-      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Web project relative path; required if multiple valid web apps exist'},'visible':{'type':'boolean','description':'Run actual project specs in a headed browser for visual review; default false'},'allow_docker':{'type':'boolean','description':'Native browser only: use the existing project Docker launcher after scoped host approval'},'test_filter':{'type':'string','description':'Optional Playwright test filter'},'browser_project':{'type':'string','description':'Optional exact Playwright project name'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Overall Playwright timeout in seconds (default 600; maximum 3600)'}},'additionalProperties':False}},
+     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using native webServer or an isolated project-owned backend launcher. Optional scoped Docker uses only the isolated cached-image gateway; it never exposes the host Docker socket or host network. For hosted launch scripts, inspect the existing launcher and pass its reviewed read-only fixture and legacy hosted contract in docker_fixture_contract, or reuse an existing gaston-docker-fixtures.json. No application file changes are required for an invocation contract. An explicit hosted_compatibility contract can translate one matching legacy host-mode request into the disposable private relay namespace with fixed loopback TCP ports; otherwise use scoped virtual ports/private managed-backend relay. Actual host networking is never exposed. Observed Docker contract denials are reported separately from test outcomes. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
+      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Web project relative path; required if multiple valid web apps exist'},'visible':{'type':'boolean','description':'Run actual project specs in a headed browser for visual review; default false'},'allow_docker':{'type':'boolean','description':'Use cached local images through Gaston’s scoped isolated Docker gateway'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'test_filter':{'type':'string','description':'Optional Playwright test filter'},'browser_project':{'type':'string','description':'Optional exact Playwright project name'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Overall Playwright timeout in seconds (default 600; maximum 3600)'}},'additionalProperties':False}},
     {'name':'start_existing_emulator','description':'Start an already installed Android AVD (not a physical device). Does not install system packages.',
      'inputSchema':{'type':'object','properties':{'name':{'type':'string','description':'Exact name returned by environment_status. Optional when just one AVD exists.'}},'additionalProperties':False}},
     {'name':'finish_mobile_verification','description':'Finish the mobile verification session and shut down only the Android emulator started by this Gaston verification process. Never stop pre-existing devices.',
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'prepare_builder_dependencies','description':'Before delegating Java work, check or prepare the shared project-local Maven/Gradle cache via a bounded compile-only preflight. Offline by default; authorized online fallback only after explicit developer approval. This is readiness, never task acceptance.',
      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Exact discovered Java build root; optional only when one is found'},'allow_network':{'type':'boolean','description':'Retry online if offline dependencies are missing; requires explicit developer authorization'},'explicit_developer_approval':{'type':'boolean','description':'True only after developer has explicitly approved a dependency download for this project'},'approval_quote':{'type':'string','description':'Actual developer authorization for dependency fetching; do not fabricate'}},'additionalProperties':False}},
-     {'name':'run_backend_tests','description':'Independently run bounded Maven/Gradle tests. Dependency resolution is offline by default. timeout_seconds is the bounded runner timeout (default 600, maximum 1200). Online dependency access requires explicit approval for this exact check.',
-      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Relative Java project path (omit if exactly one discovered project)'},'goal':{'type':'string','enum':['test','verify']},'test_filter':{'type':'string','description':'Optional exact Maven/JUnit test selector (e.g. SlugHelperTest)'},'offline':{'type':'boolean','description':'Force offline mode even when network is approved'},'allow_network':{'type':'boolean','description':'Permit dependency downloads for this run; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after explicit developer approval for this project/run'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200,'description':'Bounded backend timeout in seconds (default 600; maximum 1200)'}},'additionalProperties':False}},
+     {'name':'run_backend_tests','description':'Independently run bounded Maven/Gradle tests. Dependency resolution is offline by default. Scoped Docker uses only cached images through the isolated gateway. timeout_seconds is the bounded runner timeout (default 600, maximum 1200). Online dependency access requires explicit approval for this exact check.',
+      'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Relative Java project path (omit if exactly one discovered project)'},'goal':{'type':'string','enum':['test','verify']},'test_filter':{'type':'string','description':'Optional exact Maven/JUnit test selector (e.g. SlugHelperTest)'},'offline':{'type':'boolean','description':'Force offline mode even when network is approved'},'allow_network':{'type':'boolean','description':'Permit dependency downloads for this run; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after explicit developer approval for this project/run'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200,'description':'Bounded backend timeout in seconds (default 600; maximum 1200)'}},'additionalProperties':False}},
     {'name':'run_http_smoke','description':'Run a real curl HTTP/JSON assertion against a disposable loopback service. No application changes, external hosts or shell access.',
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'run_local_api_checks','description':'Run an existing declarative API assertion suite using curl against AGENTIC_TEST_API_BASE_URL (loopback only). No arbitrary commands.',
@@ -124,12 +124,12 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. For explicitly approved native host execution set allow_network=true after request_network_approval for the exact argv and reports (native_tests or native_tests_docker goal). No enforced offline boundary in host mode; no automatic fallback. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'},'allow_network':{'type':'boolean'},'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Decompose a substantial task into small coherent implementation slices and independent Lead inspections. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
 _schema('supersede_work_item','Retire a pending or stopped unaccepted obsolete item with an auditable replacement and reason. Preserve partial edits, task history and unresolved review paths. Rewire pending dependents; never mark old work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
-_schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs. A managed backend can use explicitly approved native host execution via request_network_approval (operation visual_web, goal native_browser or native_browser_docker); visual evidence is never formal E2E acceptance.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'},'allow_network':{'type':'boolean'},'allow_docker':{'type':'boolean'},'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},['project'])
+_schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'}},['project'])
 _schema('verification_reservation_status','Inspect the current managed verification reservation and process ownership; do not poll repeatedly.',{},[])
 _schema('recover_verification_reservation','Clear an interrupted reservation only after developer explicitly confirms all owned test processes have terminated. Never terminate arbitrary processes or mark evidence passed.',{'developer_confirmed':{'type':'boolean'}},['developer_confirmed'])
 _schema('work_plan_usage','Show observed per-slice and checkpoint usage, handoff bytes, corrections, tests and provider interruptions. Missing usage remains unknown.',{'plan_id':_str},['plan_id'])
@@ -176,27 +176,37 @@ _schema('evolution_status','Show local improvement candidates, actual test outco
 _schema('queue_evolution','Queue one validated candidate or rollback of latest applied candidate for an idle ./dev startup. Ordinary helper fixes activate after validation; runtime/policy changes require actual developer confirmation at startup. No live writes, no Git changes.',{'candidate_id':_str,'rollback':{'type':'boolean'}},['candidate_id'])
 _schema('cancel_evolution','Cancel pending activation or rollback without changing installed toolkit.',{},[])
 _schema('export_toolkit','On developer request export the exact manifest-owned installed toolkit to a local root-layout ZIP. Never include private task/learning state; review source for project-specific content before sharing. No publication.',{},[])
-_schema('request_network_approval','Prepare a human-readable request for explicit Internet permission or native host execution for specific project checks. Present approval_prompt verbatim to the developer; interpret their actual natural-language response. For a genuinely affirmative response pass its verbatim text in approval_quote and explicit_developer_approval=true. Never treat silence, refusal or unrelated text as consent. Permission is scoped to the listed checks and current developer reply, including justified retries.',
+_schema('request_docker_approval','Legacy compatibility: isolated Docker checks are available to the enrolled Lead without per-run approval. Returns the validated proposed scope without running tests. Internet access is not included.',
+        {'checks':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','additionalProperties':False,
+            'properties':{'operation':{'type':'string','enum':['backend_test','browser_test','task_backend','task_api','task_web']},
+                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','browser']},
+                          'test_filter':{'type':['string','null']}},
+            'required':['operation','project','goal']}}},['checks'])
+_schema('request_network_approval','Prepare a human-readable request for explicit Internet permission for specific project checks. Present approval_prompt verbatim to the developer; interpret their actual natural-language response. For a genuinely affirmative response pass its verbatim text in approval_quote and explicit_developer_approval=true. Never treat silence, refusal or unrelated text as consent. Permission is scoped to the listed checks and current developer reply, including justified retries.',
         {'checks':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
-            'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','prepare_dependencies','browser_test','task_web','native_tests','task_native_tests','visual_web']},
-                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','test-compile','native_browser','native_browser_docker','native_tests','native_tests_docker']},
-                          'test_filter':{'type':['string','null']},'argv':_strings,'reports':_strings},
+            'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','prepare_dependencies']},
+                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','test-compile']},
+                          'test_filter':{'type':['string','null']}},
             'required':['operation','project','goal']}}},['checks'])
 for _tool in TOOLS:
     if _tool['name']=='delegate_to_builder':
         _tool['description']='Delegate ONE narrow implementation slice after Lead preflight; use plan_id/item_id for substantial work or exact paths and criteria for a single small Builder task. Lead owns investigations, test setup, small changes and review. Do not hand off a whole multi-part checkpoint. Continue independent Lead work concurrently.'
         _tool['inputSchema']['properties'].update(plan_id=_str,item_id=_str,paths=_strings,preflight={'type':'string','description':'Specific Lead-inspected files, decisions, constraints and existing test/runner contracts; identify independent work to retain'})
         _tool['inputSchema']['required']=['goal','preflight']
+    if _tool['name'] in ('run_backend_tests','run_task_acceptance_check','run_project_web_tests'):
+        _tool['description'] += ' For Docker-dependent checks use allow_docker=true directly in the enrolled Lead session. Scoped cached disposable local fixtures are an ordinary test capability, not Internet approval. No host socket or image pulls. Reuse existing project tests and retry within scope without asking the developer again.'
+        _tool['inputSchema']['properties'].update(
+            allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
+            docker_approval_quote={'type':'string','description':'Legacy compatibility field; omit for ordinary isolated Docker runs by an enrolled Lead'})
+    if _tool['name'] in ('run_project_web_tests','run_task_acceptance_check'):
+        _tool['inputSchema']['properties']['docker_fixture_contract']={'type':'object','description':'Optional reviewed fixture contract for this scoped browser invocation; same folders/files/hosted_compatibility structure as gaston-docker-fixtures.json. Inspect the existing launcher; do not guess values or expose secrets. No project file is created.'}
     if _tool['name']=='run_project_web_tests':
-        _tool['description'] += ' If offline isolation is unsuitable, explicitly approved allow_network=true selects native host Playwright; allow_docker=true additionally selects the local Docker launcher. Use request_network_approval with goal native_browser or native_browser_docker. Host execution has no Gaston OS/network isolation and is never an automatic fallback.'
-        _tool['inputSchema']['properties'].update(allow_network={'type':'boolean','description':'Select explicitly approved native host browser execution; no enforced offline boundary'},explicit_developer_approval={'type':'boolean'},approval_quote={'type':'string'},test_filter={'type':'string','description':'Optional Playwright spec/file regex for focused diagnostics; omit for the full suite.'},
+        _tool['inputSchema']['properties'].update(test_filter={'type':'string','description':'Optional Playwright spec/file regex for focused diagnostics; omit for the full suite.'},
             browser_project={'type':'string','description':'Optional configured Playwright project name'},timeout_seconds={'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS})
     if _tool['name']=='run_backend_tests':
         _tool['inputSchema']['properties']['timeout_seconds']={'type':'integer','minimum':1,'maximum':1200,
             'description':'Optional backend test timeout; default 600 seconds. Use a larger budget for real integration suites.'}
     if _tool['name']=='run_task_acceptance_check':
-        _tool['description'] += ' For kind=web, allow_network=true selects explicitly approved native host Playwright (goal native_browser or native_browser_docker), with no Gaston OS isolation. allow_docker=true selects the existing local Docker launcher only for the authorized native run. No implicit fallback.'
-        _tool['inputSchema']['properties']['allow_network']['description']='Backend dependency access or explicitly approved native host browser execution; requires genuine scoped approval'
         _tool['inputSchema']['properties']['force']={'type':'boolean','description':'Intentional rerun instead of reusing a matching actual backend pass on an unchanged Git workspace'}
     if _tool['name']=='request_builder_revision':
         _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
@@ -236,7 +246,7 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
         _props.pop(_key,None)
     if _alias=='run_task_acceptance_check_offline':
         _props['kind']['enum']=['backend','api']
-        _props.pop('allow_docker',None)
+        _props.pop('docker_fixture_contract',None)
     _entry['inputSchema']['additionalProperties']=False
     TOOLS.append(_entry)
 
@@ -394,24 +404,13 @@ def run_web_smoke(visible=False):
                         note='Temporary HTML/spec cleaned up; application files untouched',evidence=result)
 
 
-def inspect_web_application(project,routes=None,widths=None,height=900,visible=False,*,allow_network=False,allow_docker=False,explicit_developer_approval=False,approval_quote=''):
+def inspect_web_application(project,routes=None,widths=None,height=900,visible=False):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import visual_web
-    if allow_docker and not allow_network:return response('blocked',reason='Native visual backend Docker requires scoped native execution approval')
-    if allow_network:
-        if explicit_developer_approval is not True:
-            return response('blocked',reason_code='NETWORK_APPROVAL_REQUIRED',reason='Native visual backend execution requires explicit scoped developer approval')
-        denied=_grant_network('visual_web',project,approval_quote,goal=_native_browser_goal(allow_docker))
-        if denied is not None:return denied
-        import managed_backend
-        def launch(root,backend,*,browser_check):
-            return managed_backend._run(root,backend,browser_check=browser_check,native_docker=allow_docker)
-        return _standalone_verification('visual_web',project,lambda:_native_host_evidence(
-            visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible,managed_run=launch),allow_docker))
     return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible))
 
 
-def run_project_web_tests(project=None,visible=False,*,allow_docker=False,test_filter=None,browser_project=None,timeout_seconds=600,allow_network=False,explicit_developer_approval=False,approval_quote='',_network_grant=None):
+def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600,docker_fixture_contract=None):
     """Run the selected app's real Playwright specs with a managed lifecycle."""
     import workspace_checks
     import web_acceptance
@@ -423,62 +422,26 @@ def run_project_web_tests(project=None,visible=False,*,allow_docker=False,test_f
     if project is None and len(candidates)==1:project=candidates[0]
     if project not in candidates:
         return response('blocked',reason='Select exactly one app with real Playwright specs',projects=candidates)
-    if allow_docker and not allow_network:
-        return response('blocked',reason='Offline verification does not use project Docker launchers; request native host execution if appropriate')
+    if docker_fixture_contract is not None and not allow_docker:
+        return response('blocked',reason='Invocation Docker fixture contract requires scoped Docker')
+    if allow_docker and _docker_grant is not _TASK_DOCKER_GRANT:
+        denied=_grant_docker('browser_test',project,docker_approval_quote,goal='browser')
+        if denied is not None:return denied
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
         return response('blocked',reason=f'Browser timeout must be between 1 and {MAX_BROWSER_TIMEOUT_SECONDS} seconds')
-    if allow_network:
-        if explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip():
-            return response('blocked',reason='Native host browser execution requires explicit scoped developer approval',reason_code='NETWORK_APPROVAL_REQUIRED')
-        if _network_grant is not _TASK_NETWORK_GRANT:
-            denied=_grant_network('browser_test',project,approval_quote,goal=_native_browser_goal(allow_docker),test_filter=test_filter)
-            if denied is not None:return denied
-        return _run_native_browser(project,visible,allow_docker=allow_docker,test_filter=test_filter,browser_project=browser_project,timeout_seconds=timeout_seconds)
     options={'visible':visible}
+    if docker_fixture_contract is not None:options['docker_fixture_contract']=docker_fixture_contract
     if test_filter is not None:options['test_filter']=test_filter
     if browser_project is not None:options['browser_project']=browser_project
     if timeout_seconds!=600:options['timeout_seconds']=timeout_seconds
-    if execute is not _DEFAULT_EXECUTE:
+    if execute is not _DEFAULT_EXECUTE and not allow_docker:
         return web_acceptance.run_browser(ROOT,project,execute=_execute_browser,external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),**options)
     import network_isolation
     # The backend, frontend and Playwright must share the same private
     # loopback. An external host-loopback server is not in that namespace.
-    result=network_isolation.run_worker('web_browser', ROOT, project,
-        options=options, timeout=timeout_seconds+300)
-    if result.get('reason_code')=='NETWORK_ISOLATION_UNAVAILABLE':
-        result['native_execution_option']='For a trusted existing project suite, request scoped native host approval with request_network_approval; no automatic fallback or false offline evidence.'
-    return result
+    return network_isolation.run_worker('web_browser', ROOT, project,
+        options=options, timeout=timeout_seconds+300, **({'allow_docker':True} if allow_docker else {}))
 
-
-def _native_browser_goal(allow_docker):
-    return 'native_browser_docker' if allow_docker else 'native_browser'
-
-
-def _run_native_browser(project,visible,*,allow_docker,test_filter,browser_project,timeout_seconds):
-    """Execute the existing reviewed suite after genuine host-run consent."""
-    from contextlib import nullcontext
-    import web_acceptance,managed_backend
-    def launch(root,backend,*,browser_check):
-        # Dependency resolution still uses offline Maven. The host capability
-        # is recorded separately and never misrepresented as enforced offline.
-        return managed_backend._run(root,backend,browser_check=browser_check,native_docker=allow_docker)
-    result=web_acceptance.run_browser(ROOT,project,execute=execute,managed_run=launch,
-        external_url=os.environ.get('PLAYWRIGHT_BASE_URL'),visible=visible,
-        test_filter=test_filter,browser_project=browser_project,timeout_seconds=timeout_seconds,
-        native_host=True,allow_docker=allow_docker,
-        container_backend=(lambda url:nullcontext(url)) if allow_docker else None)
-    # A native host-mode launcher owns its Docker lifecycle. Unlike the scoped
-    # gateway, Gaston cannot claim it observed every container or cleaned it up.
-    return _native_host_evidence(result,allow_docker)
-
-
-def _native_host_evidence(result,allow_docker):
-    return {**result,'execution_mode':'native_host','network_allowed':True,'network_enforced':False,
-            'network_policy':'approved_native','network_usage':'unknown','network_attempted':None,
-            'network_scope':'Approved host execution; project code may access host network and local resources under OS permissions',
-            'docker_allowed':bool(allow_docker),'docker_access_enforced':False,
-            **({'docker_scope':'approved native local Docker; project-owned lifecycle',
-                'docker_cleanup':'not_independently_verified'} if allow_docker else {'docker_scope':'No explicit Docker endpoint requested; ambient OS access is not isolated'})}
 
 
 def _network_approval_prompt(operation, project, *, task_id=None, goal=None, test_filter=None):
@@ -533,6 +496,11 @@ def _latest_native_approval(provider,sid):
     return text,digest
 
 
+def _docker_approval_prompt(operation,project,*,task_id=None,goal=None,test_filter=None):
+    return _network_approval_prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter).replace(
+        'Approve Gaston network once: ','Approve Gaston isolated Docker once: ',1)
+
+
 def _approval_session():
     from session_store import Store
     if not LIVE_SERVER or not _authorized_delegate():raise ValueError('Live enrolled Lead authorization required')
@@ -558,8 +526,40 @@ def _batch_key(provider,sid,event):
     return hashlib.sha256((provider+':'+sid+':'+event).encode('utf-8')).hexdigest()
 
 
-def _verification_scope(operation,project,task_id,goal,test_filter):
+def _docker_scope(operation,project,task_id,goal,test_filter):
     return {'operation':operation,'project':project,'task_id':task_id,'goal':goal,'test_filter':test_filter}
+
+
+def _validate_docker_batch(checks):
+    import backend_runner,workspace_checks
+    if not isinstance(checks,list) or not 1<=len(checks)<=16:
+        raise ValueError('Select one to sixteen exact checks')
+    java={x['path'] for x in backend_runner.discover(ROOT)}
+    web=set(workspace_checks.web_projects(ROOT))
+    labels={'backend_test':('test','verify'),'task_backend':('test',),
+            'task_api':('managed_api',),'browser_test':('browser',),'task_web':('browser',)}
+    result=[]
+    for check in checks:
+        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter'}:
+            raise ValueError('Invalid check scope')
+        scope=_docker_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
+        op,project,task,goal,selector=(scope[k] for k in ('operation','project','task_id','goal','test_filter'))
+        if not isinstance(op,str) or op not in labels or goal not in labels[op]:
+            raise ValueError('Unsupported verification operation or goal')
+        if not isinstance(project,str) or project not in (web if goal=='browser' else java):
+            raise ValueError('Select an exact discovered verification project')
+        if any(ord(ch)<32 or ord(ch)==127 for ch in project):raise ValueError('Unsafe project label')
+        if op.startswith('task_'):
+            if not isinstance(task,str) or not _task_folder(task):
+                raise ValueError('Select an existing task')
+            if any(ord(ch)<32 or ord(ch)==127 for ch in task):raise ValueError('Unsafe task label')
+        elif task is not None:raise ValueError('Standalone checks cannot have a task ID')
+        if selector is not None and (goal not in ('test','verify') or not isinstance(selector,str)
+                or not selector or len(selector)>1000 or any(ord(ch)<32 or ord(ch)==127 for ch in selector)):
+            raise ValueError('Invalid test selector')
+        if scope in result:raise ValueError('Duplicate check scope')
+        result.append(scope)
+    return result
 
 
 def _write_exclusive_approval(path,value):
@@ -578,42 +578,46 @@ def _read_approval(path):
     return result
 
 
+def request_docker_approval(checks):
+    """Compatibility endpoint; routine isolated local fixtures need no consent."""
+    if not LIVE_SERVER or not _authorized_delegate():
+        return response('blocked',reason='Enrolled Lead authorization required',docker_allowed=False,network_allowed=False)
+    try:
+        return response('ready',checks=_validate_docker_batch(checks),network_allowed=False,docker_allowed=True,
+            instruction='Run these local isolated Docker checks directly with allow_docker=true. No further approval needed.')
+    except (ValueError,OSError,TypeError) as exc:
+        return response('blocked',reason=str(exc),docker_allowed=False,network_allowed=False)
+
+
+def _grant_docker(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
+    if LIVE_SERVER and _authorized_delegate():return None
+    return response('blocked',reason='Isolated local Docker is available to an enrolled Lead; authorization missing.',
+                    reason_code='DOCKER_APPROVAL_REQUIRED',network_allowed=False,docker_allowed=False,
+                    approval_prompt=_docker_approval_prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter))
+
+
 def _network_scopes(checks):
-    import backend_runner,workspace_checks
+    import backend_runner
     if not isinstance(checks,list) or not 1<=len(checks)<=32:raise ValueError('Select the intended Internet-enabled checks')
     projects={x['path'] for x in backend_runner.discover(ROOT)}
-    browser_projects=set(workspace_checks.web_projects(ROOT))
     supported={'backend_test':('test','verify'),'task_backend':('test',),
-               'task_api':('managed_api',),'prepare_dependencies':('test-compile',),
-               'browser_test':('native_browser','native_browser_docker'),'task_web':('native_browser','native_browser_docker'),
-               'visual_web':('native_browser','native_browser_docker'),
-               'native_tests':('native_tests','native_tests_docker'),'task_native_tests':('native_tests','native_tests_docker')}
+               'task_api':('managed_api',),'prepare_dependencies':('test-compile',)}
     scopes=[]
     for check in checks:
-        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter','argv','reports'}:
+        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter'}:
             raise ValueError('Invalid network scope')
-        scope=_verification_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
+        scope=_docker_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
         operation,project,task,goal,selector=(scope[k] for k in ('operation','project','task_id','goal','test_filter'))
-        if operation not in supported or goal not in supported[operation]:
-            raise ValueError('Unsupported operation or goal')
-        if operation in ('native_tests','task_native_tests'):
-            import native_test_runner
-            argv,reports=check.get('argv'),check.get('reports')
-            native_test_runner.validate(ROOT,project,argv,reports,600)
-            if len(json.dumps([argv,reports],ensure_ascii=True))>8000 or any(ord(c)<32 for arg in argv+reports for c in arg):
-                raise ValueError('Invalid native command approval scope')
-            scope.update(argv=argv,reports=reports)
-        elif set(check)&{'argv','reports'} or project not in (browser_projects if operation in ('browser_test','task_web','visual_web') else projects):
-            raise ValueError('Unsupported project or command scope')
+        if operation not in supported or goal not in supported[operation] or project not in projects:
+            raise ValueError('Unsupported operation, goal or project')
         if operation.startswith('task_'):
             if not _task_folder(task):raise ValueError('Select an existing acceptance task')
         elif task is not None:raise ValueError('Standalone check cannot have a task ID')
-        if selector is not None and (goal not in ('test','verify','native_browser','native_browser_docker','native_tests','native_tests_docker') or not isinstance(selector,str) or not selector or len(selector)>1000):
+        if selector is not None and (goal not in ('test','verify') or not isinstance(selector,str) or len(selector)>1000):
             raise ValueError('Invalid test selector')
         if any(isinstance(v,str) and any(ord(c)<32 or ord(c)==127 for c in v) for v in scope.values()):
             raise ValueError('Invalid scope label')
         if scope not in scopes:scopes.append(scope)
-    if len(json.dumps(scopes,ensure_ascii=True))>24000:raise ValueError('Approval batch is too large; use fewer exact checks')
     return scopes
 
 
@@ -621,14 +625,6 @@ def _network_batch_prompt(scopes):
     lines=['Allow Internet access for the following project checks and necessary retries? These runs do not enforce the offline network boundary.']
     for i,s in enumerate(scopes,1):
         label=s['goal']+' — '+s['project']
-        if s['goal'] in ('native_browser','native_browser_docker'):
-            label+=(' — responsive local application screenshot inspection on the host' if s['operation']=='visual_web' else ' — existing Playwright suite on the host')
-            label+='; project code can access host network, local files and Docker under OS permissions; no Gaston isolation'
-            if s['goal']=='native_browser_docker':label+='; use the project-owned local Docker launcher'
-        if s['goal'] in ('native_tests','native_tests_docker'):
-            label+=' — exact trusted test command on the host; project code can access host network, local files and Docker under OS permissions; no Gaston isolation'
-            if s['goal']=='native_tests_docker':label+='; use local Docker'
-            label+='; argv='+json.dumps(s['argv'],ensure_ascii=True)+'; reports='+json.dumps(s['reports'],ensure_ascii=True)
         if s['task_id']:label+=' — task '+s['task_id']
         if s['test_filter']:label+=' — '+s['test_filter']
         lines.append(str(i)+'. '+label)
@@ -692,26 +688,25 @@ def _consume_network_request(scope,quote):
 
 
 def _grant_network(operation,project,quote,*,task_id=None,goal=None,test_filter=None):
-    scope=_verification_scope(operation,project,task_id,goal,test_filter)
+    scope=_docker_scope(operation,project,task_id,goal,test_filter)
     if _consume_network_request(scope,quote):return None
-    if operation in ('browser_test','task_web','visual_web'):
-        return response('blocked',reason='Native host browser verification requires a genuine scoped approval for this exact project and selector',reason_code='NETWORK_APPROVAL_REQUIRED',instruction='Use request_network_approval for native_browser or native_browser_docker; no automatic fallback from isolated execution.')
     denied=_grant_capability(operation,project,quote,task_id=task_id,goal=goal,test_filter=test_filter)
     if denied is not None:
         denied['instruction']='Use request_network_approval for the intended Internet scope. The developer may approve in ordinary language. Legacy exact single-check authorization remains supported.'
     return denied
 
-def _grant_capability(operation, project, quote, *, task_id=None, goal=None, test_filter=None):
+def _grant_capability(operation, project, quote, *, task_id=None, goal=None, test_filter=None,docker=False):
     """Consume a scoped user event once, only in the enrolled live Lead session.
 
     The provider log and local registry are trusted developer-owned state,
     not protection against another process with the developer's OS privileges.
     """
-    expected=_network_approval_prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter)
+    prompt=_docker_approval_prompt if docker else _network_approval_prompt
+    expected=prompt(operation,project,task_id=task_id,goal=goal,test_filter=test_filter)
     denied=response('blocked',reason='A fresh scoped developer message in the enrolled Lead session is required for Internet access; a tool-supplied quote is not authorization.',
-                    reason_code='NETWORK_APPROVAL_REQUIRED',approval_prompt=expected,
+                    reason_code='DOCKER_APPROVAL_REQUIRED' if docker else 'NETWORK_APPROVAL_REQUIRED',approval_prompt=expected,
                     network_allowed=False,network_enforced=None,network_usage='not_executed',
-                    network_attempted=False)
+                    network_attempted=False,**({'docker_allowed':False} if docker else {}))
     if quote!=expected or not LIVE_SERVER or not _authorized_delegate():
         return denied
     try:
@@ -723,7 +718,7 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
         actual,digest=_latest_native_approval(provider,sid)
         if actual!=expected or not digest:return denied
         local=project_state(ROOT)/'local'
-        grants=local/'network-grants'
+        grants=local/('docker-grants' if docker else 'network-grants')
         grants.mkdir(mode=0o700,parents=True,exist_ok=True)
         if grants.is_symlink() or not grants.resolve().is_relative_to(local.resolve()):
             return denied
@@ -745,10 +740,11 @@ def _grant_capability(operation, project, quote, *, task_id=None, goal=None, tes
 
 # Internal identity marker; not exposed in the MCP schema.
 _TASK_NETWORK_GRANT=object()
+_TASK_DOCKER_GRANT=object()
 
 
 def run_backend_tests(project=None, goal='test', test_filter=None, offline=None, allow_network=False,
-                      explicit_developer_approval=False, approval_quote='', *, _grant=None,timeout_seconds=600):
+                      explicit_developer_approval=False, approval_quote='', *, _grant=None,allow_docker=False,docker_approval_quote='',_docker_grant=None,timeout_seconds=600):
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:return response('blocked',reason='Backend timeout must be between 1 and 1200 seconds')
     if goal not in ('test','verify'):return response('blocked',reason='Lead test verification requires test or verify, not compile-only')
     if allow_network and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
@@ -769,6 +765,11 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
         project=options[0]['path']
     if project not in {item['path'] for item in options}:
         return response('blocked',reason='Choose an exact discovered Java project',network_allowed=False,network_attempted=False)
+    if allow_network and allow_docker:
+        return response('blocked',reason='Choose scoped Docker or online network approval, never both')
+    if allow_docker and _docker_grant is not _TASK_DOCKER_GRANT:
+        denied=_grant_docker('backend_test',project,docker_approval_quote,goal=goal,test_filter=test_filter)
+        if denied is not None:return denied
     network_allowed=bool(allow_network and offline is not True)
     if network_allowed and _grant is not _TASK_NETWORK_GRANT:
         denied=_grant_network('backend_test',project,approval_quote,goal=goal,test_filter=test_filter)
@@ -777,7 +778,8 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
     if not network_allowed:effective_offline=True
     # Maven/Gradle are always offline unless this call carries explicit approval.
     result=backend_runner.run(ROOT,project,goal=goal,test_filter=test_filter,
-                               offline=effective_offline,allow_network=network_allowed,timeout=timeout_seconds)
+                               offline=effective_offline,allow_network=network_allowed,timeout=timeout_seconds,
+                               **({'allow_docker':True} if allow_docker else {}))
     usage=result.get('network_usage','unknown')
     return {**result,'network_allowed':network_allowed,
             'network_policy':'approved_online' if network_allowed else 'offline',
@@ -1461,7 +1463,7 @@ def _backend_evidence(folder,project,test_filter,*,allow_run=True):
         last=candidates[-1]
         # Full-suite evidence covers a requested subset, not the reverse.
         selector=(last.get('parameters') or {}).get('test_filter')
-        if last.get('result')=='pass' and (selector is None or selector==test_filter) and (_reusable_offline_backend(last) or _current_approved_backend(last)):
+        if last.get('result')=='pass' and (selector is None or selector==test_filter) and _reusable_offline_backend(last):
             return last['evidence'],'recorded_task_acceptance'
     if not allow_run:return None,'missing'
     before=acceptance_audit.revision_fingerprint(folder)
@@ -1826,7 +1828,7 @@ def task_verification_plan(task_id):
 
 
 def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relative_path=None,force=False,
-                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,timeout_seconds=600):
+                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
@@ -1835,10 +1837,12 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
     limit=MAX_BROWSER_TIMEOUT_SECONDS if kind=='web' else 1200
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=limit:
         return response('blocked',reason=f'Acceptance timeout must be between 1 and {limit} seconds for {kind}')
-    if allow_docker and (kind!='web' or not allow_network):
-        return response('blocked',reason='Project Docker launchers are available only for an explicitly approved native web check')
-    if allow_network and kind not in ('backend','api','web'):
-        return response('blocked',reason='Network approval applies to backend/API or native browser verification')
+    if docker_fixture_contract is not None and (kind!='web' or not allow_docker):
+        return response('blocked',reason='Invocation Docker fixture contracts require scoped browser Docker')
+    if allow_docker and (allow_network or kind not in ('backend','api','web')):
+        return response('blocked',reason='Scoped Docker applies to offline backend, API or browser checks only')
+    if allow_network and kind not in ('backend','api'):
+        return response('blocked',reason='Network approval applies only to backend dependency resolution')
     if allow_network and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
         return response('blocked',reason='Online dependency access requires explicit developer approval for this exact check',
                         network_allowed=False,network_policy='offline',network_usage='not_used_by_build_tool',network_attempted=False,
@@ -1864,31 +1868,15 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                 return _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,task,reservation,cancel_event,
                                                 allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,
                                                 approval_quote=approval_quote,
-                                                **({'allow_docker':True} if allow_docker else {}),
-                                                **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}))
+                                                **({'allow_docker':True,'docker_approval_quote':docker_approval_quote} if allow_docker else {}),
+                                                **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}),
+                                                **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
             finally:
                 _VERIFICATION_JOB.reset(job_token)
                 _VERIFICATION_CANCEL.reset(token)
     except coordination.Busy as exc:
         return response('blocked',reason=str(exc),requires_idle_workspace=exc.fields['blocker']=='workspace_not_idle',**exc.fields)
     except (OSError,ValueError) as exc:return response('blocked',reason='Verification coordination: '+str(exc))
-
-
-def _current_approved_backend(entry):
-    """Use actual explicitly authorized evidence for this current task only."""
-    evidence=entry.get('evidence') or {}
-    params=entry.get('parameters') or {}
-    policy=evidence.get('network_policy')
-    if (entry.get('result')!='pass' or evidence.get('status')!='pass'
-            or evidence.get('network_allowed') is not True or params.get('network_allowed') is not True
-            or evidence.get('network_enforced') is True or params.get('network_policy')!=policy
-            or not params.get('network_approval_quote')):
-        return False
-    if policy=='approved_native':
-        return (evidence.get('native_tests') is True and evidence.get('failures')==0
-                and isinstance(evidence.get('tests'),int) and isinstance(evidence.get('skipped'),int)
-                and evidence['tests']>evidence['skipped'])
-    return policy=='approved_online' and _executed_backend(evidence).get('status')=='pass'
 
 
 def _reusable_offline_backend(entry):
@@ -1907,13 +1895,23 @@ def _reusable_offline_backend(entry):
 
 
 def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,current_task,reservation,cancel_event,
-                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,timeout_seconds=600):
+                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None):
     import acceptance_audit,evidence_efficiency,task_runtime
     # Slice checks select concrete changed JUnit test classes automatically;
     # integrated acceptance retains full-suite verification.
     if kind=='backend' and test_filter is None and current_task.get('work_plan_id') and not current_task.get('checkpoint_acceptance'):
         test_filter=evidence_efficiency.focused_test_selector(ROOT,folder,project)
     if allow_network:
+        import backend_runner
+        discovered={entry['path'] for entry in backend_runner.discover(ROOT)}
+        if project is None and len(discovered)==1:project=next(iter(discovered))
+        if project not in discovered:
+            return response('blocked',reason='Choose an exact discovered Java project for network approval',
+                            network_allowed=False,network_attempted=False)
+        denied=_grant_network('task_'+kind,project,approval_quote,task_id=task_id,
+                              goal='test' if kind=='backend' else 'managed_api',test_filter=test_filter)
+        if denied is not None:return denied
+    if allow_docker:
         if kind=='web':
             import workspace_checks
             discovered=set(workspace_checks.web_projects(ROOT))
@@ -1922,10 +1920,9 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
             discovered={entry['path'] for entry in backend_runner.discover(ROOT)}
         if project is None and len(discovered)==1:project=next(iter(discovered))
         if project not in discovered:
-            return response('blocked',reason='Choose an exact discovered project for network approval',
-                            network_allowed=False,network_attempted=False)
-        denied=_grant_network('task_'+kind,project,approval_quote,task_id=task_id,
-                              goal=_native_browser_goal(allow_docker) if kind=='web' else 'test' if kind=='backend' else 'managed_api',test_filter=test_filter)
+            return response('blocked',reason='Choose an exact discovered project for Docker approval',docker_allowed=False)
+        denied=_grant_docker('task_'+kind,project,docker_approval_quote,task_id=task_id,
+                             goal={'backend':'test','api':'managed_api','web':'browser'}[kind],test_filter=test_filter)
         if denied is not None:return denied
     before_inputs={}
     before=acceptance_audit.revision_fingerprint(folder,input_hashes=before_inputs)
@@ -1971,6 +1968,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if kind=='backend':result=_executed_backend(run_backend_tests(project=project,goal='test',test_filter=test_filter,
         allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
         **({'_grant':_TASK_NETWORK_GRANT} if allow_network else {}),
+        **({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}),
         **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {})))
     elif kind=='api':
         if project is None:
@@ -1980,14 +1978,15 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         if project is None:result=response('blocked',reason='Choose the backend project for managed live HTTP verification')
         else:
             import managed_backend
-            result=managed_backend.run(ROOT,project,suite_timeout=timeout_seconds,allow_network=allow_network,
-                explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote)
-    elif kind=='web':result=run_project_web_tests(project,**({'allow_docker':True} if allow_docker else {}),
+            result=managed_backend.run(ROOT,project,allow_network=allow_network,
+                explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
+                **({'allow_docker':True} if allow_docker else {}))
+    elif kind=='web':result=run_project_web_tests(project,**({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}),
         **({'test_filter':test_filter} if test_filter is not None else {}),**({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}),
-        **({'allow_network':True,'explicit_developer_approval':explicit_developer_approval,'approval_quote':approval_quote,'_network_grant':_TASK_NETWORK_GRANT} if allow_network else {}))
+        **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
     elif kind=='web_verify':
         import web_acceptance
-        result=web_acceptance.run_local(ROOT,project,execute=execute,timeout_seconds=timeout_seconds)
+        result=web_acceptance.run_local(ROOT,project,execute=execute)
     elif kind in ('flutter_tests','flutter_analyze'):
         import workspace_checks
         _,discovered=workspace_checks.discover(ROOT,{})
@@ -1995,24 +1994,22 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         if project is None and len(paths)==1:project=paths[0]
         if project not in paths:result=response('blocked',reason='Select a discovered Flutter application')
         else:
-            evidence=execute(['flutter','test' if kind=='flutter_tests' else 'analyze'],cwd=ROOT/project,timeout=timeout_seconds)
+            evidence=execute(['flutter','test' if kind=='flutter_tests' else 'analyze'],cwd=ROOT/project,timeout=1200 if kind=='flutter_tests' else 600)
             result=response('pass' if evidence['exit_code']==0 else 'blocked' if evidence['exit_code'] is None else 'fail',project=project,evidence=evidence)
     else:
         result=run_project_mobile_tests(project, relative_path)
-    params={'project':project or result.get('project'),'test_filter':test_filter,'relative_path':relative_path,
-            **({'test_command_timeout_seconds':timeout_seconds} if kind!='mobile' else {})}
+    params={'project':project or result.get('project'),'test_filter':test_filter,'relative_path':relative_path}
     if kind in ('backend','api','web'):
-        if result.get('execution_mode'):params['execution_mode']=result['execution_mode']
         params.update(network_allowed=result.get('network_allowed',False),
                       network_enforced=result.get('network_enforced'),
-                      network_policy=result.get('network_policy','approved_online' if allow_network else 'offline'),
+                      network_policy='approved_online' if allow_network else 'offline',
                       network_usage=result.get('network_usage','unknown'),
                       network_attempted=result.get('network_attempted'),
                       network_scope=result.get('network_scope','Maven/Gradle dependency resolution only; project test code is not OS-network-isolated'))
         if result.get('network_allowed') is True:params['network_approval_quote']=approval_quote
         if allow_docker:
-            params.update(docker_allowed=result.get('docker_allowed',False),
-                          docker_cleanup=result.get('docker_cleanup'))
+            params.update(docker_allowed=result.get('docker_allowed',False),docker_approval_quote=docker_approval_quote,
+                          docker_cleanup=result.get('docker_cleanup'),docker_images=result.get('docker_images',[]))
     if env_digest:params['environment_fingerprint']=env_digest
     if workspace_before:
         try:
@@ -2421,7 +2418,7 @@ def record_approved_roadmap(args):
             developer_confirmed=args.get('developer_confirmed'), expected_sha256=args.get('expected_sha256'))
 
 
-def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None,allow_network=False,explicit_developer_approval=False,approval_quote=''):
+def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None):
     """Provider-permitted local commands, real reports and optional task linkage."""
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import native_test_runner,network_isolation,verification_coordination as coordination,acceptance_audit
@@ -2430,14 +2427,9 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     if kind not in ('backend','web_verify'):
         return response('blocked',reason='Native JUnit evidence covers backend or web unit tests, not managed API/browser/mobile acceptance')
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
-    if allow_network:
-        scope=_verification_scope('task_native_tests' if task_id else 'native_tests',project,task_id,
-                           'native_tests_docker' if allow_docker else 'native_tests',test_filter)
-        scope.update(argv=argv,reports=reports)
-        if explicit_developer_approval is not True or not _consume_network_request(scope,approval_quote):
-            return response('blocked',reason_code='NETWORK_APPROVAL_REQUIRED',reason='Native host test execution requires scoped approval for the exact project, command and report paths',instruction='Use request_network_approval with native_tests or native_tests_docker and the exact argv and reports.')
-    elif allow_docker:
-        return response('blocked',reason='Project Docker commands require explicitly approved native host execution')
+    if allow_docker:
+        denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
+        if denied is not None:return denied
     folder=_task_folder(task_id) if task_id else None
     if task_id and not folder:return response('blocked',reason='Unknown task')
     if folder:
@@ -2446,15 +2438,8 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
         if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
             return response('blocked',reason='Task is not ready for independent acceptance')
     def execute_native():
-        if allow_network:
-            token=_VERIFICATION_CANCEL.set(cancel_event)
-            try:
-                result=native_test_runner.run(ROOT,project,argv,reports,timeout_seconds,
-                    native_host=True,native_docker=allow_docker,execute=execute)
-                return _native_host_evidence(result,allow_docker)
-            finally:_VERIFICATION_CANCEL.reset(token)
         return network_isolation.run_worker('native_tests',ROOT,project,
-            options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60)
+            options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60,allow_docker=allow_docker)
     if not folder:return _standalone_verification(kind,project,execute_native)
     task=orch.read_record(folder/'task.json')
     try:
@@ -2466,25 +2451,16 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
                 result={**result,'status':'blocked','reason':'Task inputs or Lead authorization changed during native execution'}
             if reservation['fingerprints'] is not None and coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
                 result={**result,'status':'blocked','reason':'Verification source changed during execution'}
-            if result.get('status')=='pass' and not allow_network and result.get('network_enforced') is not True:
+            if result.get('status')=='pass' and result.get('network_enforced') is not True:
                 result={**result,'status':'blocked','reason':'Native offline isolation not established'}
             params={'project':project,'test_filter':None if full_suite else (test_filter or 'native-focused'),
-                    'native_command':argv,'network_allowed':bool(allow_network),'network_enforced':result.get('network_enforced'),
-                    'network_policy':result.get('network_policy','offline'),
-                    **({'network_approval_quote':approval_quote} if allow_network else {}),
+                    'native_command':argv,'network_allowed':False,'network_enforced':result.get('network_enforced'),
                     'verification_read_scope':reservation['read_scope']}
             if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
             entry=acceptance_audit.record(folder,kind,result,parameters=params)
             return response(result.get('status','blocked'),task_id=task_id,check_id=entry['id'],kind=kind,evidence=result)
     except coordination.Busy as exc:return response('blocked',reason=str(exc),**exc.fields)
     except (ValueError,OSError) as exc:return response('blocked',reason=str(exc))
-
-
-def _standalone_browser(args,*,cancel_event=None):
-    token=_VERIFICATION_CANCEL.set(cancel_event)
-    try:
-        return _standalone_verification('web',args.get('project'),lambda:run_project_web_tests(**args))
-    finally:_VERIFICATION_CANCEL.reset(token)
 
 
 def _standalone_verification(kind,project,run):
@@ -2547,8 +2523,9 @@ CALLS={
        'git_inspect':lambda args:git_inspect(args.get('repository'),args.get('diff',False),args.get('task_id')),
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
+       'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
-       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),timeout_seconds=args.get('timeout_seconds',600)),
+       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
        'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
@@ -2560,14 +2537,14 @@ CALLS={
        'environment_status':lambda args:status(),
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
-       'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False),allow_network=args.get('allow_network',False),allow_docker=args.get('allow_docker',False),explicit_developer_approval=args.get('explicit_developer_approval',False),approval_quote=args.get('approval_quote','')),
-       'run_project_web_tests':_standalone_browser,
+       'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False)),
+       'run_project_web_tests':lambda args:_standalone_verification('web',args.get('project'),lambda:run_project_web_tests(args.get('project'),args.get('visible',False),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),test_filter=args.get('test_filter'),browser_project=args.get('browser_project'),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'))),
        'start_existing_emulator':lambda args:start_existing_emulator(args.get('name','')),
        'run_maestro_tests':lambda args:run_maestro_tests(args.get('relative_path','.maestro')),
        'finish_mobile_verification':lambda args:finish_mobile_verification(),
        'acceptance_evidence_detail':lambda args:acceptance_evidence_detail(args.get('task_id'),args.get('check_id'),args.get('include_logs',False)),
        'prepare_builder_dependencies':lambda args:prepare_builder_dependencies(args.get('project'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote','')),
-       'run_backend_tests':lambda args:_standalone_verification('backend',args.get('project'),lambda:run_backend_tests(args.get('project'),args.get('goal','test'),args.get('test_filter'),args.get('offline'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))),
+       'run_backend_tests':lambda args:_standalone_verification('backend',args.get('project'),lambda:run_backend_tests(args.get('project'),args.get('goal','test'),args.get('test_filter'),args.get('offline'),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))),
        'run_http_smoke':lambda args:run_http_smoke(),
        'run_local_api_checks':lambda args:run_local_api_checks(args.get('relative_path'))}
 
@@ -2626,10 +2603,6 @@ def handle(request, *, cancel_event=None, progress=None):
         name=params.get('name');args=params.get('arguments') or {}
         if name not in CALLS or not isinstance(args,dict):
             return {'content':[{'type':'text','text':'Unknown tool or invalid input'}],'isError':True}
-        if set(args)&{'docker_fixture_contract','docker_approval_quote'}:
-            return {'content':[{'type':'text','text':'Retired verification arguments; use the current tool schema. No test executed.'}],'isError':True}
-        if name=='run_backend_tests' and 'allow_docker' in args:
-            return {'content':[{'type':'text','text':'Retired backend verification argument; use the existing project test command.'}],'isError':True}
         if name in OFFLINE_MCP_ALIASES:
             try:args=_offline_mcp_args(name,args)
             except ValueError as exc:return {'content':[{'type':'text','text':str(exc)}],'isError':True}
@@ -2645,12 +2618,10 @@ def handle(request, *, cancel_event=None, progress=None):
                 out=response('blocked',reason=CENTRAL_EVOLUTION_REASON)
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
-            elif name=='run_project_web_tests' and cancel_event is not None:
-                out=_standalone_browser(args,cancel_event=cancel_event)
             elif name=='run_native_project_tests' and cancel_event is not None:
                 out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_task_acceptance_check' and cancel_event is not None:
-                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),timeout_seconds=args.get('timeout_seconds',600))
+                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'))
             elif name in ('prepare_builder_dependencies','verify_delegated_backend_task','finalize_delegated_task','prepare_checkpoint_acceptance','review_work_slice','validate_evolution') and __import__('verification_coordination').active(ROOT):
                 out=response('blocked',blocker='verification_active',reason='Collect active verification before starting another gate or integrated review')
             elif name=='validate_evolution' and cancel_event is not None:

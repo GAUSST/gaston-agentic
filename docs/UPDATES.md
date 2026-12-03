@@ -1,18 +1,10 @@
 # Publishing and updating Gaston
 
-## v2.2.5
+## v2.2.6
 
-- Remove Gaston's custom Docker verification gateway, fixture snapshots, port relays, mount contracts, gateway approval tool and dedicated gateway CI. Docker is no longer required by ordinary setup or toolkit verification.
-- Preserve real non-Docker offline backend, API, JUnit and browser checks; retain explicitly approved native host execution for existing project-owned launchers, without claiming enforced network isolation or container cleanup. Retired gateway inputs do not trigger an automatic native retry.
-- Keep existing optional development database provisioning available only on explicit opt-in, without automatic Docker installation or smoke tests on the normal setup path. Existing application files, databases, volumes and credentials are not changed by this update.
-- Native Chromium, cross-platform process checks and native PostgreSQL regression coverage remain in CI. Application-specific acceptance must be established by actual project tests after installation.
-
-## v2.2.4
-
-- Existing Playwright and native JUnit commands can use explicitly approved native host execution on Linux, Windows and macOS, including project-owned local Docker launchers and the normal desktop. Enforced-offline execution remains available; no automatic fallback or false isolation claim. Managed visual inspection supports an approved shared backend lifecycle.
-- Scoped Docker supports reviewed per-run fixture contracts without requiring a new project configuration file. Native host Docker cleanup remains the project launcher's responsibility.
-- Forward verification command timeouts, use the shared cross-platform process runner for browser commands, exclude generated npm dependency trees from parent-directory fingerprints, and remove duplicate Gaston consent for scoped local commits. Clarify routine dependency installation, development pushes and read-only toolkit investigation by the application Lead.
-- CI includes real native Docker-hosted and headed/headless Chromium fixtures and real Windows/macOS Chromium tests. Kapitale downstream acceptance remains a post-installation check; this release does not claim its application tests pass.
+- Restore the v2.2.3 engine and scoped Docker verification subsystem after the v2.2.4/v2.2.5 changes. Existing signed releases and user data remain untouched. Later native verification and Docker-removal changes are intentionally not carried forward.
+- Retain only the reviewed per-run hosted fixture contract from the intervening work: exact selected cached image, read-only mounts and fixed private relay ports may be passed to browser verification without creating a project declaration. Existing declarations must match. Actual host networking remains prohibited.
+- Record loaded engine release, host load samples, CPU count, elapsed time and browser selection/timeout in isolated browser results, preserving failure status. These are diagnostic observations, not a fix or proof of cause for application layout races.
 
 ## v2.2.3
 

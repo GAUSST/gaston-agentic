@@ -59,51 +59,21 @@ def scenario_timeout(project, default=240):
         raise ValueError('scenario_driver_timeout_seconds must be an integer from 1 to 600')
     return value
 
-def local_docker_environment(env):
-    """Forward only a local Docker endpoint for an approved host run."""
-    endpoint=os.environ.get('DOCKER_HOST')
-    context=os.environ.get('DOCKER_CONTEXT')
-    for key in tuple(env):
-        if key.startswith('DOCKER_'):env.pop(key,None)
-    docker=shutil.which('docker')
-    if docker and (context or not endpoint):
-        # Context inspection reads local CLI metadata, not the Docker daemon.
-        try:
-            checked=subprocess.run([docker,'context','inspect','--format','{{.Endpoints.docker.Host}}',*([context] if context else [])],
-                                   capture_output=True,text=True,timeout=10)
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            raise ValueError('Cannot inspect the configured Docker context') from exc
-        if checked.returncode or not checked.stdout.strip():
-            raise ValueError('Cannot identify the configured local Docker endpoint')
-        endpoint=checked.stdout.strip()
-    if endpoint:
-        if not (endpoint.startswith('unix:///') or (os.name=='nt' and re.fullmatch(r'npipe:////\./pipe/[A-Za-z0-9_.-]+',endpoint))):
-            raise ValueError('Native E2E requires a local Docker endpoint, not a remote Docker host')
-        if any(ord(c)<32 for c in endpoint):raise ValueError('Invalid Docker endpoint')
-        env['DOCKER_HOST']=endpoint
-    # If no CLI or explicit endpoint exists, leave local socket discovery to the
-    # project's client. Host execution is not an OS sandbox.
-    return env
-
-
-def _env(root,jdk,*,allow_docker=True,native_docker=False):
+def _env(root,jdk,*,allow_docker=True):
     # Keep only ordinary process/build/Docker settings. No inherited app,
     # database, provider, auth tokens or production environment variables.
     allowed={'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','TMPDIR','XDG_RUNTIME_DIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH','USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES'}
     env={k:v for k,v in os.environ.items() if k in allowed}
     # Online approved launchers may use local Testcontainers; offline workers cannot.
-    if native_docker:
-        local_docker_environment(env)
-    else:
-        if env.get('DOCKER_HOST') and not (env['DOCKER_HOST'].startswith('unix://') or (os.name=='nt' and env['DOCKER_HOST']=='npipe:////./pipe/docker_engine')):
-            raise ValueError('Managed E2E requires a local Docker socket, not a remote Docker host')
-        env.pop('DOCKER_CONTEXT',None)
-        if not allow_docker:
-            for key in tuple(env):
-                if key.startswith('DOCKER_'):env.pop(key,None)
-        if allow_docker and not env.get('DOCKER_HOST') and os.name!='nt':
-            rootless=Path(env.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
-            env['DOCKER_HOST']='unix://'+str(rootless if rootless.is_socket() else Path('/var/run/docker.sock'))
+    if env.get('DOCKER_HOST') and not (env['DOCKER_HOST'].startswith('unix://') or (os.name=='nt' and env['DOCKER_HOST']=='npipe:////./pipe/docker_engine')):
+        raise ValueError('Managed E2E requires a local Docker socket, not a remote Docker host')
+    env.pop('DOCKER_CONTEXT',None)
+    if not allow_docker:
+        for key in tuple(env):
+            if key.startswith('DOCKER_'):env.pop(key,None)
+    if allow_docker and not env.get('DOCKER_HOST') and os.name!='nt':
+        rootless=Path(env.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
+        env['DOCKER_HOST']='unix://'+str(rootless if rootless.is_socket() else Path('/var/run/docker.sock'))
     cache=project_state(root)/'local/backend-dependencies';cache.mkdir(parents=True,exist_ok=True)
     env.update(MAVEN_USER_HOME=str(cache/'maven-user'),CI='true',SPRING_PROFILES_ACTIVE='gaston-e2e',GASTON_E2E='true')
     if jdk:
@@ -245,22 +215,25 @@ def _confirm_endpoint_closed(port, *, timeout=10):
 
 
 def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote=''):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False):
     """Keep app, readiness requests and scenario driver in one boundary."""
     options = dict(startup_timeout=startup_timeout, suite_timeout=suite_timeout,
                    allow_network=allow_network, explicit_developer_approval=explicit_developer_approval,
                    approval_quote=approval_quote)
+    if allow_network and allow_docker:
+        return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
     if allow_network:
         return _run(root, relative_path, browser_check=browser_check, **options)
     import network_isolation
     if browser_check is not None:
         return network_isolation.blocked('Managed browser callback requires a shared isolated browser lifecycle')
     return network_isolation.run_worker('api', root, relative_path, options=options,
-                                        timeout=startup_timeout + suite_timeout + 660)
+                                        timeout=startup_timeout + suite_timeout + 660,
+                                        **({'allow_docker':True} if allow_docker else {}))
 
 
 def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,native_docker=False):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
     if network_allowed and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
@@ -273,14 +246,17 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
         project=(root/relative_path).resolve()
         if not project.is_relative_to(root) or not (project/'pom.xml').is_file():raise ValueError('Choose an existing Maven Spring Boot project')
         main,suite,ready_path,ready_status,driver=descriptor(project)
-        driver_budget=scenario_timeout(project,min(suite_timeout,600)) if driver is not None else suite_timeout
+        driver_budget=scenario_timeout(project,suite_timeout) if driver is not None else suite_timeout
         curl=shutil.which('curl')
         if not curl:raise ValueError('curl is missing')
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
         if not jdk:raise ValueError('Compatible JDK unavailable')
         import offline_postgres
-        env,cache=_env(root,jdk,allow_docker=network_allowed or native_docker,**({'native_docker':True} if native_docker else {}))
+        env,cache=_env(root,jdk,allow_docker=network_allowed)
         offline_postgres.clean_environment(env, database_env)
+        if scoped_docker:
+            import docker_gateway
+            docker_gateway.environment(env,True)
         wrapper=project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
         binary=str(wrapper) if wrapper.is_file() else shutil.which('mvn')
         if not binary:raise ValueError('Maven unavailable')
