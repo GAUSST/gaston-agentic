@@ -852,11 +852,11 @@ def select_database_engine(preferences, *, interactive, lang='en', change=False)
 
 def database_tools(engine):
     if engine == 'postgresql':
-        return ('PostgreSQL client (psql)','psql',None)
+        return ('PostgreSQL client (psql)','psql')
     if engine == 'mysql':
-        return ('MySQL client (mysql)','mysql',None)
+        return ('MySQL client (mysql)','mysql')
     if engine == 'none':
-        return (None,None,None)
+        return (None,None)
     raise ValueError('Unsupported database environment')
 
 
@@ -871,7 +871,7 @@ def backend_test_readiness(root: Path, java: str | None, *, database='postgresql
     runner_ok = bool(command and
                      ((base/command).is_file() and os.access(base/command,os.X_OK)
                       if command.startswith('./') else ok_bin(command)))
-    client_label, client, docker_label = database_tools(database)
+    client_label, client = database_tools(database)
     checks = {'Java >= 17': (installed_java_major() or 0) >= 17,
               'Java test runner': runner_ok, 'curl':ok_bin('curl')}
     if client:
@@ -925,7 +925,7 @@ def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, 
     if java is None or not approved:
         return
     state = backend_test_readiness(root, java, database=database)
-    client_label, client, docker_label = database_tools(database)
+    client_label, client = database_tools(database)
     tools = [('Java >= 17','java'), ('curl','curl')]
     if client:
         tools.append((client_label,client))
@@ -1379,22 +1379,16 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
              optional=not backend_approved)
 
     if java is not None and database == 'postgresql':
-        smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
-            interactive=interactive and (backend_approved or all(backend_before.values())),
-            lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable PostgreSQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
-        if smoke_ok:
-            ui.note(smoke_detail,indent=6)
-        # A development database is optional and independent of automated tests.
-        # Do not provision it in non-interactive setup or modify app config.
-        from development_db import probe, provision
-        if interactive and smoke_ok:
-            existing=probe(root)
-            if existing.get('status')=='ready':
-                db=existing
-            else:
-                db={'status':'not_configured'}
-                if yesno(tr(lang,'Prepare a persistent local PostgreSQL development database (separate from tests)?','Préparer une base PostgreSQL locale persistante de développement (séparée des tests) ?'),default=True,interactive=True,lang=lang):
+        # Optional development infrastructure is independent of test readiness.
+        # Do not probe or start a container on the ordinary setup path.
+        if interactive and yesno(tr(lang,'Prepare a persistent local PostgreSQL development database (separate from tests)?','Préparer une base PostgreSQL locale persistante de développement (séparée des tests) ?'),default=False,interactive=True,lang=lang):
+            from development_db import probe, provision
+            db=probe(root)
+            if db.get('status')!='ready':
+                smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
+                    interactive=True,lang=lang,progress=progress,save_progress=save_progress)
+                mark('Disposable PostgreSQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
+                if smoke_ok:
                     db=provision(root,host_setup.local_docker())
             mark('Persistent development PostgreSQL',db.get('status')=='ready',db.get('reason','Optional development database not configured'),optional=True)
             if db.get('status')=='ready':
@@ -1406,20 +1400,18 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         mark('pgAdmin (optional desktop GUI)',gui=='ready',gui,optional=True)
 
     elif java is not None and database == 'mysql':
-        smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
-            interactive=interactive and (backend_approved or all(backend_before.values())),
-            lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable MySQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
-        if smoke_ok:
-            ui.note(smoke_detail,indent=6)
-        if interactive and smoke_ok:
+        if interactive and yesno(tr(lang,
+                'Prepare a persistent local MySQL development database (separate from tests)?',
+                'Préparer une base MySQL locale persistante de développement (séparée des tests) ?'),
+                default=False,interactive=True,lang=lang):
             import development_mysql as mysql
             db=mysql.probe(root)
-            if db.get('status')!='ready' and yesno(tr(lang,
-                    'Prepare a persistent local MySQL development database (separate from tests)?',
-                    'Préparer une base MySQL locale persistante de développement (séparée des tests) ?'),
-                    default=True,interactive=True,lang=lang):
-                db=mysql.provision(root,host_setup.local_docker())
+            if db.get('status')!='ready':
+                smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
+                    interactive=True,lang=lang,progress=progress,save_progress=save_progress)
+                mark('Disposable MySQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
+                if smoke_ok:
+                    db=mysql.provision(root,host_setup.local_docker())
             mark('Persistent development MySQL',db.get('status')=='ready',
                  db.get('reason','Optional development database not configured'),optional=True)
             if db.get('status')=='ready':
