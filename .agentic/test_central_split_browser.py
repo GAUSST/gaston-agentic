@@ -20,42 +20,33 @@ class SplitBrowserTests(unittest.TestCase):
         (self.front/'playwright.config.ts').write_text('export default { webServer: { command: "npm run dev", url: process.env.PLAYWRIGHT_BASE_URL } };')
         self.back=self.root/'backend';self.back.mkdir();(self.back/'gaston-e2e.json').write_text('{}')
         (self.front/'gaston-web-e2e.json').write_text(json.dumps({'backend_project':'backend','frontend':'playwright_webServer'}))
-    def test_scoped_docker_gateway_is_forwarded_only_when_requested(self):
+    def test_offline_browser_never_forwards_host_docker(self):
         with patch.dict(os.environ, {'DOCKER_HOST':'unix:///var/run/docker.sock',
                                      'DOCKER_CONTEXT':'host-context'}, clear=False):
-            ordinary=web._environment()
-            self.assertNotIn('DOCKER_HOST',ordinary)
-            self.assertNotIn('DOCKER_CONTEXT',ordinary)
-            scoped=web._environment(allow_docker=True)
-            self.assertEqual(scoped['DOCKER_HOST'],'tcp://127.0.0.2:2375')
-            self.assertNotEqual(scoped['DOCKER_HOST'],'unix:///var/run/docker.sock')
-            self.assertNotIn('DOCKER_CONTEXT',scoped)
+            env=web._environment()
+            self.assertNotIn('DOCKER_HOST',env)
+            self.assertNotIn('DOCKER_CONTEXT',env)
+            with self.assertRaises(ValueError):web._environment(allow_docker=True)
 
-    def test_run_browser_forwards_only_the_scoped_docker_gateway(self):
-        calls=[]
-        def execute(argv, **kwargs):
-            calls.append((argv,kwargs))
-            return {'exit_code':0}
-        def launcher(root, project, *, browser_check):
-            return {'status':browser_check('http://127.0.0.1:18080')['status'],
-                    'process_cleanup':'complete'}
-        with patch.dict(os.environ, {'DOCKER_HOST':'unix:///var/run/docker.sock'}, clear=False), \
-             patch.object(web.shutil,'which',return_value='node'), \
-             patch.object(managed_backend,'run',side_effect=launcher):
-            result=web.run_browser(self.root,'admin',execute=execute,allow_docker=True)
-        self.assertEqual(result['status'],'pass',result)
-        self.assertEqual(calls[0][1]['env']['DOCKER_HOST'],'tcp://127.0.0.2:2375')
+    def test_offline_project_launcher_request_is_blocked_without_fallback(self):
+        with patch.object(vm,'ROOT',self.root),patch('network_isolation.run_worker') as worker, \
+             patch.object(vm,'_run_native_browser') as native:
+            result=vm.run_project_web_tests('admin',allow_docker=True)
+            self.assertEqual(result['status'],'blocked',result)
+            worker.assert_not_called()
+            native.assert_not_called()
 
-    def test_verification_tool_schemas_expose_timeout_and_scoped_docker(self):
+    def test_verification_schema_contains_no_gateway_contract(self):
         tools={tool['name']:tool for tool in vm.TOOLS}
+        self.assertNotIn('request_docker_approval',tools)
         for name in ('run_project_web_tests','run_task_acceptance_check','run_backend_tests'):
             with self.subTest(tool=name):
-                schema=tools[name]['inputSchema']
-                self.assertIn('timeout_seconds',schema['properties'])
-                self.assertEqual(schema['properties']['timeout_seconds']['maximum'],
-                                 1200 if name=='run_backend_tests' else 3600)
-                self.assertIn('default 600',tools[name]['description'])
-                self.assertIn('allow_docker',schema['properties'])
+                schema=tools[name]['inputSchema']['properties']
+                self.assertEqual(schema['timeout_seconds']['maximum'],1200 if name=='run_backend_tests' else 3600)
+                self.assertNotIn('docker_fixture_contract',schema)
+                self.assertNotIn('docker_approval_quote',schema)
+        self.assertNotIn('allow_docker',tools['run_backend_tests']['inputSchema']['properties'])
+        self.assertNotIn('allow_docker',tools['run_task_acceptance_check_offline']['inputSchema']['properties'])
 
     def test_long_browser_budget_reaches_executor_and_is_bounded(self):
         calls=[]

@@ -852,9 +852,9 @@ def select_database_engine(preferences, *, interactive, lang='en', change=False)
 
 def database_tools(engine):
     if engine == 'postgresql':
-        return ('PostgreSQL client (psql)','psql','Docker engine (disposable PostgreSQL prerequisite)')
+        return ('PostgreSQL client (psql)','psql',None)
     if engine == 'mysql':
-        return ('MySQL client (mysql)','mysql','Docker engine (disposable MySQL prerequisite)')
+        return ('MySQL client (mysql)','mysql',None)
     if engine == 'none':
         return (None,None,None)
     raise ValueError('Unsupported database environment')
@@ -877,7 +877,6 @@ def backend_test_readiness(root: Path, java: str | None, *, database='postgresql
     if client:
         ready = host_setup.psql_ready if database == 'postgresql' else host_setup.mysql_ready
         checks[client_label] = ok_bin(client) and ready()
-        checks[docker_label] = bool(host_setup.daemon_id(host_setup.local_docker())) if ok_bin('docker') else False
     return checks
 
 
@@ -938,19 +937,7 @@ def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, 
             if (base/'pom.xml').exists(): missing.append('maven')
             elif any((base/n).exists() for n in ('build.gradle','build.gradle.kts')):
                 missing.append('gradle')
-    if docker_label and not state.get(docker_label):
-        if not ok_bin('docker'):
-            missing.append('docker')
-        else:
-            print(tr(lang, '    Docker CLI exists but the local engine is not accessible. Start Docker or resolve socket permissions, then rerun init. No automatic privilege changes.',
-                '    Le CLI Docker existe mais le moteur local est inaccessible. Démarrez Docker ou corrigez les permissions, puis relancez init. Aucun changement de privilèges automatique.'))
     host_setup.install(missing, interactive=True, ask=yesno, lang=lang)
-    if 'docker' in missing:
-        host_setup.offer_mac_docker_install(interactive=True,ask=yesno,lang=lang)
-    if docker_label and not host_setup.daemon_id(host_setup.local_docker()):
-        host_setup.offer_docker_start(interactive=True,ask=yesno,lang=lang)
-        if not host_setup.daemon_id(host_setup.local_docker()):
-            print('    '+host_setup.manual_guidance(['docker']))
 
 
 def postgres_setup_check(*, interactive, lang, progress, save_progress):
@@ -1395,7 +1382,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable PostgreSQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
+        mark('Disposable PostgreSQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
         if smoke_ok:
             ui.note(smoke_detail,indent=6)
         # A development database is optional and independent of automated tests.
@@ -1422,7 +1409,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable MySQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
+        mark('Disposable MySQL smoke test (optional)',smoke_ok,smoke_detail,optional=True)
         if smoke_ok:
             ui.note(smoke_detail,indent=6)
         if interactive and smoke_ok:
