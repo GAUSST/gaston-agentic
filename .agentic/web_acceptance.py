@@ -139,7 +139,8 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
         if allow_docker:
             import docker_gateway
-            hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser')
+            try:hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser')
+            except docker_gateway.GatewayError as exc:raise ValueError(str(exc)) from exc
             if hosted and hosted['backend_port'] is not None:
                 if not backend or container_backend is None:
                     raise ValueError('Hosted compatibility requires the ready private managed backend relay')

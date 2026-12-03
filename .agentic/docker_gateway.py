@@ -140,7 +140,7 @@ def _default_endpoint_ipam(value):
             and value.get('LinkLocalIPs') in (None, []))
 
 
-def _default_networking(value):
+def _default_networking(value, *, names=('default','bridge')):
     """Accept only an unconfigured built-in bridge endpoint, then discard it."""
     if value is None or value == {}:
         return True
@@ -152,7 +152,7 @@ def _default_networking(value):
     if not isinstance(endpoints, dict) or len(endpoints) != 1:
         return False
     name, settings = next(iter(endpoints.items()))
-    if name not in ('default', 'bridge') or not isinstance(settings, dict):
+    if name not in names or not isinstance(settings, dict):
         return False
     strings = {'MacAddress', 'NetworkID', 'EndpointID', 'Gateway',
                'IPAddress', 'IPv6Gateway', 'GlobalIPv6Address'}
@@ -692,7 +692,9 @@ class Broker:
             raise Denied('Legacy hosted compatibility requires an owned private relay and no custom host/port options')
         if spec['backend_port'] is not None and not (self.directory/'relay/backend.sock').is_socket():
             raise Denied('Legacy hosted backend requires a ready managed backend relay')
-        return {**data,'HostConfig':{**hc,'NetworkMode':'bridge'}},True
+        if not _default_networking(data.get('NetworkingConfig'),names=('default','bridge','host')):
+            raise Denied('Custom legacy hosted network configuration is forbidden')
+        return {**data,'NetworkingConfig':{},'HostConfig':{**hc,'NetworkMode':'bridge'}},True
 
     def create(self,data):
         with self.lock:
@@ -750,7 +752,8 @@ class Broker:
                     raise GatewayError('Legacy hosted relay lost its isolated network')
             elif len(networks)!=1 or next(iter(networks.values())).get('NetworkID')!=self.network_id:
                 raise GatewayError('Disposable container not attached to required private network')
-        maps={key:[{'HostIp':HOST,'HostPort':str(port)}] for key,port in self.containers[cid].items()}
+        maps={key:[{'HostIp':'127.0.0.1' if port in self.hosted_ports else HOST,
+                    'HostPort':str(self.hosted_ports.get(port,port))}] for key,port in self.containers[cid].items()}
         ns['Ports']=maps;data.setdefault('HostConfig',{})['PortBindings']=maps
         return data
     def target(self,virtual):
@@ -834,8 +837,8 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         path=unquote(re.sub(r'^/v[0-9]+\.[0-9]+(?=/)','',url.path))
         if path=='/__gaston_ports' and method=='GET':
             with b.lock:return self.reply(200,sorted(b.port_map))
-        if path=='/__gaston_hosted_ports' and method=='GET':
-            with b.lock:return self.reply(200,b.hosted_ports)
+        if path=='/__gaston_port_contract' and method=='GET':
+            with b.lock:return self.reply(200,{'ports':sorted(b.port_map),'hosted':b.hosted_ports})
         if path=='/__gaston_ready' and method=='POST':
             values=self.input()
             if not isinstance(values,list) or any(type(x) is not int or x not in b.port_map for x in values):
@@ -1045,12 +1048,12 @@ def relay(directory):
     server=background(TCPServer((HOST,API_PORT),API));listeners={}
     try:
         while True:
-            status,_,raw=control('GET','/__gaston_ports')
+            status,_,raw=control('GET','/__gaston_port_contract')
             if status!=200:raise GatewayError('Docker relay control failed')
-            ports=parsed(raw)
-            status,_,raw=control('GET','/__gaston_hosted_ports')
-            if status!=200:raise GatewayError('Hosted relay control failed')
-            hosted=parsed(raw)
+            contract=parsed(raw)
+            if not isinstance(contract,dict) or set(contract)!={'ports','hosted'}:
+                raise GatewayError('Invalid scoped port contract')
+            ports,hosted=contract['ports'],contract['hosted']
             if not isinstance(hosted,dict) or len(hosted)>1:
                 raise GatewayError('Invalid hosted relay mapping')
             for port in ports:
