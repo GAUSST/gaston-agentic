@@ -385,6 +385,46 @@ class GatewayPolicyTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Docker hosted CI fixture')
 class RealDockerTests(unittest.TestCase):
+    def test_native_hosted_browser_uses_project_owned_launcher_without_descriptor(self):
+        import secrets,shlex,shutil
+        import web_acceptance
+        modules=os.environ.get('GASTON_LIVE_WEB_MODULES')
+        if not modules:self.skipTest('Live browser modules are not installed')
+        docker=shutil.which('docker')
+        self.assertIsNotNone(docker)
+        with tempfile.TemporaryDirectory(prefix='gaston-native-web-') as tmp:
+            root=Path(tmp).resolve();app=root/'admin';app.mkdir()
+            (app/'node_modules').symlink_to(Path(modules).resolve(),target_is_directory=True)
+            (app/'package.json').write_text('{"dependencies":{"react":"1"}}')
+            (app/'e2e').mkdir()
+            fixture=app/'fixture';fixture.mkdir()
+            (fixture/'index.html').write_text('<h1>Native hosted fixture</h1>')
+            name='gaston-test-native-'+secrets.token_hex(8)
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+            url=f'http://127.0.0.1:{port}'
+            command=shlex.join([docker,'run','--rm','--pull=never','--name',name,'--network','host',
+                '--mount',f'type=bind,source={fixture},target=/fixture,readonly',dg.RELAY_IMAGE,
+                'python','-m','http.server',str(port),'--bind','127.0.0.1','--directory','/fixture'])
+            (app/'playwright.config.ts').write_text('export default '+json.dumps({
+                'testDir':'./e2e','workers':1,'webServer':{'command':command,'url':url,'reuseExistingServer':False}})+';')
+            (app/'e2e/native.spec.ts').write_text(
+                "import {test,expect} from '@playwright/test';\n"
+                "test('native hosted application', async ({page}) => {\n"
+                "  await page.goto("+json.dumps(url)+");\n"
+                "  await page.setViewportSize({width:390,height:844});\n"
+                "  await expect(page.getByRole('heading',{name:'Native hosted fixture'})).toBeVisible();\n"
+                "});\n")
+            try:
+                result=web_acceptance.run_browser(root,'admin',execute=web_acceptance.execute_owned,
+                    native_host=True,allow_docker=True,timeout_seconds=90)
+                self.assertEqual(result['status'],'pass',result)
+                self.assertEqual(result['lifecycle'],'playwright_webServer')
+                self.assertFalse((app/dg.FIXTURE_DESCRIPTOR).exists())
+            finally:
+                # The CI fixture owns this unique container only.
+                subprocess.run([docker,'rm','-f',name],capture_output=True,timeout=30)
+
     def test_container_hosted_webserver_and_responsive_browser_without_host_network(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         with tempfile.TemporaryDirectory(prefix='Gaston hosted ') as tmp, socket.socket() as host:
