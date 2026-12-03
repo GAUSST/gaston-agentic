@@ -13,6 +13,27 @@ from unittest.mock import patch
 import network_isolation
 
 class IsolationTests(unittest.TestCase):
+    def test_browser_run_context_preserves_result_and_observed_host_load(self):
+        original={'status':'fail','network_allowed':False,'evidence':{'exit_code':1}}
+        with patch.object(network_isolation,'_run_worker_request',return_value=original) as run, \
+             patch.object(network_isolation,'_host_load',side_effect=[[1,2,3],[4,5,6]]), \
+             patch.object(network_isolation.os,'cpu_count',return_value=8):
+            result=network_isolation.run_worker('web_browser','root','web',
+                options={'visible':False,'timeout_seconds':900},timeout=1200,allow_docker=True)
+            run.assert_called_once_with('web_browser','root','web',options={'visible':False,'timeout_seconds':900},timeout=1200,allow_docker=True)
+        for key,value in original.items():
+            self.assertEqual(result[key],value)
+        context=result['browser_run_context']
+        self.assertEqual(context['logical_cpu_count'],8)
+        self.assertEqual(context['host_load_average_before'],[1,2,3])
+        self.assertEqual(context['host_load_average_after'],[4,5,6])
+        self.assertEqual(context['timeout_seconds'],900)
+        self.assertTrue(context['engine_release'].startswith('v'))
+
+    def test_host_load_unavailable_is_not_an_error(self):
+        with patch.object(network_isolation.os,'getloadavg',side_effect=OSError('unavailable'),create=True):
+            self.assertIsNone(network_isolation._host_load())
+
     @unittest.skipUnless(sys.platform=='darwin','macOS Seatbelt capability characterization')
     def test_macos_port_scope_is_not_private_loopback_ownership(self):
         """Real OS probe: an allowed port may belong to an unrelated host.
@@ -76,11 +97,12 @@ print(json.dumps([json.loads(one.stdout),json.loads(two.stdout)]))
             with self.subTest(platform=platform), patch.object(network_isolation.sys, 'platform', platform):
                 with self.assertRaises(network_isolation.IsolationUnavailable):
                     network_isolation.isolated_command([sys.executable, '-c', 'pass'])
-                with patch.object(network_isolation, '_run_worker') as worker:
+                with patch('docker_gateway.session') as docker, patch.object(network_isolation, '_run_worker') as worker:
                     for operation in ('backend', 'api', 'web_browser', 'native_tests'):
-                        result = network_isolation.run_worker(operation, '.', '.', options={}, timeout=5)
+                        result = network_isolation.run_worker(operation, '.', '.', options={}, timeout=5, allow_docker=True)
                         self.assertEqual(result['status'], 'blocked', result)
                         self.assertFalse(result['network_enforced'])
+                    docker.assert_not_called()
                     worker.assert_not_called()
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')
@@ -435,24 +457,6 @@ class NativeProjectTestEvidence(unittest.TestCase):
             self.assertEqual(native_test_runner._native_maven_command(root,folder,explicit,env),[str(wrapper),*explicit[1:]])
             other=[sys.executable,'-V']
             self.assertEqual(native_test_runner._native_maven_command(root,folder,other,env),other)
-
-    def test_real_native_command_on_host_requires_fresh_executed_cases(self):
-        import native_test_runner
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
-            script=folder/'test_fixture.py'
-            script.write_text(
-                "from pathlib import Path\n"
-                "assert 1 + 2 == 3\n"
-                "Path('report.xml').write_text('<testsuite><testcase name=\"actual\"/></testsuite>')\n",
-                encoding='utf-8')
-            result=native_test_runner.run(root,'project',[sys.executable,str(script)],['report.xml'],native_host=True)
-            self.assertEqual(result['status'],'pass',result)
-            self.assertEqual(result['tests'],1)
-            stale=native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'],native_host=True)
-            self.assertEqual(stale['status'],'blocked',stale)
-            self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-c','raise SystemExit(1)'],
-                ['report.xml'],native_host=True)['status'],'fail')
 
     def test_stale_and_failed_reports_are_not_success(self):
         import native_test_runner

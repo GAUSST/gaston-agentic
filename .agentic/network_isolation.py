@@ -19,6 +19,7 @@ import errno
 import json
 import tempfile
 import stat
+import time
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -231,6 +232,31 @@ def _enter(ip, setpriv, argv):
     _mount_private_socket_space(request.get('root', str(Path.cwd())),
                                 request.get('workspace_stage'),
                                 request.get('host_socket_paths', []))
+    directory = request.get('docker_directory')
+    if directory:
+        helper = subprocess.Popen([*drop, sys.executable, '-I',
+            str(Path(__file__).with_name('docker_gateway.py')), '--relay', directory],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        deadline = __import__('time').monotonic()+10
+        while __import__('time').monotonic()<deadline and helper.poll() is None:
+            try:
+                with socket.create_connection(('127.0.0.2',2375),timeout=.2):break
+            except OSError:__import__('time').sleep(.05)
+        else:raise IsolationUnavailable('Scoped Docker relay did not start')
+        proxy_path='/var/run/docker.sock'
+        proxy=subprocess.Popen([*drop,sys.executable,'-I',
+            str(Path(__file__).with_name('docker_gateway.py')),'--unix-proxy',proxy_path],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        deadline=__import__('time').monotonic()+10
+        while __import__('time').monotonic()<deadline and proxy.poll() is None:
+            if Path(proxy_path).is_socket():
+                try:
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        probe.connect(proxy_path)
+                    break
+                except OSError:pass
+            __import__('time').sleep(.05)
+        else:raise IsolationUnavailable('Scoped Docker Unix socket proxy did not start')
     _restrict_sockets()
     os.execv(setpriv, [*drop, *argv])
 
@@ -243,7 +269,35 @@ def blocked(reason, *, unknown=False):
             'network_scope': 'No verified isolated execution'}
 
 
-def run_worker(operation, root, relative_path, *, options, timeout):
+def _host_load():
+    """Best-effort host load, not proof of the cause of a test failure."""
+    try:
+        return [round(value, 2) for value in os.getloadavg()]
+    except (AttributeError, OSError):
+        return None
+
+
+def run_worker(operation, root, relative_path, *, options, timeout, allow_docker=False):
+    if operation != 'web_browser':
+        return _run_worker_request(operation, root, relative_path, options=options, timeout=timeout, allow_docker=allow_docker)
+    started=time.monotonic()
+    before=_host_load()
+    result=_run_worker_request(operation, root, relative_path, options=options, timeout=timeout, allow_docker=allow_docker)
+    try:
+        version=json.loads((Path(__file__).resolve().parent/'manifest.json').read_text(encoding='utf-8')).get('release')
+    except (OSError, ValueError, AttributeError):
+        version=None
+    return {**result,'browser_run_context':{
+        'engine_release':version,'logical_cpu_count':os.cpu_count(),
+        'host_load_average_before':before,'host_load_average_after':_host_load(),
+        'elapsed_seconds':round(time.monotonic()-started,3),
+        'visible':options.get('visible',False),'timeout_seconds':options.get('timeout_seconds',600),
+        'test_filter':options.get('test_filter'),'browser_project':options.get('browser_project'),
+        'note':'Host load samples include unrelated processes and do not establish failure causation.'
+    }}
+
+
+def _run_worker_request(operation, root, relative_path, *, options, timeout, allow_docker=False):
     """Execute a complete engine-owned verification inside one namespace.
 
     All app/readiness/API processes share its private loopback. An isolated
@@ -251,7 +305,8 @@ def run_worker(operation, root, relative_path, *, options, timeout):
     """
     if operation not in ('backend', 'api', 'web_browser', 'native_tests'):
         return blocked('Unsupported isolation operation')
-    # Do not inspect fixture state on a platform without verified isolation.
+    # Do not inspect fixture state or contact Docker on a platform
+    # without a verified native isolation backend.
     if sys.platform != 'linux':
         return blocked('Native network isolation is not implemented on this OS; no unrestricted retry')
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -262,6 +317,43 @@ def run_worker(operation, root, relative_path, *, options, timeout):
         return {**blocked('Invalid PostgreSQL fixture or project descriptor: '+str(exc)),
                 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
     root = Path(root).resolve()
+    invocation=options.get('docker_fixture_contract')
+    if invocation is not None and (operation!='web_browser' or not allow_docker):
+        return blocked('Invocation Docker fixture contracts require scoped browser Docker')
+    if allow_docker:
+        import docker_gateway
+        if database:
+            return {**blocked('Choose either the native PostgreSQL descriptor or scoped Docker for this check'),
+                    'reason_code':'DOCKER_FIXTURE_CONFLICT'}
+        if operation=='backend' and options.get('goal')=='test-compile':
+            return blocked('Compile-only checks do not require Docker')
+        try:
+            declaration={'invocation':invocation} if invocation is not None else {}
+            fixtures=docker_gateway.requested_fixtures(root,relative_path,operation,**declaration)
+            hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation,**declaration)
+            local = _local_runtime_directory(root)
+            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {}),
+                                        **({'hosted_compatibility':hosted} if hosted else {})) as broker:
+                result = _run_worker(operation, root, relative_path, options, timeout, None, None,
+                                     docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
+                images=sorted(broker.image_ids)
+                with broker.lock:
+                    issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
+                            for code in sorted(broker.contract_issues)]
+                    hosted_used=broker.hosted_container is not None
+            return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
+                    'docker_images':images,'docker_cleanup':'complete',
+                    'docker_fixture_count':len(fixtures),
+                    **({'docker_fixture_contract_source':'invocation'} if invocation is not None else {}),
+                    **({'docker_hosted_compatibility_used':True,
+                        'docker_hosted_web_port':hosted['web_port']} if hosted_used and hosted else {}),
+                    **({'docker_contract_denials':issues,
+                        'docker_contract_note':'Observed rejected container-create requests; not proof of the cause of every test failure.'}
+                       if issues else {})}
+        except (docker_gateway.GatewayError,OSError,ValueError) as exc:
+            return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
+                    'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
+                    'docker_cleanup':'unconfirmed'}
     try:
         if database:
             local = _local_runtime_directory(root)
@@ -292,7 +384,7 @@ def _no_directory():
     return nullcontext(None)
 
 
-def _run_worker(operation, root, relative_path, options, timeout, database, directory):
+def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):
     root = Path(root).resolve()
     from contextlib import ExitStack
     import isolated_display
@@ -304,9 +396,15 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             if operation=='web_browser' and options.get('visible') is True:
                 display_spec,viewer=stack.enter_context(isolated_display.host_viewer())
             host_sockets = _host_socket_paths()
+            if docker_directory:
+                broker_root = Path(docker_directory).resolve()
+                private_proxy_paths = {Path('/run/docker.sock'), Path('/var/run/docker.sock')}
+                host_sockets = [p for p in host_sockets
+                                if not Path(p).is_relative_to(broker_root)
+                                and Path(p) not in private_proxy_paths]
             payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
                                   'database': database, 'database_directory': directory,
-                                  'workspace_stage': workspace_stage,
+                                  'docker_directory': docker_directory, 'docker_backend_host': docker_backend_host, 'workspace_stage': workspace_stage,
                                   'host_socket_paths': host_sockets, 'display_spec':display_spec})
             argv = isolated_command([sys.executable, '-I', str(Path(__file__).resolve()),
                                      '--worker', operation, payload], preserve_uid=database is not None)
@@ -345,9 +443,12 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
         record.update(status='blocked',reason_code='VISIBLE_DISPLAY_UNAVAILABLE',
                       reason='Host display viewer closed before verification completed')
     scope = ('Linux private network/PID/mount namespaces; worker-local Unix IPC; host pathname sockets masked; '
+             'scoped cached Docker fixtures on an internal isolated bridge; no host Docker socket or image pulls; '
+             'not a filesystem sandbox') if docker_directory else (
+             'Linux private network/PID/mount namespaces; worker-local Unix IPC; host pathname sockets masked; '
              'abstract sockets isolated by network namespace; loopback only; not a filesystem sandbox')
     return {**record, 'network_allowed': False, 'network_policy': 'offline',
-            'network_enforced': True, 'docker_allowed':False,
+            'network_enforced': True, 'docker_allowed':bool(docker_directory),
             'network_scope':scope}
 
 
@@ -387,6 +488,9 @@ def _worker(operation, payload):
                 display,display_evidence=stack.enter_context(isolated_display.capture(request['display_spec']))
             database_env,evidence=stack.enter_context(offline_postgres.fixture(database, request.get('database_directory')))
             result = _execute_worker(operation, root, project, options, database_env,
+                                     allow_docker=bool(request.get('docker_directory')),
+                                     docker_directory=request.get('docker_directory'),
+                                     docker_backend_host=request.get('docker_backend_host'),
                                      **({'isolated_display_name':display} if display else {}))
         if evidence is not None:
             result['database_fixture'] = evidence
@@ -401,16 +505,16 @@ def _worker(operation, payload):
     print(json.dumps(result, ensure_ascii=True))
 
 
-def _execute_worker(operation, root, project, options, database_env, *, isolated_display_name=None):
+def _execute_worker(operation, root, project, options, database_env, *, allow_docker=False, docker_directory=None, docker_backend_host=None, isolated_display_name=None):
     if operation == 'backend':
         import backend_runner
-        result = backend_runner._run(root, project, **options, database_env=database_env)
+        result = backend_runner._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'api':
         import managed_backend
-        result = managed_backend._run(root, project, **options, database_env=database_env)
+        result = managed_backend._run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'native_tests':
         import native_test_runner
-        result = native_test_runner.run(root, project, **options, database_env=database_env)
+        result = native_test_runner.run(root, project, **options, database_env=database_env, scoped_docker=allow_docker)
     elif operation == 'web_browser':
         import managed_backend
         import web_acceptance
@@ -425,9 +529,14 @@ def _execute_worker(operation, root, project, options, database_env, *, isolated
                     result.pop('log_path', None)
             return result
         def managed_run(*args, **kwargs):
-            return managed_backend._run(*args, **kwargs, database_env=database_env)
+            return managed_backend._run(*args, **kwargs, database_env=database_env, scoped_docker=allow_docker)
+        container_backend=None
+        if allow_docker and docker_directory and docker_backend_host:
+            import docker_gateway
+            container_backend=lambda url: docker_gateway.reverse_backend(docker_directory,docker_backend_host,url)
         result = web_acceptance.run_browser(root, project, execute=execute,
-                                            managed_run=managed_run,
+                                            managed_run=managed_run, allow_docker=allow_docker,
+                                            **({'container_backend':container_backend} if container_backend else {}),
                                             **({'isolated_display_name':isolated_display_name} if isolated_display_name else {}), **options)
     else:
         raise IsolationUnavailable('Unsupported worker operation')

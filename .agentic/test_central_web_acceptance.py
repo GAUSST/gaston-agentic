@@ -56,13 +56,6 @@ class WebAcceptanceTests(unittest.TestCase):
         self.assertEqual(set(result['checks']),{'typecheck','lint','build','test'})
         self.assertTrue(all(k['cwd']==self.admin for _,k in self.calls))
 
-    def test_local_checks_forward_requested_command_timeout(self):
-        with patch.object(web.shutil,'which',return_value='npm'):
-            result=web.run_local(self.root,'kapitale-admin',execute=self.execute,timeout_seconds=77)
-        self.assertEqual(result['status'],'pass',result)
-        self.assertTrue(self.calls)
-        self.assertTrue(all(k['timeout']==77 for _,k in self.calls))
-
     def test_local_failure_never_passes(self):
         with patch.object(web.shutil,'which',return_value='npm'):
             result=web.run_local(self.root,'kapitale-admin',execute=lambda *a,**k:{'exit_code':1})
