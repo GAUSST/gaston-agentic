@@ -59,6 +59,18 @@ def scenario_timeout(project, default=240):
         raise ValueError('scenario_driver_timeout_seconds must be an integer from 1 to 600')
     return value
 
+def local_docker_environment(env):
+    """Forward only a local Docker endpoint for an approved host run."""
+    endpoint=os.environ.get('DOCKER_HOST')
+    if endpoint:
+        if not (endpoint.startswith('unix://') or (os.name=='nt' and endpoint=='npipe:////./pipe/docker_engine')):
+            raise ValueError('Native E2E requires a local Docker endpoint, not a remote Docker host')
+        env['DOCKER_HOST']=endpoint
+    # Use the user's ordinary Docker client defaults when no endpoint is set.
+    # No remote context or Docker TLS credentials are forwarded.
+    return env
+
+
 def _env(root,jdk,*,allow_docker=True):
     # Keep only ordinary process/build/Docker settings. No inherited app,
     # database, provider, auth tokens or production environment variables.
@@ -233,7 +245,7 @@ def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeo
 
 
 def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeout=240,browser_check=None,
-        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False):
+        allow_network=False,explicit_developer_approval=False,approval_quote='',database_env=None,scoped_docker=False,native_docker=False):
     root=Path(root).resolve()
     network_allowed=bool(allow_network)
     if network_allowed and (explicit_developer_approval is not True or not isinstance(approval_quote,str) or not approval_quote.strip()):
@@ -252,7 +264,11 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
         if not jdk:raise ValueError('Compatible JDK unavailable')
         import offline_postgres
-        env,cache=_env(root,jdk,allow_docker=network_allowed)
+        if native_docker and scoped_docker:
+            raise ValueError('Native Docker and scoped Docker are mutually exclusive')
+        env,cache=_env(root,jdk,allow_docker=network_allowed or native_docker)
+        if native_docker:
+            local_docker_environment(env)
         offline_postgres.clean_environment(env, database_env)
         if scoped_docker:
             import docker_gateway
