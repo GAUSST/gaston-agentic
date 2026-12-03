@@ -141,7 +141,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             if type(container_backend_enabled) is not bool:
                 raise ValueError('container_backend must be a boolean')
             if container_backend_enabled and (not backend or not allow_docker or container_backend is None):
-                raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
+                raise ValueError('Container backend URL requires a managed backend and the selected Docker lifecycle')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
         if docker_fixture_contract is not None and (not allow_docker or native_host):
@@ -207,6 +207,10 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         except ValueError as exc:
             return {'status':'blocked','project':project,'reason':str(exc)}
         return {**run(external_url),'lifecycle':'external_loopback'}
+    if native_host:
+        # The reviewed existing config may own an independently started local
+        # test service. Do not invent a Gaston-specific startup descriptor.
+        return {**run(),'lifecycle':'project_playwright_config'}
     return {'status':'blocked','project':project,
             'reason':'No isolated startup contract: configure Playwright webServer or gaston-web-e2e.json with backend_project. Do not restart Lead or export variables to repair this.'}
 
