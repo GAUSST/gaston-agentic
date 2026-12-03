@@ -96,7 +96,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'run_web_smoke','description':'Run an isolated temporary Playwright counter test; default headless. Set visible=true to show a dedicated browser window for observation on a graphical desktop; clean up temporary fixtures.',
      'inputSchema':{'type':'object','properties':{'visible':{'type':'boolean','description':'Show a dedicated isolated Chromium window for visual debugging (default false). Requires a desktop display.'}},'additionalProperties':False}},
-     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using native webServer or an isolated project-owned backend launcher. Optional scoped Docker uses only the isolated cached-image gateway; it never exposes the host Docker socket or host network. Hosted launch scripts must use reviewed read-only files/folders in gaston-docker-fixtures.json. An explicit hosted_compatibility contract can translate one matching legacy host-mode request into the disposable private relay namespace with fixed loopback TCP ports; otherwise use scoped virtual ports/private managed-backend relay. Actual host networking is never exposed. Observed Docker contract denials are reported separately from test outcomes. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
+     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using native webServer or an isolated project-owned backend launcher. Optional scoped Docker uses only the isolated cached-image gateway; it never exposes the host Docker socket or host network. For hosted launch scripts, inspect the existing launcher and pass its reviewed read-only fixture and legacy hosted contract in docker_fixture_contract, or reuse an existing gaston-docker-fixtures.json. No application file changes are required for an invocation contract. An explicit hosted_compatibility contract can translate one matching legacy host-mode request into the disposable private relay namespace with fixed loopback TCP ports; otherwise use scoped virtual ports/private managed-backend relay. Actual host networking is never exposed. Observed Docker contract denials are reported separately from test outcomes. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
       'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Web project relative path; required if multiple valid web apps exist'},'visible':{'type':'boolean','description':'Run actual project specs in a headed browser for visual review; default false'},'allow_docker':{'type':'boolean','description':'Use cached local images through Gaston’s scoped isolated Docker gateway'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'test_filter':{'type':'string','description':'Optional Playwright test filter'},'browser_project':{'type':'string','description':'Optional exact Playwright project name'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Overall Playwright timeout in seconds (default 600; maximum 3600)'}},'additionalProperties':False}},
     {'name':'start_existing_emulator','description':'Start an already installed Android AVD (not a physical device). Does not install system packages.',
      'inputSchema':{'type':'object','properties':{'name':{'type':'string','description':'Exact name returned by environment_status. Optional when just one AVD exists.'}},'additionalProperties':False}},
@@ -198,6 +198,8 @@ for _tool in TOOLS:
         _tool['inputSchema']['properties'].update(
             allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
             docker_approval_quote={'type':'string','description':'Legacy compatibility field; omit for ordinary isolated Docker runs by an enrolled Lead'})
+    if _tool['name'] in ('run_project_web_tests','run_task_acceptance_check'):
+        _tool['inputSchema']['properties']['docker_fixture_contract']={'type':'object','description':'Optional reviewed fixture contract for this scoped browser invocation; same folders/files/hosted_compatibility structure as gaston-docker-fixtures.json. Inspect the existing launcher; do not guess values or expose secrets. No project file is created.'}
     if _tool['name']=='run_project_web_tests':
         _tool['inputSchema']['properties'].update(test_filter={'type':'string','description':'Optional Playwright spec/file regex for focused diagnostics; omit for the full suite.'},
             browser_project={'type':'string','description':'Optional configured Playwright project name'},timeout_seconds={'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS})
@@ -244,6 +246,7 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
         _props.pop(_key,None)
     if _alias=='run_task_acceptance_check_offline':
         _props['kind']['enum']=['backend','api']
+        _props.pop('docker_fixture_contract',None)
     _entry['inputSchema']['additionalProperties']=False
     TOOLS.append(_entry)
 
@@ -407,7 +410,7 @@ def inspect_web_application(project,routes=None,widths=None,height=900,visible=F
     return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible))
 
 
-def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600):
+def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600,docker_fixture_contract=None):
     """Run the selected app's real Playwright specs with a managed lifecycle."""
     import workspace_checks
     import web_acceptance
@@ -419,12 +422,15 @@ def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker
     if project is None and len(candidates)==1:project=candidates[0]
     if project not in candidates:
         return response('blocked',reason='Select exactly one app with real Playwright specs',projects=candidates)
+    if docker_fixture_contract is not None and not allow_docker:
+        return response('blocked',reason='Invocation Docker fixture contract requires scoped Docker')
     if allow_docker and _docker_grant is not _TASK_DOCKER_GRANT:
         denied=_grant_docker('browser_test',project,docker_approval_quote,goal='browser')
         if denied is not None:return denied
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
         return response('blocked',reason=f'Browser timeout must be between 1 and {MAX_BROWSER_TIMEOUT_SECONDS} seconds')
     options={'visible':visible}
+    if docker_fixture_contract is not None:options['docker_fixture_contract']=docker_fixture_contract
     if test_filter is not None:options['test_filter']=test_filter
     if browser_project is not None:options['browser_project']=browser_project
     if timeout_seconds!=600:options['timeout_seconds']=timeout_seconds
@@ -1822,7 +1828,7 @@ def task_verification_plan(task_id):
 
 
 def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relative_path=None,force=False,
-                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600):
+                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
@@ -1831,6 +1837,8 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
     limit=MAX_BROWSER_TIMEOUT_SECONDS if kind=='web' else 1200
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=limit:
         return response('blocked',reason=f'Acceptance timeout must be between 1 and {limit} seconds for {kind}')
+    if docker_fixture_contract is not None and (kind!='web' or not allow_docker):
+        return response('blocked',reason='Invocation Docker fixture contracts require scoped browser Docker')
     if allow_docker and (allow_network or kind not in ('backend','api','web')):
         return response('blocked',reason='Scoped Docker applies to offline backend, API or browser checks only')
     if allow_network and kind not in ('backend','api'):
@@ -1861,7 +1869,8 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                                                 allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,
                                                 approval_quote=approval_quote,
                                                 **({'allow_docker':True,'docker_approval_quote':docker_approval_quote} if allow_docker else {}),
-                                                **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}))
+                                                **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}),
+                                                **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
             finally:
                 _VERIFICATION_JOB.reset(job_token)
                 _VERIFICATION_CANCEL.reset(token)
@@ -1886,7 +1895,7 @@ def _reusable_offline_backend(entry):
 
 
 def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,current_task,reservation,cancel_event,
-                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600):
+                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None):
     import acceptance_audit,evidence_efficiency,task_runtime
     # Slice checks select concrete changed JUnit test classes automatically;
     # integrated acceptance retains full-suite verification.
@@ -1973,7 +1982,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
                 explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
                 **({'allow_docker':True} if allow_docker else {}))
     elif kind=='web':result=run_project_web_tests(project,**({'allow_docker':True,'_docker_grant':_TASK_DOCKER_GRANT} if allow_docker else {}),
-        **({'test_filter':test_filter} if test_filter is not None else {}),**({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}))
+        **({'test_filter':test_filter} if test_filter is not None else {}),**({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}),
+        **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
     elif kind=='web_verify':
         import web_acceptance
         result=web_acceptance.run_local(ROOT,project,execute=execute)
@@ -2515,7 +2525,7 @@ CALLS={
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
-       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600)),
+       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
        'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
@@ -2528,7 +2538,7 @@ CALLS={
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
        'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False)),
-       'run_project_web_tests':lambda args:_standalone_verification('web',args.get('project'),lambda:run_project_web_tests(args.get('project'),args.get('visible',False),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),test_filter=args.get('test_filter'),browser_project=args.get('browser_project'),timeout_seconds=args.get('timeout_seconds',600))),
+       'run_project_web_tests':lambda args:_standalone_verification('web',args.get('project'),lambda:run_project_web_tests(args.get('project'),args.get('visible',False),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),test_filter=args.get('test_filter'),browser_project=args.get('browser_project'),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'))),
        'start_existing_emulator':lambda args:start_existing_emulator(args.get('name','')),
        'run_maestro_tests':lambda args:run_maestro_tests(args.get('relative_path','.maestro')),
        'finish_mobile_verification':lambda args:finish_mobile_verification(),
@@ -2611,7 +2621,7 @@ def handle(request, *, cancel_event=None, progress=None):
             elif name=='run_native_project_tests' and cancel_event is not None:
                 out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_task_acceptance_check' and cancel_event is not None:
-                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600))
+                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'))
             elif name in ('prepare_builder_dependencies','verify_delegated_backend_task','finalize_delegated_task','prepare_checkpoint_acceptance','review_work_slice','validate_evolution') and __import__('verification_coordination').active(ROOT):
                 out=response('blocked',blocker='verification_active',reason='Collect active verification before starting another gate or integrated review')
             elif name=='validate_evolution' and cancel_event is not None:

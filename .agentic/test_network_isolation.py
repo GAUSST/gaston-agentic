@@ -13,6 +13,27 @@ from unittest.mock import patch
 import network_isolation
 
 class IsolationTests(unittest.TestCase):
+    def test_browser_run_context_preserves_result_and_observed_host_load(self):
+        original={'status':'fail','network_allowed':False,'evidence':{'exit_code':1}}
+        with patch.object(network_isolation,'_run_worker_request',return_value=original) as run, \
+             patch.object(network_isolation,'_host_load',side_effect=[[1,2,3],[4,5,6]]), \
+             patch.object(network_isolation.os,'cpu_count',return_value=8):
+            result=network_isolation.run_worker('web_browser','root','web',
+                options={'visible':False,'timeout_seconds':900},timeout=1200,allow_docker=True)
+            run.assert_called_once_with('web_browser','root','web',options={'visible':False,'timeout_seconds':900},timeout=1200,allow_docker=True)
+        for key,value in original.items():
+            self.assertEqual(result[key],value)
+        context=result['browser_run_context']
+        self.assertEqual(context['logical_cpu_count'],8)
+        self.assertEqual(context['host_load_average_before'],[1,2,3])
+        self.assertEqual(context['host_load_average_after'],[4,5,6])
+        self.assertEqual(context['timeout_seconds'],900)
+        self.assertTrue(context['engine_release'].startswith('v'))
+
+    def test_host_load_unavailable_is_not_an_error(self):
+        with patch.object(network_isolation.os,'getloadavg',side_effect=OSError('unavailable'),create=True):
+            self.assertIsNone(network_isolation._host_load())
+
     @unittest.skipUnless(sys.platform=='darwin','macOS Seatbelt capability characterization')
     def test_macos_port_scope_is_not_private_loopback_ownership(self):
         """Real OS probe: an allowed port may belong to an unrelated host.

@@ -19,6 +19,7 @@ import errno
 import json
 import tempfile
 import stat
+import time
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -268,7 +269,35 @@ def blocked(reason, *, unknown=False):
             'network_scope': 'No verified isolated execution'}
 
 
+def _host_load():
+    """Best-effort host load, not proof of the cause of a test failure."""
+    try:
+        return [round(value, 2) for value in os.getloadavg()]
+    except (AttributeError, OSError):
+        return None
+
+
 def run_worker(operation, root, relative_path, *, options, timeout, allow_docker=False):
+    if operation != 'web_browser':
+        return _run_worker_request(operation, root, relative_path, options=options, timeout=timeout, allow_docker=allow_docker)
+    started=time.monotonic()
+    before=_host_load()
+    result=_run_worker_request(operation, root, relative_path, options=options, timeout=timeout, allow_docker=allow_docker)
+    try:
+        version=json.loads((Path(__file__).resolve().parent/'manifest.json').read_text(encoding='utf-8')).get('release')
+    except (OSError, ValueError, AttributeError):
+        version=None
+    return {**result,'browser_run_context':{
+        'engine_release':version,'logical_cpu_count':os.cpu_count(),
+        'host_load_average_before':before,'host_load_average_after':_host_load(),
+        'elapsed_seconds':round(time.monotonic()-started,3),
+        'visible':options.get('visible',False),'timeout_seconds':options.get('timeout_seconds',600),
+        'test_filter':options.get('test_filter'),'browser_project':options.get('browser_project'),
+        'note':'Host load samples include unrelated processes and do not establish failure causation.'
+    }}
+
+
+def _run_worker_request(operation, root, relative_path, *, options, timeout, allow_docker=False):
     """Execute a complete engine-owned verification inside one namespace.
 
     All app/readiness/API processes share its private loopback. An isolated
@@ -288,6 +317,9 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
         return {**blocked('Invalid PostgreSQL fixture or project descriptor: '+str(exc)),
                 'reason_code': 'POSTGRES_FIXTURE_UNAVAILABLE'}
     root = Path(root).resolve()
+    invocation=options.get('docker_fixture_contract')
+    if invocation is not None and (operation!='web_browser' or not allow_docker):
+        return blocked('Invocation Docker fixture contracts require scoped browser Docker')
     if allow_docker:
         import docker_gateway
         if database:
@@ -296,8 +328,9 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
         if operation=='backend' and options.get('goal')=='test-compile':
             return blocked('Compile-only checks do not require Docker')
         try:
-            fixtures=docker_gateway.requested_fixtures(root,relative_path,operation)
-            hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation)
+            declaration={'invocation':invocation} if invocation is not None else {}
+            fixtures=docker_gateway.requested_fixtures(root,relative_path,operation,**declaration)
+            hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation,**declaration)
             local = _local_runtime_directory(root)
             with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {}),
                                         **({'hosted_compatibility':hosted} if hosted else {})) as broker:
@@ -311,6 +344,7 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete',
                     'docker_fixture_count':len(fixtures),
+                    **({'docker_fixture_contract_source':'invocation'} if invocation is not None else {}),
                     **({'docker_hosted_compatibility_used':True,
                         'docker_hosted_web_port':hosted['web_port']} if hosted_used and hosted else {}),
                     **({'docker_contract_denials':issues,
