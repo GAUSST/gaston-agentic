@@ -297,17 +297,22 @@ def run_worker(operation, root, relative_path, *, options, timeout, allow_docker
             return blocked('Compile-only checks do not require Docker')
         try:
             fixtures=docker_gateway.requested_fixtures(root,relative_path,operation)
+            hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation)
             local = _local_runtime_directory(root)
-            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {})) as broker:
+            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {}),
+                                        **({'hosted_compatibility':hosted} if hosted else {})) as broker:
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 images=sorted(broker.image_ids)
                 with broker.lock:
                     issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
                             for code in sorted(broker.contract_issues)]
+                    hosted_used=broker.hosted_container is not None
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete',
                     'docker_fixture_count':len(fixtures),
+                    **({'docker_hosted_compatibility_used':True,
+                        'docker_hosted_web_port':hosted['web_port']} if hosted_used and hosted else {}),
                     **({'docker_contract_denials':issues,
                         'docker_contract_note':'Observed rejected container-create requests; not proof of the cause of every test failure.'}
                        if issues else {})}
