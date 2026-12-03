@@ -165,6 +165,16 @@ class DeletionFinalization(unittest.TestCase):
             review_notes='Confirmed both info files are absent; remaining endpoint tests passed.',
             deleted_paths=self.deleted,**kwargs)
 
+    def test_current_approved_native_evidence_is_not_reused_as_offline(self):
+        entry={'result':'pass','parameters':{'network_allowed':True,'network_policy':'approved_native',
+            'network_approval_quote':'fixture consent'},
+            'evidence':{'status':'pass','network_allowed':True,'network_enforced':False,
+                'network_policy':'approved_native','native_tests':True,'tests':2,'skipped':0,'failures':0}}
+        self.assertTrue(vm._current_approved_backend(entry))
+        self.assertFalse(vm._reusable_offline_backend(entry))
+        self.assertFalse(vm._current_approved_backend({**entry,'parameters':{**entry['parameters'],'network_approval_quote':''}}))
+        self.assertFalse(vm._current_approved_backend({**entry,'evidence':{**entry['evidence'],'tests':0}}))
+
     def test_no_task_test_evidence_is_not_a_pass(self):
         result=self.done()
         self.assertEqual(result['status'],'blocked')
