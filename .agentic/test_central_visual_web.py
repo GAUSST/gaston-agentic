@@ -76,6 +76,20 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(result['process_cleanup'],'complete')
         self.assertEqual({row['width'] for row in result['screenshots']},{390,1440})
 
+    def test_associated_backend_uses_explicit_shared_native_lifecycle(self):
+        contract=(self.app,'node',None,self.app/'node_modules/@playwright/test','backend',None,None)
+        def managed(root,backend,*,browser_check):
+            self.assertEqual(backend,'backend')
+            self.assertTrue(callable(browser_check))
+            return {'status':'pass','managed_application':True}
+        with patch.object(visual_web,'_contract',return_value=contract):
+            blocked=visual_web.run(self.root,'admin')
+            self.assertEqual(blocked['reason_code'],'NETWORK_APPROVAL_REQUIRED')
+            result=visual_web.run(self.root,'admin',managed_run=managed)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertTrue(result['visual_only'])
+        self.assertEqual(result['backend_project'],'backend')
+
     def test_external_navigation_rejected(self):
         result=visual_web.run(self.root,'admin',routes=['//example.com'])
         self.assertEqual(result['status'],'blocked')
