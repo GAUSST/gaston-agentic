@@ -107,7 +107,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None,docker_fixture_contract=None):
     root = Path(root).resolve()
     try:
         if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
@@ -137,9 +137,12 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
                 raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
+        if docker_fixture_contract is not None and not allow_docker:
+            raise ValueError('Invocation Docker fixture contract requires scoped Docker')
         if allow_docker:
             import docker_gateway
-            try:hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser')
+            declaration={'invocation':docker_fixture_contract} if docker_fixture_contract is not None else {}
+            try:hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser',**declaration)
             except docker_gateway.GatewayError as exc:raise ValueError(str(exc)) from exc
             if hosted and hosted['backend_port'] is not None:
                 if not backend or container_backend is None:
