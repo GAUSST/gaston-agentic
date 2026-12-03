@@ -30,9 +30,7 @@ def _environment(*, allow_docker=False, isolated_display_name=None, native_host=
             from managed_backend import local_docker_environment
             local_docker_environment(env)
     elif allow_docker:
-        # Only the private gateway is forwarded in offline verification.
-        import docker_gateway
-        docker_gateway.environment(env, True)
+        raise ValueError('Project Docker launchers require explicitly approved native host execution')
     return env
 
 
@@ -114,7 +112,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None,docker_fixture_contract=None,native_host=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None,native_host=False):
     root = Path(root).resolve()
     try:
         if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
@@ -144,17 +142,8 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
                 raise ValueError('Container backend URL requires a managed backend and the selected Docker lifecycle')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
-        if docker_fixture_contract is not None and (not allow_docker or native_host):
-            raise ValueError('Invocation Docker fixture contract requires scoped Docker')
         if allow_docker and not native_host:
-            import docker_gateway
-            declaration={'invocation':docker_fixture_contract} if docker_fixture_contract is not None else {}
-            try:hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser',**declaration)
-            except docker_gateway.GatewayError as exc:raise ValueError(str(exc)) from exc
-            if hosted and hosted['backend_port'] is not None:
-                if not backend or container_backend is None:
-                    raise ValueError('Hosted compatibility requires the ready private managed backend relay')
-                container_backend_enabled=True
+            raise ValueError('Project Docker launchers require explicitly approved native host execution')
         if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
             raise ValueError('Split app requires managed backend and project-owned Playwright webServer config')
         if visible and not native_host and __import__('sys').platform=='linux' and not (isinstance(isolated_display_name,str) and re.fullmatch(r':[0-9]{1,5}',isolated_display_name)):
