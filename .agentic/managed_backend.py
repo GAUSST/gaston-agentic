@@ -62,30 +62,48 @@ def scenario_timeout(project, default=240):
 def local_docker_environment(env):
     """Forward only a local Docker endpoint for an approved host run."""
     endpoint=os.environ.get('DOCKER_HOST')
+    context=os.environ.get('DOCKER_CONTEXT')
+    for key in tuple(env):
+        if key.startswith('DOCKER_'):env.pop(key,None)
+    docker=shutil.which('docker')
+    if docker and (context or not endpoint):
+        # Context inspection reads local CLI metadata, not the Docker daemon.
+        try:
+            checked=subprocess.run([docker,'context','inspect','--format','{{.Endpoints.docker.Host}}',*([context] if context else [])],
+                                   capture_output=True,text=True,timeout=10)
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            raise ValueError('Cannot inspect the configured Docker context') from exc
+        if checked.returncode or not checked.stdout.strip():
+            raise ValueError('Cannot identify the configured local Docker endpoint')
+        endpoint=checked.stdout.strip()
     if endpoint:
-        if not (endpoint.startswith('unix://') or (os.name=='nt' and endpoint=='npipe:////./pipe/docker_engine')):
+        if not (endpoint.startswith('unix:///') or (os.name=='nt' and re.fullmatch(r'npipe:////\./pipe/[A-Za-z0-9_.-]+',endpoint))):
             raise ValueError('Native E2E requires a local Docker endpoint, not a remote Docker host')
+        if any(ord(c)<32 for c in endpoint):raise ValueError('Invalid Docker endpoint')
         env['DOCKER_HOST']=endpoint
-    # Use the user's ordinary Docker client defaults when no endpoint is set.
-    # No remote context or Docker TLS credentials are forwarded.
+    # If no CLI or explicit endpoint exists, leave local socket discovery to the
+    # project's client. Host execution is not an OS sandbox.
     return env
 
 
-def _env(root,jdk,*,allow_docker=True):
+def _env(root,jdk,*,allow_docker=True,native_docker=False):
     # Keep only ordinary process/build/Docker settings. No inherited app,
     # database, provider, auth tokens or production environment variables.
     allowed={'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','TMPDIR','XDG_RUNTIME_DIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH','USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES'}
     env={k:v for k,v in os.environ.items() if k in allowed}
     # Online approved launchers may use local Testcontainers; offline workers cannot.
-    if env.get('DOCKER_HOST') and not (env['DOCKER_HOST'].startswith('unix://') or (os.name=='nt' and env['DOCKER_HOST']=='npipe:////./pipe/docker_engine')):
-        raise ValueError('Managed E2E requires a local Docker socket, not a remote Docker host')
-    env.pop('DOCKER_CONTEXT',None)
-    if not allow_docker:
-        for key in tuple(env):
-            if key.startswith('DOCKER_'):env.pop(key,None)
-    if allow_docker and not env.get('DOCKER_HOST') and os.name!='nt':
-        rootless=Path(env.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
-        env['DOCKER_HOST']='unix://'+str(rootless if rootless.is_socket() else Path('/var/run/docker.sock'))
+    if native_docker:
+        local_docker_environment(env)
+    else:
+        if env.get('DOCKER_HOST') and not (env['DOCKER_HOST'].startswith('unix://') or (os.name=='nt' and env['DOCKER_HOST']=='npipe:////./pipe/docker_engine')):
+            raise ValueError('Managed E2E requires a local Docker socket, not a remote Docker host')
+        env.pop('DOCKER_CONTEXT',None)
+        if not allow_docker:
+            for key in tuple(env):
+                if key.startswith('DOCKER_'):env.pop(key,None)
+        if allow_docker and not env.get('DOCKER_HOST') and os.name!='nt':
+            rootless=Path(env.get('XDG_RUNTIME_DIR','/nonexistent'))/'docker.sock'
+            env['DOCKER_HOST']='unix://'+str(rootless if rootless.is_socket() else Path('/var/run/docker.sock'))
     cache=project_state(root)/'local/backend-dependencies';cache.mkdir(parents=True,exist_ok=True)
     env.update(MAVEN_USER_HOME=str(cache/'maven-user'),CI='true',SPRING_PROFILES_ACTIVE='gaston-e2e',GASTON_E2E='true')
     if jdk:
@@ -266,9 +284,7 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
         import offline_postgres
         if native_docker and scoped_docker:
             raise ValueError('Native Docker and scoped Docker are mutually exclusive')
-        env,cache=_env(root,jdk,allow_docker=network_allowed or native_docker)
-        if native_docker:
-            local_docker_environment(env)
+        env,cache=_env(root,jdk,allow_docker=network_allowed or native_docker,**({'native_docker':True} if native_docker else {}))
         offline_postgres.clean_environment(env, database_env)
         if scoped_docker:
             import docker_gateway
