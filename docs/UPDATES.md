@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.2.2
+
+- One saved, explicit Claude-style Codex Lead tool profile for routine Gaston coordination, scoped edits, testing, database diagnostics, semantic inspection, and ordinary visible/headless Playwright interactions. Existing Claude exclusions, protected actions, managed native requirements, and Internet consent remain enforced. Unrestricted code, uploads and arbitrary native commands are not preapproved. Native authenticated field behavior still requires verification.
+- Hosted Docker checks report missing fixture declarations and prohibited host networking together when both are observed. No automatic fixture creation, network expansion or test-result substitution. Application launcher adaptations remain project work.
+
 ## v2.2.1
 
 - Interactive Codex Leads can explicitly opt into a fixed, project-local routine MCP permission set once, rather than repeatedly approve ordinary planning, coordination and isolated checks. Native approval remains for excluded tools, network-capable operations and managed restrictions. Read-only metadata is expanded accurately, and dedicated offline backend/API entry points cannot accept network authorization. Existing sessions, provider configuration and noninteractive review policy are preserved. Actual authenticated Codex prompt behavior still requires field verification.
