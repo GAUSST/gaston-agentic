@@ -84,6 +84,25 @@ class SplitBrowserTests(unittest.TestCase):
             self.assertEqual(result['status'],'blocked',result)
             worker.assert_called_once()
 
+    @unittest.skipUnless(os.environ.get('GASTON_NATIVE_BROWSER_MODULES'),'opt-in real cross-platform Chromium')
+    def test_real_native_playwright_existing_config_without_server_or_docker(self):
+        import shutil
+        modules=Path(os.environ['GASTON_NATIVE_BROWSER_MODULES']).resolve()
+        shutil.copytree(modules,self.front/'node_modules',dirs_exist_ok=True)
+        (self.front/'gaston-web-e2e.json').unlink()
+        (self.front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
+        (self.front/'e2e/login.spec.ts').write_text(
+            "import {test,expect} from '@playwright/test';\n"
+            "test('native Chromium', async ({page}) => {\n"
+            "  await page.setViewportSize({width:390,height:844});\n"
+            "  await page.setContent('<h1>Native Chromium fixture</h1>');\n"
+            "  await expect(page.getByRole('heading',{name:'Native Chromium fixture'})).toBeVisible();\n"
+            "});\n")
+        result=web.run_browser(self.root,'admin',execute=web.execute_owned,native_host=True,timeout_seconds=90)
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['lifecycle'],'project_playwright_config')
+        self.assertIn('1 passed',result['evidence']['stdout'])
+
     def test_native_browser_requires_approval_and_never_falls_back(self):
         with patch.object(vm,'ROOT',self.root),patch.object(vm,'_run_native_browser') as native, \
              patch('network_isolation.run_worker',return_value={'status':'blocked','reason_code':'NETWORK_ISOLATION_UNAVAILABLE'}) as offline:
