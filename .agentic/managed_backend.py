@@ -276,7 +276,7 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
         project=(root/relative_path).resolve()
         if not project.is_relative_to(root) or not (project/'pom.xml').is_file():raise ValueError('Choose an existing Maven Spring Boot project')
         main,suite,ready_path,ready_status,driver=descriptor(project)
-        driver_budget=scenario_timeout(project,suite_timeout) if driver is not None else suite_timeout
+        driver_budget=scenario_timeout(project,min(suite_timeout,600)) if driver is not None else suite_timeout
         curl=shutil.which('curl')
         if not curl:raise ValueError('curl is missing')
         jdk=backend_runner.select_jdk(backend_runner.required_java_release(project),backend_runner.installed_jdks())
