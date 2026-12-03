@@ -7,7 +7,6 @@ from __future__ import annotations
 from project_layout import project_root, project_state, project_state_name, runtime_script, runtime_manifest, central_mode
 from pathlib import Path
 import json
-import os
 import time
 import secrets
 import hashlib
@@ -99,18 +98,7 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
             # invalidates evidence just as editing an existing file does.
             add(b'<directory>\0')
             try:
-                # Generated npm dependency trees are already excluded from
-                # workspace Git fingerprints. Do not traverse their executable
-                # links when a Builder reports a parent application directory.
-                # Keep package.json, lockfiles and every ordinary source path.
-                children=[]
-                def walk_error(error):raise error
-                for current,dirs,names in os.walk(path,topdown=True,followlinks=False,onerror=walk_error):
-                    here=Path(current)
-                    if (here/'package.json').is_file() and not (here/'package.json').is_symlink():
-                        dirs[:]=[name for name in dirs if name!='node_modules']
-                    children.extend(here/name for name in dirs+names)
-                for child in sorted(children):
+                for child in sorted(path.rglob('*')):
                     if child.is_symlink() or not child.resolve().is_relative_to(root):return None
                     child_name=child.relative_to(root).as_posix()
                     add(child_name.encode('utf8'));add(b'\0')

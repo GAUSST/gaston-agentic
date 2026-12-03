@@ -853,7 +853,7 @@ class TestingEssentialsTests(unittest.TestCase):
             playwright_tools.configure(Path(td),active_agents=('claude',),interactive=True,approved=True)
         self.assertEqual(runs,[['npm','exec','--','playwright','install','chromium']])
 
-    def test_java_backend_readiness_does_not_require_docker(self):
+    def test_java_backend_is_not_falsely_marked_ready_without_docker(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); (root/'backend').mkdir();(root/'backend/pom.xml').write_text('<project/>')
             with patch.object(setup_wizard,'installed_java_major',return_value=21), \
@@ -862,7 +862,7 @@ class TestingEssentialsTests(unittest.TestCase):
             self.assertTrue(state['Java >= 17'])
             self.assertTrue(state['Java test runner'])
             self.assertTrue(state['curl'])
-            self.assertFalse(any('Docker' in label for label in state))
+            self.assertFalse(state['Docker engine (disposable PostgreSQL prerequisite)'])
             self.assertFalse(state['PostgreSQL client (psql)'])
 
 

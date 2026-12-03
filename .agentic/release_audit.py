@@ -116,7 +116,7 @@ def audit(root, *, publication=False):
         failures.append('Missing source-checkout maintainer documentation')
     elif (root / 'CLAUDE.md').read_text(encoding='utf-8').splitlines().count('@AGENTS.md') != 1:
         failures.append('Claude must import the canonical shared contract exactly once')
-    for retired in ('docs/RELEASE_V28.md', 'docs/TEST_PLAN_FROM_CURRENT_STATE.md', '.agentic/lead_readonly_shell.py', '.agentic/docker_gateway.py', '.agentic/test_docker_gateway.py'):
+    for retired in ('docs/RELEASE_V28.md', 'docs/TEST_PLAN_FROM_CURRENT_STATE.md', '.agentic/lead_readonly_shell.py'):
         if retired in files:
             failures.append('Retired toolkit file still distributed: ' + retired)
     return {'status': 'pass' if not failures else 'fail', 'release': release, 'build': build,
