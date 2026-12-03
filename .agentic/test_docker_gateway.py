@@ -215,6 +215,29 @@ class GatewayPolicyTests(unittest.TestCase):
                 with self.assertRaises(dg.Denied):broker.create(data)
                 daemon.assert_called_once()
 
+    @unittest.skipUnless(sys.platform=='linux','Linux fixture snapshots')
+    def test_invocation_contract_needs_no_project_descriptor_and_preserves_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);front=root/'web';front.mkdir()
+            (front/'default.conf').write_text('synthetic')
+            contract={'files':[{'source':'default.conf','target':'/etc/nginx/conf.d/default.conf'}],
+                      'hosted_compatibility':{'image':'cached','web_port':4173}}
+            fixtures=dg.requested_fixtures(root,'web','web_browser',invocation=contract)
+            self.assertEqual(len(fixtures),1)
+            self.assertEqual(fixtures[0][:2],(str(front/'default.conf'),'/etc/nginx/conf.d/default.conf'))
+            self.assertEqual(dg.requested_hosted_compatibility(root,'web','web_browser',invocation=contract),
+                             {'image':'cached','web_port':4173,'backend_port':None})
+            self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
+            for unsafe in ('../default.conf','/etc/passwd','.git/config'):
+                with self.assertRaises(dg.Denied):
+                    dg.requested_fixtures(root,'web','web_browser',invocation={
+                        'files':[{'source':unsafe,'target':'/app/config'}]})
+            with self.assertRaises(dg.Denied):
+                dg.requested_fixtures(root,'web','api',invocation=contract)
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({'hosted_compatibility':{'image':'other','web_port':4173}}))
+            with self.assertRaises(dg.Denied):
+                dg.requested_fixtures(root,'web','web_browser',invocation=contract)
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
@@ -564,10 +587,11 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             config=front/'config';config.mkdir()
             (config/'default.conf').write_text('legacy hosted nginx configuration')
             (config/'settings.json').write_text('{"legacy":true}')
-            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({
+            contract={
                 'files':[{'source':'config/default.conf','target':'/etc/nginx/conf.d/default.conf'},
                          {'source':'config/settings.json','target':'/app/settings.json'}],
-                'hosted_compatibility':{'image':dg.RELAY_IMAGE,'web_port':web_port,'backend_port':8080}}))
+                'hosted_compatibility':{'image':dg.RELAY_IMAGE,'web_port':web_port,'backend_port':8080}}
+            self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
             # Real Playwright webServer startup uses the unmodified legacy
             # Docker host-mode request and two read-only file binds.
             legacy_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -631,7 +655,7 @@ test('database and SMTP backed page', async ({page}) => {
                 for result in (
                     backend_runner.run(root,'backend',timeout=100,allow_docker=True),
                     managed_backend.run(root,'backend',startup_timeout=100,suite_timeout=20,allow_docker=True),
-                    network_isolation.run_worker('web_browser',root,'admin',options={'visible':False},timeout=240,allow_docker=True),
+                    network_isolation.run_worker('web_browser',root,'admin',options={'visible':False,'docker_fixture_contract':contract},timeout=240,allow_docker=True),
                 ):
                     self.assertEqual(result['status'],'pass',result)
                     self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
@@ -640,6 +664,8 @@ test('database and SMTP backed page', async ({page}) => {
                 self.assertTrue(result['docker_hosted_compatibility_used'])
                 self.assertEqual(result['docker_hosted_web_port'],web_port)
                 self.assertEqual(result['docker_fixture_count'],2)
+                self.assertEqual(result['docker_fixture_contract_source'],'invocation')
+                self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
             host_web.settimeout(.25)
