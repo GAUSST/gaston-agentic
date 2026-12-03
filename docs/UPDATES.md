@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.2.3
+
+- Explicit reviewed hosted compatibility contracts allow one matching cached legacy hosted container to retain its host-mode launcher argument while Gaston uses only its owned isolated relay network namespace. A declared worker-loopback web port and optional distinct managed backend port preserve compatible existing URLs. Actual host networking, host sockets, real host port publishing and undeclared mounts remain denied. Exact read-only fixture declarations and selected cached image remain required.
+- Real Playwright webServer integration regression covers legacy launch, two read-only file mounts, backend connectivity, desktop/mobile viewport execution, host listener isolation and cleanup. Private application launcher compatibility and the repeated analyses-page overflow remain unverified.
+
 ## v2.2.2
 
 - One saved, explicit Claude-style Codex Lead tool profile for routine Gaston coordination, scoped edits, testing, database diagnostics, semantic inspection, and ordinary visible/headless Playwright interactions. Existing Claude exclusions, protected actions, managed native requirements, and Internet consent remain enforced. Unrestricted code, uploads and arbitrary native commands are not preapproved. Native authenticated field behavior still requires verification.
