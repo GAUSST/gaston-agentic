@@ -44,23 +44,10 @@ Maven and Gradle dependency resolution for \`run_backend_tests\`, task-linked ba
 
 An online dependency-resolution run requires `allow_network=true`, `explicit_developer_approval=true` and the genuine verbatim developer `approval_quote`. Use `request_network_approval` to register intended online checks and present its generated scope question verbatim. The developer may explicitly approve in ordinary language; the Lead interprets intent and never treats refusal, ambiguity or unrelated requests as consent. Necessary retries within those exact scopes and current reply are covered. New scopes or a new user turn need renewed consent. Legacy exact single-check consent is supported. `network_allowed` records permission; `network_usage` and `network_attempted` describe observed dependency-manager activity, not proof of all process network activity.
 
-Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Host Docker sockets and host networking are not exposed. Docker is not a Gaston verification prerequisite. This is not a filesystem sandbox. Other operating systems fail closed **only for enforced-offline checks**. Approved online backend/API checks and explicitly approved native host browser and JUnit checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
+Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Gaston preserves only the private broker sockets required by the scoped Docker relay. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Docker clients can reach only the scoped internal gateway, through either its explicit TCP endpoint or a private `/var/run/docker.sock` proxy inside the worker namespace; the host Docker socket and host network are never exposed. This is not a filesystem sandbox. Other operating systems fail closed when native isolation is required. Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
 
 
 Browser and backend verification tools expose `timeout_seconds` (default 600 seconds; browser 1–3600, backend 1–1200). The timeout is part of the tool contract and should be set explicitly for known long-running suites; it does not change the network or Docker permissions for the run.
-
-## Native execution without mandatory Linux isolation
-
-For trusted project code, the existing verification entry points support an explicit native host run on Linux, Windows or macOS. No new application descriptor, execution-profile configuration, or toolkit update by the Lead is needed. The default remains enforced-offline verification; an isolation failure never triggers native execution automatically.
-
-- For Playwright, use `request_network_approval` with operation `browser_test` (standalone) or `task_web` (task-linked), the exact project/task and optional test selector, and goal `native_browser` or `native_browser_docker`. Present the generated scope. On a genuinely affirmative response, use `allow_network=true`, `explicit_developer_approval=true` and the verbatim `approval_quote` in the existing browser or task check. For a Docker-dependent launcher also set `allow_docker=true` and request the Docker goal. Without Docker, use the existing Playwright configuration and normal desktop when headed; no Docker or private display is introduced by Gaston.
-- For a JUnit-producing native test command, request operation `native_tests` or `task_native_tests`, goal `native_tests` or `native_tests_docker`, and the exact existing argv, report paths, project, task and selector. Invoke `run_native_project_tests` with the same command and genuine approval. The approved host path runs the specified command without rewriting Maven arguments. Fresh XML and executed non-skipped tests are still required.
-- For visual inspection with a managed backend, request operation `visual_web` with the same native browser goal and project, and pass the approval to `inspect_web_application`. Screenshots remain diagnostic, not E2E acceptance.
-- Existing approved online Maven/Gradle and managed API runners remain available. Native host Docker uses the project's ordinary local launcher and Docker context without a Gaston intermediary; the Lead must inspect that launcher and use disposable test resources only. A host-network launcher can use the managed backend's actual loopback URL on systems that support host networking. Native mode does not translate ports or guarantee Docker Desktop networking behavior.
-
-This is permission to execute reviewed project code on the host under existing OS/provider permissions. Host network, local files and ambient Docker access are **not isolated**. A native run must not be requested when the developer requires enforced offline operation, unless the separate required boundary can actually be established. Gaston does not change native provider sandbox settings, silently approve Internet access or elevate privileges. A native host Docker run leaves container ownership/cleanup with the project launcher, and its receipt explicitly does not claim independently verified container cleanup.
-
-Native receipts record `execution_mode=native_host`, `network_policy=approved_native` and `network_enforced=false`. Actual same-task test evidence is accepted without relabeling it offline; it is not reused as enforced-offline evidence or across tasks.
 
 ## Evidence standard
 
@@ -125,9 +112,34 @@ The runner selects an installed compatible JDK, runs Maven `test-compile spring-
 `task_acceptance_report` distinguishes planned gates from executed current-revision passes. Finalization refuses missing checks or documentation review. For complex checkpoints the Lead must demonstrate the actual business workflow, not just HTTP reachability. After upgrading, earlier test records remain historical; reopen security-sensitive checkpoints for the new checks if acceptance was incomplete. Do not retroactively fabricate evidence.
 
 
-## Project-owned test tools
+## Existing Testcontainers fixtures in offline verification
 
-Gaston does not implement a Docker proxy, mount contract, fixture snapshot or network translation. It does not require Docker for setup, delegation, source review, browser tests, or ordinary backend testing. Use the project's own test commands and existing native tools under their normal provider permissions. If a project requires a host service or container, it owns its lifecycle; use an explicitly approved native host check when appropriate, never misrepresent it as enforced offline. Do not change an application launcher merely to fit Gaston.
+Linux Docker Engine 28+ supports the scoped Docker gateway for existing
+Testcontainers PostgreSQL, SMTP and other cached disposable TCP services.
+Request `allow_docker=true` on `run_backend_tests`, `run_project_web_tests`
+or task-linked backend, API or browser verification. An enrolled Lead may use
+this constrained local capability directly for authorized project development,
+including retries and other relevant tests. No separate Docker approval or
+machine-formatted sentence is required. The gateway still denies image pulls,
+raw daemon access and Internet egress. Internet permission is independent.
+Maven/Gradle stays offline.
+
+Use a local Docker Unix socket and already cached test images plus
+`python:3.12-alpine` (the trusted relay). Prepare missing images separately
+with approval. No image pulls or builds occur during verification. Tests
+receive private loopback Docker API and test ports, not the host socket.
+The gateway creates a unique internal isolated Docker bridge without host
+published ports or a host bridge address. It rejects host mounts, privileged
+containers, custom networks, host namespaces and unsupported daemon calls.
+The broker owns cleanup; Testcontainers Ryuk and startup probes are disabled
+only for this scoped run. Only random TCP ports are supported; noninteractive, nonprivileged exec is scoped to owned containers. Archive, custom networks and mounts remain unsupported and block. Use trusted cached
+images; not a general malicious-code or filesystem sandbox. Results record
+Docker permission, immutable image IDs and cleanup separately. Docker-backed
+results are not reused across tasks. Relevant local retries require no separate consent.
+
+Do not combine this mode with `gaston-postgres.json` or online approval.
+Windows/macOS still fail closed when native isolation is unavailable.
+Ordinary unit tests and compile-only gates require no Docker grant.
 
 ## Disposable PostgreSQL inside offline verification
 
@@ -156,13 +168,15 @@ name are available as `GASTON_TEST_DB_HOST`, `GASTON_TEST_DB_PORT`, `GASTON_TEST
 Keep the original Testcontainers path for ordinary non-Gaston runs if needed.
 Do not skip tests, change assertions, reuse the host database, or edit production
 configuration. This is an explicit project adapter, not transparent emulation
-of Docker or Testcontainers. Existing project-owned launchers may use the approved native host path when appropriate. Do not relax an enforced-offline requirement without authorization.
+of Docker or Testcontainers. Existing hard-wired Docker launchers should instead use the separately
+approved scoped Docker gateway above; do not enable Internet access to bypass
+that restriction.
 The result reports the real PostgreSQL version, fresh fixture and cleanup;
 `network_enforced` still refers to the original isolation boundary.
 
 ## Database inspection versus acceptance
 
-Ordinary setup does not probe, install or start Docker. Container-backed development databases are a separate opt-in, not a test prerequisite. During interactive setup, Gaston offers approved package installation for missing `psql` and other host tools on supported systems. It does not install a host PostgreSQL server. A separately approved disposable `docker.io/library/postgres:16` smoke check starts a container without exposed ports or app data, waits for PostgreSQL, executes `SELECT 1`, and verifies cleanup. Cached success is identified by the local daemon and image ID and is historical evidence only. This smoke test does not prove application integration coverage. Use the project's real disposable PostgreSQL tests for migrations, constraints, transactional invariants and persisted-state assertions before fixture teardown. `workspace_database` provides bounded read-only `psql` diagnostics on an explicitly configured local development/test connection; opt-in synthetic data actions include row count, duplicate groups and a small projected sample. It does not automatically attach to arbitrary Testcontainers instances. The graphical pgAdmin client is not needed. See `docs/LEAD_WORKSPACE_OPERATIONS.md` for setup and boundaries.
+A Docker availability check only identifies a possible prerequisite. During interactive setup, Gaston offers approved package installation for missing `psql` and other host tools on supported systems. It does not install a host PostgreSQL server. A separately approved disposable `docker.io/library/postgres:16` smoke check starts a container without exposed ports or app data, waits for PostgreSQL, executes `SELECT 1`, and verifies cleanup. Cached success is identified by the local daemon and image ID and is historical evidence only. This smoke test does not prove application integration coverage. Use the project's real disposable PostgreSQL tests for migrations, constraints, transactional invariants and persisted-state assertions before fixture teardown. `workspace_database` provides bounded read-only `psql` diagnostics on an explicitly configured local development/test connection; opt-in synthetic data actions include row count, duplicate groups and a small projected sample. It does not automatically attach to arbitrary Testcontainers instances. The graphical pgAdmin client is not needed. See `docs/LEAD_WORKSPACE_OPERATIONS.md` for setup and boundaries.
 
 
 **Optional Builder compile preflight:** `python3 .agentic/builder_compile.py <project>` records an offline compile-only receipt. Builders may also run native scoped offline self-tests and repair defects; Lead independently verifies actual behavior. Missing dependencies are diagnosed rather than bypassing provider/network restrictions. Only the Lead can authorize online dependency preparation after genuine developer consent. A preflight receipt is not a functional test pass.
@@ -178,11 +192,35 @@ Focused browser checks can use `test_filter` and `browser_project` in `run_proje
 
 For `visible=true` on Linux, Gaston uses a private Xvfb display and streams raw pixels over a one-way inherited pipe into a host ffplay window. Install Xvfb, ffmpeg and ffplay separately if missing, and use a graphical host session. The isolated browser never receives the host display socket, Wayland runtime directory or Xauthority configuration. The viewer is observation-only (no keyboard or mouse forwarding); unavailable or interrupted capture is reported as blocked, not silently converted to headless.
 
-For a native host browser run with a managed backend, the existing `container_backend` field may supply the managed application's actual loopback URL to the project launcher when native Docker execution is explicitly approved. Gaston does not translate ports, create fixture descriptors or rewrite application launchers.
+For a scoped Docker browser run with a managed backend, set `"container_backend": true` in `gaston-web-e2e.json`. Gaston then supplies `GASTON_CONTAINER_API_BASE_URL` to the Playwright process and its project-owned launch scripts. Pass that URL into the disposable container if its frontend must call the managed API. The URL addresses the run's private Docker bridge relay, which forwards only to the selected worker-local HTTP port; it does not publish a host port or enable host networking. Existing native frontend and browser loopback URLs are unchanged.
 
-`run_native_project_tests` is an optional Lead tool for existing trusted native test commands (for example pytest or Gradle with JUnit XML output). Pass project-relative report paths/patterns; zero exit without fresh executed cases is not a pass. The tool is not preapproved by Gaston, and uses Linux offline isolation or the explicitly approved native host path. Task linkage is supported for backend evidence; web unit commands are standalone diagnostics and cannot replace the aggregate local-checks gate. Managed API/browser/mobile gates remain independent. Confirm full-suite coverage before setting `full_suite=true`. The runner does not inherit production credentials or provider tokens, but is not a filesystem sandbox.
+For read-only Docker fixture folders, declare `gaston-docker-fixtures.json` in the selected project (or its explicitly associated managed backend), for example `{"folders":[{"source":"fixtures/web","target":"/app/fixture"}]}`. Use an exact absolute source with `-v /project/fixtures/web:/app/fixture:ro` or equivalent read-only bind syntax. Gaston snapshots ordinary files before execution into a disposable Docker-owned local volume and substitutes a read-only volume mount; the original host path is never mounted. This is a static snapshot, not live or writable folder sharing. Linked files, special files, private paths, undeclared folders and custom mount options are rejected. Never declare credentials or other secrets. Owned volumes are removed and verified during normal cleanup.
+
+For hosted web tests that mount individual configuration or asset files, the same descriptor accepts a `files` list alongside `folders`, for example `{"folders":[{"source":"dist","target":"/usr/share/nginx/html"}],"files":[{"source":"fixtures/default.conf","target":"/etc/nginx/conf.d/default.conf"},{"source":"fixtures/settings.json","target":"/app/settings.json"}]}`. Use exact declared, read-only source/target pairs. Each single file is snapshotted separately into an owned volume and mounted via a read-only volume subpath (no copy-up); no parent directory is shared. Ordinary nonlinked files only, with combined size and count limits. `/etc` remains blocked except exact declared Nginx `nginx.conf` or `conf.d/*.conf` file destinations; sockets, runtime paths, secrets, writable or undeclared mounts are refused. A daemon that cannot mount the file subpath fails closed. Do not use `--network host`: publish only the required virtual test port using `-p 127.0.0.2:30100:80`, point Playwright readiness at `http://127.0.0.2:30100`, and use `GASTON_CONTAINER_API_BASE_URL` for a managed backend rather than a host address. These ports are worker-local; nothing is published on the actual host. Existing scripts with literal host networking normally need adaptation to this isolated contract. No production or actual host-network fallback.
+
+For a reviewed legacy hosted launcher that must retain its existing `--network host` argument and loopback URLs, the selected frontend's `gaston-docker-fixtures.json` may include one optional compatibility contract alongside the exact read-only fixture declarations:
+
+```json
+{
+  "files": [
+    {"source": "config/default.conf", "target": "/etc/nginx/conf.d/default.conf"},
+    {"source": "config/settings.json", "target": "/app/settings.json"}
+  ],
+  "hosted_compatibility": {
+    "image": "nginx:stable-alpine",
+    "web_port": 4173,
+    "backend_port": 8080
+  }
+}
+```
+
+These are illustrative values; review the actual image, mounted files and loopback TCP ports before adding the descriptor. The gateway accepts exactly one matching legacy hosted container per isolated browser run, translates host mode to the network namespace of its own disposable private relay, and forwards the specified frontend port on worker-local `127.0.0.1`. An optional distinct backend port connects only to the selected ready managed backend; it is not the actual host's backend. Both ports must be unprivileged. The container cannot select another namespace, expose real host ports, mount undeclared files or access the actual host network. The original script and URLs need not change when they match this bounded contract. Arbitrary host services, multiple legacy containers, dynamic or additional ports, IPv6-only loopback and non-loopback upstreams are not covered. Without an exact declaration, the old denial still applies. No automatic approval or rewriting occurs.
+
+If a container-create request asks for a host mount without a matching declaration and host networking, Gaston returns both observed blockers together. The verification result includes `docker_fixture_count` (including zero) and bounded `docker_contract_denials` with fixed codes and messages, without recording requested host paths, credentials or arguments. These observations are not a static scan or proof that all failed assertions stem from the denied request. An unrun suite is not a test pass or failure. Review the actual launcher and propose project-owned changes before a retry; Gaston does not automatically grant mounts or rewrite project scripts.
+
+`run_native_project_tests` is an optional Lead tool for existing trusted native test commands (for example pytest or Gradle with JUnit XML output). Pass project-relative report paths/patterns; zero exit without fresh executed cases is not a pass. The tool is not preapproved by Gaston, and uses the same Linux offline isolation and optional scoped cached Docker. Task linkage is supported for backend evidence; web unit commands are standalone diagnostics and cannot replace the aggregate local-checks gate. Managed API/browser/mobile gates remain independent. Confirm full-suite coverage before setting `full_suite=true`. The runner does not inherit production credentials or provider tokens, but is not a filesystem sandbox.
 
 
 ### Exclusive development database environment
 
-During interactive Java backend setup, choose PostgreSQL, MySQL or no database. Existing workspaces default to PostgreSQL unless a different choice is saved. The selection controls setup and automatic database diagnostics, not application configuration. Changing it preserves all existing containers, named volumes and private credentials. MySQL uses the official MySQL 8.4 Docker image and a host MySQL-compatible client. Optional persistent MySQL credentials are separate in `.gaston/local/mysql-dev-db/credentials.json`; the published port is IPv4 loopback only and the read-only account has database-scoped SELECT privileges. MySQL Workbench is optional. Test fixtures remain separate: project-owned MySQL tests use their existing native tooling. No host Docker socket, host network, unrestricted fallback or persistent development database is supplied to enforced-offline tests. No database skips database-specific setup; it does not disable project-owned tests. Native PostgreSQL fixture descriptors remain PostgreSQL-specific.
+During interactive Java backend setup, choose PostgreSQL, MySQL or no database. Existing workspaces default to PostgreSQL unless a different choice is saved. The selection controls setup and automatic database diagnostics, not application configuration. Changing it preserves all existing containers, named volumes and private credentials. MySQL uses the official MySQL 8.4 Docker image and a host MySQL-compatible client. Optional persistent MySQL credentials are separate in `.gaston/local/mysql-dev-db/credentials.json`; the published port is IPv4 loopback only and the read-only account has database-scoped SELECT privileges. MySQL Workbench is optional. Test fixtures are separate: project-owned cached MySQL containers may be used through the existing approved Linux scoped Docker gateway; no host Docker socket, host network, unrestricted fallback or persistent development database is supplied to isolated tests. No database skips database-specific setup; it does not disable project-owned tests. Native PostgreSQL fixture descriptors remain PostgreSQL-specific.

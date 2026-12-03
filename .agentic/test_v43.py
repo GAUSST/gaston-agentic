@@ -88,11 +88,10 @@ class HostInstallTests(unittest.TestCase):
             self.assertFalse(hs.psql_ready())
 
     def test_backend_offers_missing_client_and_not_running_cli_reinstall(self):
-        state={'Java >= 17':True,'Java test runner':True,'curl':True,'PostgreSQL client (psql)':False}
-        with tempfile.TemporaryDirectory() as td,patch.object(sw,'backend_test_readiness',return_value=state),patch.object(sw,'ok_bin',return_value=True),patch.object(hs,'install') as install,patch.object(hs,'local_docker',side_effect=AssertionError('unexpected Docker query')),patch.object(hs,'offer_docker_start') as start:
+        state={'Java >= 17':True,'Java test runner':True,'curl':True,'PostgreSQL client (psql)':False,'Docker engine (disposable PostgreSQL prerequisite)':False}
+        with tempfile.TemporaryDirectory() as td,patch.object(sw,'backend_test_readiness',return_value=state),patch.object(sw,'ok_bin',return_value=True),patch.object(hs,'install') as install,patch.object(hs,'local_docker',return_value=None),patch.object(hs,'offer_docker_start'):
             sw.prepare_backend_essentials(Path(td),'backend',approved=True,lang='en')
             self.assertEqual(install.call_args.args[0],['psql'])
-            start.assert_not_called()
             install.reset_mock();sw.prepare_backend_essentials(Path(td),'backend',approved=False,lang='en');install.assert_not_called()
 
     def test_remote_docker_host_rejected(self):

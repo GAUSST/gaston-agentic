@@ -1,4 +1,4 @@
-"""Project-local web checks and isolated or explicitly approved native browser lifecycle."""
+"""Project-local web checks and isolated browser application lifecycle."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import subprocess
 from urllib.parse import urlparse
 
 import workspace_checks
@@ -14,7 +15,7 @@ import workspace_checks
 MAX_BROWSER_TIMEOUT_SECONDS = 3600
 
 
-def _environment(*, allow_docker=False, isolated_display_name=None, native_host=False, visible=False):
+def _environment(*, allow_docker=False, isolated_display_name=None):
     allowed = {'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE',
                'TMPDIR','SYSTEMROOT','WINDIR','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH',
                'USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','PROGRAMFILES',
@@ -22,15 +23,11 @@ def _environment(*, allow_docker=False, isolated_display_name=None, native_host=
     env = {k:v for k,v in os.environ.items() if k in allowed}
     env.update(CI='true', GSETTINGS_BACKEND='memory', GASTON_E2E='true')
     if isolated_display_name is not None:env['DISPLAY']=isolated_display_name
-    if native_host:
-        # Host execution is an explicitly approved alternative, not a sandbox.
-        if visible:
-            env.update({k:os.environ[k] for k in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR') if k in os.environ})
-        if allow_docker:
-            from managed_backend import local_docker_environment
-            local_docker_environment(env)
-    elif allow_docker:
-        raise ValueError('Project Docker launchers require explicitly approved native host execution')
+    if allow_docker:
+        # Never inherit the host's Docker endpoint. Only the scoped in-namespace
+        # gateway is forwarded to the Playwright webServer and its descendants.
+        import docker_gateway
+        docker_gateway.environment(env, True)
     return env
 
 
@@ -59,10 +56,8 @@ def local_scripts(folder):
     return [*checks[:3], test, *[name for name in checks[3:] if name != test]] if len(checks)>3 else checks+[test]
 
 
-def run_local(root, project, *, execute, timeout_seconds=600):
+def run_local(root, project, *, execute):
     try:
-        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:
-            raise ValueError('Web script timeout must be between 1 and 1200 seconds')
         folder = _project(root, project)
         names = local_scripts(folder)
         npm = shutil.which('npm')
@@ -78,7 +73,7 @@ def run_local(root, project, *, execute, timeout_seconds=600):
         args = [npm,'run',name]
         if name.startswith('test') and re.fullmatch(r'vitest(?:\s+watch)?', scripts[name].strip()):
             args += ['--','run']
-        result = execute(args, cwd=folder, env=_environment(), timeout=timeout_seconds)
+        result = execute(args, cwd=folder, env=_environment(), timeout=600)
         results[name] = result
         if result.get('exit_code') != 0:
             return {'status':'blocked' if result.get('exit_code') is None else 'fail',
@@ -112,7 +107,7 @@ def _backend_for(root, folder):
     return None
 
 
-def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None,native_host=False):
+def run_browser(root, project, *, execute, external_url=None, visible=False, managed_run=None,test_filter=None,browser_project=None,timeout_seconds=600,allow_docker=False,container_backend=None,isolated_display_name=None):
     root = Path(root).resolve()
     try:
         if type(timeout_seconds) is not int or not 1<=timeout_seconds<=MAX_BROWSER_TIMEOUT_SECONDS:
@@ -139,22 +134,25 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             if type(container_backend_enabled) is not bool:
                 raise ValueError('container_backend must be a boolean')
             if container_backend_enabled and (not backend or not allow_docker or container_backend is None):
-                raise ValueError('Container backend URL requires a managed backend and the selected Docker lifecycle')
+                raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
-        if allow_docker and not native_host:
-            raise ValueError('Project Docker launchers require explicitly approved native host execution')
+        if allow_docker:
+            import docker_gateway
+            try:hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser')
+            except docker_gateway.GatewayError as exc:raise ValueError(str(exc)) from exc
+            if hosted and hosted['backend_port'] is not None:
+                if not backend or container_backend is None:
+                    raise ValueError('Hosted compatibility requires the ready private managed backend relay')
+                container_backend_enabled=True
         if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
             raise ValueError('Split app requires managed backend and project-owned Playwright webServer config')
-        if visible and not native_host and __import__('sys').platform=='linux' and not (isinstance(isolated_display_name,str) and re.fullmatch(r':[0-9]{1,5}',isolated_display_name)):
+        if visible and __import__('sys').platform=='linux' and not (isinstance(isolated_display_name,str) and re.fullmatch(r':[0-9]{1,5}',isolated_display_name)):
             raise ValueError('Visible Chromium requires the private isolated display; use headless if unavailable')
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
     def run(url=None):
-        try:
-            env = _environment(allow_docker=allow_docker,isolated_display_name=isolated_display_name if visible else None,native_host=native_host,visible=visible)
-        except ValueError as exc:
-            return {'status':'blocked','project':project,'reason':str(exc)}
+        env = _environment(allow_docker=allow_docker,isolated_display_name=isolated_display_name if visible else None)
         if url:
             env['AGENTIC_TEST_API_BASE_URL']=url
             if split:
@@ -196,15 +194,31 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         except ValueError as exc:
             return {'status':'blocked','project':project,'reason':str(exc)}
         return {**run(external_url),'lifecycle':'external_loopback'}
-    if native_host:
-        # The reviewed existing config may own an independently started local
-        # test service. Do not invent a Gaston-specific startup descriptor.
-        return {**run(),'lifecycle':'project_playwright_config'}
     return {'status':'blocked','project':project,
             'reason':'No isolated startup contract: configure Playwright webServer or gaston-web-e2e.json with backend_project. Do not restart Lead or export variables to repair this.'}
 
 
 def execute_owned(argv, *, cwd, env, timeout, log_dir=None):
     """Playwright webServer and browser processes belong to this invocation."""
-    from platform_compat import run_verification_process
-    return run_verification_process(argv,cwd=cwd,env=env,timeout=timeout,log_dir=log_dir)
+    from platform_compat import popen_kwargs, stop_owned
+    proc=None
+    result={'exit_code':None}
+    try:
+        proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,**popen_kwargs())
+        out,err=proc.communicate(timeout=timeout)
+        from platform_compat import persist_verification_log
+        log_path=persist_verification_log(log_dir,out,err)
+        result.update(exit_code=proc.returncode,stdout=out[-9000:],stderr=err[-9000:])
+        if log_path:result['log_path']=log_path
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        if isinstance(exc,subprocess.TimeoutExpired):
+            from platform_compat import persist_verification_log
+            log_path=persist_verification_log(log_dir,exc.stdout or '',exc.stderr or '')
+            if log_path:result['log_path']=log_path
+        result['reason']=type(exc).__name__
+    finally:
+        if proc:
+            try:stop_owned(proc,isolated_group=True)
+            except (OSError,RuntimeError,subprocess.TimeoutExpired):
+                result.update(exit_code=None,reason='Owned browser process cleanup failed')
+    return result
