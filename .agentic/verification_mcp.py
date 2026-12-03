@@ -124,7 +124,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. For explicitly approved native host execution set allow_network=true after request_network_approval for the exact argv and reports (native_tests or native_tests_docker goal). No enforced offline boundary in host mode; no automatic fallback. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'},'allow_network':{'type':'boolean'},'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},['project','argv','reports'])
 _schema('plan_work','Decompose a substantial task into small coherent implementation slices and independent Lead inspections. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -184,9 +184,9 @@ _schema('request_docker_approval','Legacy compatibility: isolated Docker checks 
             'required':['operation','project','goal']}}},['checks'])
 _schema('request_network_approval','Prepare a human-readable request for explicit Internet permission for specific project checks. Present approval_prompt verbatim to the developer; interpret their actual natural-language response. For a genuinely affirmative response pass its verbatim text in approval_quote and explicit_developer_approval=true. Never treat silence, refusal or unrelated text as consent. Permission is scoped to the listed checks and current developer reply, including justified retries.',
         {'checks':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
-            'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','prepare_dependencies','browser_test','task_web']},
-                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','test-compile','native_browser','native_browser_docker']},
-                          'test_filter':{'type':['string','null']}},
+            'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','prepare_dependencies','browser_test','task_web','native_tests','task_native_tests']},
+                          'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','test-compile','native_browser','native_browser_docker','native_tests','native_tests_docker']},
+                          'test_filter':{'type':['string','null']},'argv':_strings,'reports':_strings},
             'required':['operation','project','goal']}}},['checks'])
 for _tool in TOOLS:
     if _tool['name']=='delegate_to_builder':
@@ -449,8 +449,11 @@ def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker
     import network_isolation
     # The backend, frontend and Playwright must share the same private
     # loopback. An external host-loopback server is not in that namespace.
-    return network_isolation.run_worker('web_browser', ROOT, project,
+    result=network_isolation.run_worker('web_browser', ROOT, project,
         options=options, timeout=timeout_seconds+300, **({'allow_docker':True} if allow_docker else {}))
+    if result.get('reason_code')=='NETWORK_ISOLATION_UNAVAILABLE' or result.get('docker_contract_denials'):
+        result['native_execution_option']='For a trusted existing project suite, request scoped native host approval with request_network_approval; no automatic fallback or false offline evidence.'
+    return result
 
 
 def _native_browser_goal(allow_docker):
@@ -472,6 +475,10 @@ def _run_native_browser(project,visible,*,allow_docker,test_filter,browser_proje
         container_backend=(lambda url:nullcontext(url)) if allow_docker else None)
     # A native host-mode launcher owns its Docker lifecycle. Unlike the scoped
     # gateway, Gaston cannot claim it observed every container or cleaned it up.
+    return _native_host_evidence(result,allow_docker)
+
+
+def _native_host_evidence(result,allow_docker):
     return {**result,'execution_mode':'native_host','network_allowed':True,'network_enforced':False,
             'network_policy':'approved_native','network_usage':'unknown','network_attempted':None,
             'network_scope':'Approved host execution; project code may access host network and local resources under OS permissions',
@@ -639,23 +646,34 @@ def _network_scopes(checks):
     browser_projects=set(workspace_checks.web_projects(ROOT))
     supported={'backend_test':('test','verify'),'task_backend':('test',),
                'task_api':('managed_api',),'prepare_dependencies':('test-compile',),
-               'browser_test':('native_browser','native_browser_docker'),'task_web':('native_browser','native_browser_docker')}
+               'browser_test':('native_browser','native_browser_docker'),'task_web':('native_browser','native_browser_docker'),
+               'native_tests':('native_tests','native_tests_docker'),'task_native_tests':('native_tests','native_tests_docker')}
     scopes=[]
     for check in checks:
-        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter'}:
+        if not isinstance(check,dict) or set(check)-{'operation','project','task_id','goal','test_filter','argv','reports'}:
             raise ValueError('Invalid network scope')
         scope=_docker_scope(check.get('operation'),check.get('project'),check.get('task_id'),check.get('goal'),check.get('test_filter'))
         operation,project,task,goal,selector=(scope[k] for k in ('operation','project','task_id','goal','test_filter'))
-        if operation not in supported or goal not in supported[operation] or project not in (browser_projects if operation in ('browser_test','task_web') else projects):
-            raise ValueError('Unsupported operation, goal or project')
+        if operation not in supported or goal not in supported[operation]:
+            raise ValueError('Unsupported operation or goal')
+        if operation in ('native_tests','task_native_tests'):
+            import native_test_runner
+            argv,reports=check.get('argv'),check.get('reports')
+            native_test_runner.validate(ROOT,project,argv,reports,600)
+            if len(json.dumps([argv,reports],ensure_ascii=True))>8000 or any(ord(c)<32 for arg in argv+reports for c in arg):
+                raise ValueError('Invalid native command approval scope')
+            scope.update(argv=argv,reports=reports)
+        elif set(check)&{'argv','reports'} or project not in (browser_projects if operation in ('browser_test','task_web') else projects):
+            raise ValueError('Unsupported project or command scope')
         if operation.startswith('task_'):
             if not _task_folder(task):raise ValueError('Select an existing acceptance task')
         elif task is not None:raise ValueError('Standalone check cannot have a task ID')
-        if selector is not None and (goal not in ('test','verify','native_browser','native_browser_docker') or not isinstance(selector,str) or not selector or len(selector)>1000):
+        if selector is not None and (goal not in ('test','verify','native_browser','native_browser_docker','native_tests','native_tests_docker') or not isinstance(selector,str) or not selector or len(selector)>1000):
             raise ValueError('Invalid test selector')
         if any(isinstance(v,str) and any(ord(c)<32 or ord(c)==127 for c in v) for v in scope.values()):
             raise ValueError('Invalid scope label')
         if scope not in scopes:scopes.append(scope)
+    if len(json.dumps(scopes,ensure_ascii=True))>24000:raise ValueError('Approval batch is too large; use fewer exact checks')
     return scopes
 
 
@@ -666,6 +684,10 @@ def _network_batch_prompt(scopes):
         if s['goal'] in ('native_browser','native_browser_docker'):
             label+=' — existing Playwright suite on the host; project code can access host network, local files and Docker under OS permissions; no Gaston isolation'
             if s['goal']=='native_browser_docker':label+='; use the project-owned local Docker launcher'
+        if s['goal'] in ('native_tests','native_tests_docker'):
+            label+=' — exact trusted test command on the host; project code can access host network, local files and Docker under OS permissions; no Gaston isolation'
+            if s['goal']=='native_tests_docker':label+='; use local Docker'
+            label+='; argv='+json.dumps(s['argv'],ensure_ascii=True)+'; reports='+json.dumps(s['reports'],ensure_ascii=True)
         if s['task_id']:label+=' — task '+s['task_id']
         if s['test_filter']:label+=' — '+s['test_filter']
         lines.append(str(i)+'. '+label)
@@ -2049,6 +2071,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     params={'project':project or result.get('project'),'test_filter':test_filter,'relative_path':relative_path,
             **({'test_command_timeout_seconds':timeout_seconds} if kind!='mobile' else {})}
     if kind in ('backend','api','web'):
+        if result.get('execution_mode'):params['execution_mode']=result['execution_mode']
         params.update(network_allowed=result.get('network_allowed',False),
                       network_enforced=result.get('network_enforced'),
                       network_policy=result.get('network_policy','approved_online' if allow_network else 'offline'),
@@ -2467,7 +2490,7 @@ def record_approved_roadmap(args):
             developer_confirmed=args.get('developer_confirmed'), expected_sha256=args.get('expected_sha256'))
 
 
-def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None):
+def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None,allow_network=False,explicit_developer_approval=False,approval_quote=''):
     """Provider-permitted local commands, real reports and optional task linkage."""
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import native_test_runner,network_isolation,verification_coordination as coordination,acceptance_audit
@@ -2476,7 +2499,13 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     if kind not in ('backend','web_verify'):
         return response('blocked',reason='Native JUnit evidence covers backend or web unit tests, not managed API/browser/mobile acceptance')
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
-    if allow_docker:
+    if allow_network:
+        scope=_docker_scope('task_native_tests' if task_id else 'native_tests',project,task_id,
+                           'native_tests_docker' if allow_docker else 'native_tests',test_filter)
+        scope.update(argv=argv,reports=reports)
+        if explicit_developer_approval is not True or not _consume_network_request(scope,approval_quote):
+            return response('blocked',reason_code='NETWORK_APPROVAL_REQUIRED',reason='Native host test execution requires scoped approval for the exact project, command and report paths',instruction='Use request_network_approval with native_tests or native_tests_docker and the exact argv and reports.')
+    elif allow_docker:
         denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
         if denied is not None:return denied
     folder=_task_folder(task_id) if task_id else None
@@ -2487,6 +2516,13 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
         if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
             return response('blocked',reason='Task is not ready for independent acceptance')
     def execute_native():
+        if allow_network:
+            token=_VERIFICATION_CANCEL.set(cancel_event)
+            try:
+                result=native_test_runner.run(ROOT,project,argv,reports,timeout_seconds,
+                    native_host=True,native_docker=allow_docker,execute=execute)
+                return _native_host_evidence(result,allow_docker)
+            finally:_VERIFICATION_CANCEL.reset(token)
         return network_isolation.run_worker('native_tests',ROOT,project,
             options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60,allow_docker=allow_docker)
     if not folder:return _standalone_verification(kind,project,execute_native)
@@ -2500,10 +2536,12 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
                 result={**result,'status':'blocked','reason':'Task inputs or Lead authorization changed during native execution'}
             if reservation['fingerprints'] is not None and coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
                 result={**result,'status':'blocked','reason':'Verification source changed during execution'}
-            if result.get('status')=='pass' and result.get('network_enforced') is not True:
+            if result.get('status')=='pass' and not allow_network and result.get('network_enforced') is not True:
                 result={**result,'status':'blocked','reason':'Native offline isolation not established'}
             params={'project':project,'test_filter':None if full_suite else (test_filter or 'native-focused'),
-                    'native_command':argv,'network_allowed':False,'network_enforced':result.get('network_enforced'),
+                    'native_command':argv,'network_allowed':bool(allow_network),'network_enforced':result.get('network_enforced'),
+                    'network_policy':result.get('network_policy','offline'),
+                    **({'network_approval_quote':approval_quote} if allow_network else {}),
                     'verification_read_scope':reservation['read_scope']}
             if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
             entry=acceptance_audit.record(folder,kind,result,parameters=params)
