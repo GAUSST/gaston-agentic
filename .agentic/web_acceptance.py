@@ -56,8 +56,10 @@ def local_scripts(folder):
     return [*checks[:3], test, *[name for name in checks[3:] if name != test]] if len(checks)>3 else checks+[test]
 
 
-def run_local(root, project, *, execute):
+def run_local(root, project, *, execute, timeout_seconds=600):
     try:
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:
+            raise ValueError('Web script timeout must be between 1 and 1200 seconds')
         folder = _project(root, project)
         names = local_scripts(folder)
         npm = shutil.which('npm')
@@ -73,7 +75,7 @@ def run_local(root, project, *, execute):
         args = [npm,'run',name]
         if name.startswith('test') and re.fullmatch(r'vitest(?:\s+watch)?', scripts[name].strip()):
             args += ['--','run']
-        result = execute(args, cwd=folder, env=_environment(), timeout=600)
+        result = execute(args, cwd=folder, env=_environment(), timeout=timeout_seconds)
         results[name] = result
         if result.get('exit_code') != 0:
             return {'status':'blocked' if result.get('exit_code') is None else 'fail',
