@@ -437,6 +437,24 @@ class NativeProjectTestEvidence(unittest.TestCase):
             other=[sys.executable,'-V']
             self.assertEqual(native_test_runner._native_maven_command(root,folder,other,env),other)
 
+    def test_real_native_command_on_host_requires_fresh_executed_cases(self):
+        import native_test_runner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
+            script=folder/'test_fixture.py'
+            script.write_text(
+                "from pathlib import Path\n"
+                "assert 1 + 2 == 3\n"
+                "Path('report.xml').write_text('<testsuite><testcase name=\"actual\"/></testsuite>')\n",
+                encoding='utf-8')
+            result=native_test_runner.run(root,'project',[sys.executable,str(script)],['report.xml'],native_host=True)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertEqual(result['tests'],1)
+            stale=native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'],native_host=True)
+            self.assertEqual(stale['status'],'blocked',stale)
+            self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-c','raise SystemExit(1)'],
+                ['report.xml'],native_host=True)['status'],'fail')
+
     def test_stale_and_failed_reports_are_not_success(self):
         import native_test_runner
         with tempfile.TemporaryDirectory() as tmp:
