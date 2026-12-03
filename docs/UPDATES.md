@@ -1,5 +1,12 @@
 # Publishing and updating Gaston
 
+## v2.2.4
+
+- Existing Playwright and native JUnit commands can use explicitly approved native host execution on Linux, Windows and macOS, including project-owned local Docker launchers and the normal desktop. Enforced-offline execution remains available; no automatic fallback or false isolation claim. Managed visual inspection supports an approved shared backend lifecycle.
+- Scoped Docker supports reviewed per-run fixture contracts without requiring a new project configuration file. Native host Docker cleanup remains the project launcher's responsibility.
+- Forward verification command timeouts, use the shared cross-platform process runner for browser commands, exclude generated npm dependency trees from parent-directory fingerprints, and remove duplicate Gaston consent for scoped local commits. Clarify routine dependency installation, development pushes and read-only toolkit investigation by the application Lead.
+- CI includes real native Docker-hosted and headed/headless Chromium fixtures and real Windows/macOS Chromium tests. Kapitale downstream acceptance remains a post-installation check; this release does not claim its application tests pass.
+
 ## v2.2.3
 
 - Explicit reviewed hosted compatibility contracts allow one matching cached legacy hosted container to retain its host-mode launcher argument while Gaston uses only its owned isolated relay network namespace. A declared worker-loopback web port and optional distinct managed backend port preserve compatible existing URLs. Actual host networking, host sockets, real host port publishing and undeclared mounts remain denied. Exact read-only fixture declarations and selected cached image remain required.
