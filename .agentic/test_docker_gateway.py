@@ -590,13 +590,13 @@ HTTPServer(('127.0.0.1',WEB_PORT),Handler).serve_forever()
 """.replace('WEB_PORT',str(web_port))
             launch=front/'launch-hosted.py'
             launch.write_text(
-                'import subprocess\\n'
+                'import subprocess\n'
                 'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','--network','host',
                     '-v',str(config/'default.conf')+':/etc/nginx/conf.d/default.conf:ro',
                     '-v',str(config/'settings.json')+':/app/settings.json:ro',
-                    dg.RELAY_IMAGE,'python','-u','-c',legacy_code])+',text=True,timeout=30).strip()\\n'
-                'try: subprocess.run(["docker","wait",cid],check=True)\\n'
-                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\\n')
+                    dg.RELAY_IMAGE,'python','-u','-c',legacy_code])+',text=True,timeout=30).strip()\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n')
             compile(launch.read_bytes(),str(launch),'exec')
             import shlex
             (front/'playwright.config.ts').write_text('export default '+json.dumps({
