@@ -137,6 +137,13 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
                 raise ValueError('Container backend relay requires a managed backend and an available scoped Docker bridge')
             if data.get('frontend') not in (None,'playwright_webServer'):
                 raise ValueError('Unsupported frontend lifecycle; use playwright_webServer')
+        if allow_docker:
+            import docker_gateway
+            hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser')
+            if hosted and hosted['backend_port'] is not None:
+                if not backend or container_backend is None:
+                    raise ValueError('Hosted compatibility requires the ready private managed backend relay')
+                container_backend_enabled=True
         if split and (not backend or not re.search(r"""(?:\bwebServer|'webServer'|"webServer")\s*:""",source)):
             raise ValueError('Split app requires managed backend and project-owned Playwright webServer config')
         if visible and __import__('sys').platform=='linux' and not (isinstance(isolated_display_name,str) and re.fullmatch(r':[0-9]{1,5}',isolated_display_name)):

@@ -287,6 +287,43 @@ def _fixture_target(target, *, single_file):
     return dest
 
 
+def _fixture_descriptor(folder):
+    descriptor=folder/FIXTURE_DESCRIPTOR
+    if descriptor.is_symlink():raise Denied('Linked Docker fixture descriptor forbidden')
+    if not descriptor.exists():return {}
+    if not descriptor.is_file() or descriptor.stat().st_size>65536:
+        raise Denied('Invalid Docker fixture descriptor')
+    cfg=json.loads(descriptor.read_text(encoding='utf-8'))
+    if (not isinstance(cfg,dict) or not cfg or set(cfg)-{'folders','files','hosted_compatibility'}
+            or any(not isinstance(cfg[k],list) for k in ('folders','files') if k in cfg)):
+        raise Denied('Docker fixture descriptor must contain folders, files or hosted_compatibility')
+    return cfg
+
+
+def requested_hosted_compatibility(root, project, operation):
+    """Explicit, selected frontend-only contract for one legacy launcher."""
+    if operation!='web_browser' or not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
+        return None
+    root=Path(root).resolve();folder=(root/project).resolve()
+    if not folder.is_relative_to(root) or not folder.is_dir():return None
+    cfg=_fixture_descriptor(folder)
+    if 'hosted_compatibility' not in cfg:return None
+    value=cfg['hosted_compatibility']
+    if (not isinstance(value,dict) or set(value)-{'image','web_port','backend_port'} or
+            not {'image','web_port'}<=set(value)):
+        raise Denied('Hosted compatibility requires exact image and web_port, optional backend_port')
+    image=value['image'];web=value['web_port'];backend=value.get('backend_port')
+    if (not isinstance(image,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,511}',image)
+            or type(web) is not int or not 1024<=web<=65535 or web==CONTAINER_BACKEND_PORT
+            or backend is not None and (type(backend) is not int or not 1024<=backend<=65535 or backend==web)):
+        raise Denied('Invalid hosted compatibility image or distinct unprivileged TCP ports')
+    if backend is not None:
+        import web_acceptance
+        if web_acceptance._backend_for(root,folder) is None:
+            raise Denied('Hosted compatibility backend_port requires a selected managed backend')
+    return {'image':image,'web_port':web,'backend_port':backend}
+
+
 def requested_fixtures(root, project, operation):
     """Read only explicit selected-project fixture declarations before isolation."""
     if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:
@@ -302,15 +339,8 @@ def requested_fixtures(root, project, operation):
             if other not in folders:folders.append(other)
     specs=[];seen=set();total=0
     for folder in folders:
-        descriptor=folder/FIXTURE_DESCRIPTOR
-        if descriptor.is_symlink():raise Denied('Linked Docker fixture descriptor forbidden')
-        if not descriptor.exists():continue
-        if not descriptor.is_file() or descriptor.stat().st_size>65536:
-            raise Denied('Invalid Docker fixture descriptor')
-        cfg=json.loads(descriptor.read_text(encoding='utf-8'))
-        if (not isinstance(cfg,dict) or not cfg or set(cfg)-{'folders','files'}
-                or any(not isinstance(items,list) for items in cfg.values())):
-            raise Denied('Docker fixture descriptor must contain folders and/or files lists')
+        cfg=_fixture_descriptor(folder)
+        if not cfg:continue
         declarations=[(item,kind=='files') for kind in ('folders','files') for item in cfg.get(kind,[])]
         for item,single_file in declarations:
             if len(specs)>=MAX_FIXTURE_FOLDERS:raise Denied('Too many declared Docker fixtures')
@@ -503,8 +533,15 @@ class ReverseHandler(socketserver.BaseRequestHandler):
 class ReverseServer(socketserver.ThreadingTCPServer):
     daemon_threads=True
     allow_reuse_address=True
-with ReverseServer(('0.0.0.0',18080),ReverseHandler) as reverse:
+from contextlib import ExitStack
+with ExitStack() as stack:
+    reverse=stack.enter_context(ReverseServer(('0.0.0.0',18080),ReverseHandler))
     threading.Thread(target=reverse.serve_forever,daemon=True).start()
+    alias=int(os.environ.get('GASTON_HOSTED_BACKEND_PORT','0'))
+    if alias and alias!=18080:
+        # Only loopback in this disposable container namespace.
+        legacy=stack.enter_context(ReverseServer(('127.0.0.1',alias),ReverseHandler))
+        threading.Thread(target=legacy.serve_forever,daemon=True).start()
     with Server('/relay/sidecar.sock',Handler) as server:
         os.chmod('/relay/sidecar.sock',0o600)
         server.serve_forever()
@@ -542,10 +579,13 @@ def background(server):
     return server
 
 class Broker:
-    def __init__(self,docker,directory,*,fixtures=()):
+    def __init__(self,docker,directory,*,fixtures=(),hosted_compatibility=None):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
         self.fixture_specs=tuple(fixtures);self.fixture_volumes={}
         self.contract_issues=set()
+        self.hosted_compatibility=hosted_compatibility
+        self.hosted_container=None
+        self.hosted_ports={}
         self.network='gaston-offline-'+self.token;self.network_id=None
         self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.backend_host=None;self.execs={}
         self.lock=threading.RLock();self.servers=[]
@@ -585,6 +625,8 @@ class Broker:
         relaydir=self.directory/'relay';relaydir.mkdir(mode=0o700)
         sidecar=self.call('POST','/containers/create?name='+self.network+'-relay',
             {'Image':image,'Cmd':['python','-u','-c',SIDECAR],'User':user,'Labels':{LABEL:self.token},
+             **({'Env':['GASTON_HOSTED_BACKEND_PORT='+str(self.hosted_compatibility['backend_port'])]}
+                if self.hosted_compatibility and self.hosted_compatibility['backend_port'] is not None else {}),
              'HostConfig':{'NetworkMode':self.network_id,'Binds':[str(relaydir)+':/relay:rw'],
                            'ReadonlyRootfs':True,'CapDrop':['ALL'],'SecurityOpt':['no-new-privileges'],
                            'DNS':['127.0.0.1']}})
@@ -633,17 +675,44 @@ class Broker:
         if not isinstance(cid,str) or not ID_RE.fullmatch(cid) or cid not in self.containers:
             raise Denied('Only containers created by this verification are accessible')
         return cid
+    def _hosted_request(self,data):
+        """Translate a single explicitly declared legacy host-mode request.
+        The real daemon never receives host mode or client-selected namespace.
+        """
+        if not isinstance(data,dict):return data,False
+        hc=data.get('HostConfig')
+        if not isinstance(hc,dict) or hc.get('NetworkMode')!='host':return data,False
+        spec=self.hosted_compatibility
+        if not spec or data.get('Image')!=spec['image']:return data,False
+        if self.hosted_container is not None:
+            raise Denied('Only one legacy hosted container per verification is supported')
+        if (not ID_RE.fullmatch(self.sidecar or '') or not self.backend_host
+                or hc.get('PortBindings') or hc.get('PublishAllPorts')
+                or data.get('Hostname') or data.get('Domainname')):
+            raise Denied('Legacy hosted compatibility requires an owned private relay and no custom host/port options')
+        if spec['backend_port'] is not None and not (self.directory/'relay/backend.sock').is_socket():
+            raise Denied('Legacy hosted backend requires a ready managed backend relay')
+        return {**data,'HostConfig':{**hc,'NetworkMode':'bridge'}},True
+
     def create(self,data):
         with self.lock:
             if self.closing or len(self.containers)>=1024:raise Denied('Disposable container limit reached')
             # Validate before contacting the real daemon for image metadata.
             try:
-                clean,ports=sanitized_create(data,self.network_id,None,self.token,fixtures=self.fixture_volumes)
+                translated,hosted=self._hosted_request(data)
+                clean,ports=sanitized_create(translated,self.network_id,None,self.token,fixtures=self.fixture_volumes)
             except ContractDenied as exc:
                 self.contract_issues.update(exc.codes)
                 raise
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
             clean['Image']=image
+            if hosted:
+                # Docker container-mode networking shares only this run's
+                # relay namespace, not its filesystem or host networking.
+                clean['HostConfig']['NetworkMode']='container:'+self.sidecar
+                clean['HostConfig'].pop('DNS',None)  # Docker rejects DNS overrides in container mode.
+                port=self.hosted_compatibility['web_port']
+                ports=[(str(port)+'/tcp',port,None)]
             if len(self.port_map)+len(ports)>MAX_PORTS:raise Denied('Disposable port limit reached')
             # Reserve all explicit ports before allocating automatic ones.
             # No port is reused during this run, even after container removal.
@@ -659,6 +728,8 @@ class Broker:
             self.containers[cid]={};self.image_ids.add(image)
             for key,port,virtual in assignments:
                 self.port_map[virtual]=(cid,port);self.containers[cid][key]=virtual
+                if hosted:self.hosted_ports[virtual]=port
+            if hosted:self.hosted_container=cid
             assigned=list(self.containers[cid].values())
         deadline=time.monotonic()+10
         while any(port not in self.ready for port in assigned):
@@ -669,7 +740,15 @@ class Broker:
         data=self.call('GET','/containers/'+self.owned(cid)+'/json')
         ns=data.get('NetworkSettings',{});networks=ns.get('Networks',{})
         if data.get('State',{}).get('Running'):
-            if len(networks)!=1 or next(iter(networks.values())).get('NetworkID')!=self.network_id:
+            if cid==self.hosted_container:
+                if data.get('HostConfig',{}).get('NetworkMode')!='container:'+self.sidecar:
+                    raise GatewayError('Legacy hosted container is not in its owned relay namespace')
+                relay=self.call('GET','/containers/'+self.sidecar+'/json')
+                relay_networks=relay.get('NetworkSettings',{}).get('Networks',{})
+                if (not relay.get('State',{}).get('Running') or len(relay_networks)!=1 or
+                        next(iter(relay_networks.values())).get('NetworkID')!=self.network_id):
+                    raise GatewayError('Legacy hosted relay lost its isolated network')
+            elif len(networks)!=1 or next(iter(networks.values())).get('NetworkID')!=self.network_id:
                 raise GatewayError('Disposable container not attached to required private network')
         maps={key:[{'HostIp':HOST,'HostPort':str(port)}] for key,port in self.containers[cid].items()}
         ns['Ports']=maps;data.setdefault('HostConfig',{})['PortBindings']=maps
@@ -680,6 +759,7 @@ class Broker:
             if cid not in self.containers:raise Denied('Unknown disposable test port')
         data=self.inspect(cid)
         if not data.get('State',{}).get('Running'):raise GatewayError('Container not running')
+        if cid==self.hosted_container:return '127.0.0.1',port
         ip=next(iter(data['NetworkSettings']['Networks'].values())).get('IPAddress')
         if not ip or not isinstance(ipaddress.ip_address(ip),ipaddress.IPv4Address):
             raise GatewayError('No isolated IPv4 address')
@@ -692,7 +772,9 @@ class Broker:
         query=urlencode({'all':'1','filters':json.dumps({'label':[LABEL+'='+self.token]})})
         with self.lock:
             rows=self.call('GET','/containers/json?'+query)
-            for row in rows:
+            # A container sharing the relay namespace must be removed before
+            # the relay. Ownership is still checked for every deletion.
+            for row in sorted(rows,key=lambda row:row.get('Id')==self.sidecar):
                 cid=row.get('Id')
                 if not ID_RE.fullmatch(cid or '') or row.get('Labels',{}).get(LABEL)!=self.token:
                     raise GatewayError('Unverifiable disposable cleanup target')
@@ -752,6 +834,8 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         path=unquote(re.sub(r'^/v[0-9]+\.[0-9]+(?=/)','',url.path))
         if path=='/__gaston_ports' and method=='GET':
             with b.lock:return self.reply(200,sorted(b.port_map))
+        if path=='/__gaston_hosted_ports' and method=='GET':
+            with b.lock:return self.reply(200,b.hosted_ports)
         if path=='/__gaston_ready' and method=='POST':
             values=self.input()
             if not isinstance(values,list) or any(type(x) is not int or x not in b.port_map for x in values):
@@ -880,7 +964,7 @@ def reverse_backend(directory, host, url):
 
 
 @contextmanager
-def session(directory_parent=None,*,fixtures=()):
+def session(directory_parent=None,*,fixtures=(),hosted_compatibility=None):
     docker=local_socket()
     if directory_parent is None:
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-')
@@ -890,7 +974,7 @@ def session(directory_parent=None,*,fixtures=()):
             raise GatewayError('Project-local Docker relay directory is unavailable')
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-',dir=parent)
     with context as directory:
-        broker=Broker(docker,directory,fixtures=fixtures)
+        broker=Broker(docker,directory,fixtures=fixtures,hosted_compatibility=hosted_compatibility)
         try:broker.start();yield broker
         finally:broker.cleanup()
 
@@ -964,6 +1048,11 @@ def relay(directory):
             status,_,raw=control('GET','/__gaston_ports')
             if status!=200:raise GatewayError('Docker relay control failed')
             ports=parsed(raw)
+            status,_,raw=control('GET','/__gaston_hosted_ports')
+            if status!=200:raise GatewayError('Hosted relay control failed')
+            hosted=parsed(raw)
+            if not isinstance(hosted,dict) or len(hosted)>1:
+                raise GatewayError('Invalid hosted relay mapping')
             for port in ports:
                 if type(port) is not int or not FIRST_VIRTUAL_PORT<=port<FIRST_VIRTUAL_PORT+MAX_PORTS:raise GatewayError('Invalid virtual port')
                 if port in listeners:continue
@@ -973,7 +1062,13 @@ def relay(directory):
                             with connect('ports.sock') as remote:
                                 remote.sendall(f'{self.server.virtual_port}\n'.encode());pipe(self.request,remote)
                         except (OSError,GatewayError):pass
-                target=TCPServer((HOST,port),Forward);target.virtual_port=port
+                if str(port) in hosted:
+                    local=hosted[str(port)]
+                    if type(local) is not int or not 1024<=local<=65535:
+                        raise GatewayError('Invalid hosted worker loopback port')
+                    address=('127.0.0.1',local)
+                else:address=(HOST,port)
+                target=TCPServer(address,Forward);target.virtual_port=port
                 listeners[port]=background(target)
             if ports:
                 status,_,_=control('POST','/__gaston_ready',list(listeners))
