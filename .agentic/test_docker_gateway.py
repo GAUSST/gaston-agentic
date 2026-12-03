@@ -176,6 +176,45 @@ class GatewayPolicyTests(unittest.TestCase):
                              {'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'})
             self.assertNotIn('/project/config',json.dumps(result))
 
+    def test_legacy_hosted_compatibility_requires_explicit_exact_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);front=root/'web';front.mkdir()
+            desc=front/dg.FIXTURE_DESCRIPTOR
+            self.assertIsNone(dg.requested_hosted_compatibility(root,'web','web_browser'))
+            desc.write_text(json.dumps({'hosted_compatibility':{'image':'cached','web_port':4173}}))
+            spec=dg.requested_hosted_compatibility(root,'web','web_browser')
+            self.assertEqual(spec,{'image':'cached','web_port':4173,'backend_port':None})
+            self.assertIsNone(dg.requested_hosted_compatibility(root,'web','backend'))
+            for invalid in ({'image':'cached','web_port':True},{'image':'cached','web_port':80},
+                            {'image':'cached','web_port':4173,'backend_port':4173},
+                            {'image':'cached','web_port':4173,'backend_port':8080},
+                            {'image':'cached','web_port':4173,'namespace':'host'}):
+                desc.write_text(json.dumps({'hosted_compatibility':invalid}))
+                with self.assertRaises(dg.Denied):
+                    dg.requested_hosted_compatibility(root,'web','web_browser')
+            broker=dg.Broker('unused',tmp,hosted_compatibility=spec)
+            broker.network_id='private';broker.sidecar='a'*64;broker.backend_host='172.18.0.2'
+            broker.ready.update(range(dg.FIRST_VIRTUAL_PORT,dg.FIRST_VIRTUAL_PORT+dg.MAX_PORTS))
+            data={'Image':'cached','HostConfig':{'NetworkMode':'host'},
+                  'NetworkingConfig':{'EndpointsConfig':{'host':{}}}}
+            with patch.object(broker,'cached_image',return_value='sha256:cached'),patch.object(broker,'call',return_value={'Id':'b'*64}) as daemon:
+                for bad in ({**data,'Image':'different'},
+                            {**data,'HostConfig':{'NetworkMode':'container:'+'c'*64}},
+                            {**data,'NetworkingConfig':{'EndpointsConfig':{'host':{'Aliases':['other']}}}},
+                            {**data,'HostConfig':{'NetworkMode':'host','Privileged':True}},
+                            {**data,'HostConfig':{'NetworkMode':'host','Binds':['/etc:/host:ro']}},
+                            {**data,'HostConfig':{'NetworkMode':'host','PortBindings':{'4173/tcp':[{'HostPort':'4173'}]}}}):
+                    with self.assertRaises(dg.Denied):broker.create(bad)
+                daemon.assert_not_called()
+                broker.create(data)
+                body=daemon.call_args.args[2]
+                self.assertEqual(body['HostConfig']['NetworkMode'],'container:'+'a'*64)
+                self.assertNotIn('PortBindings',body['HostConfig'])
+                self.assertNotIn('DNS',body['HostConfig'])
+                self.assertEqual(broker.hosted_ports,{dg.FIRST_VIRTUAL_PORT:4173})
+                with self.assertRaises(dg.Denied):broker.create(data)
+                daemon.assert_called_once()
+
     def test_reverse_backend_rejects_nonprivate_addresses_and_nonloopback_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/'relay').mkdir()
@@ -416,8 +455,14 @@ test('hosted desktop and mobile layouts', async ({page}) => {
         psql='/usr/lib/postgresql/16/bin/psql'
         self.assertTrue(Path(psql).is_file())
         address=next(a for a in subprocess.check_output(['hostname','-I'],text=True).split() if '.' in a and not a.startswith('127.'))
-        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host,socket.socket(socket.AF_UNIX) as host_unix:
+        with tempfile.TemporaryDirectory() as tmp,socket.socket() as host,socket.socket(socket.AF_UNIX) as host_unix,socket.socket() as host_web:
             root=Path(tmp);backend=root/'backend';backend.mkdir()
+            for web_port in range(4100,4200):
+                try:host_web.bind(('127.0.0.1',web_port));break
+                except OSError:continue
+            else:self.fail('No legacy hosted fixture port available')
+            host_web.listen()
+            legacy_url=f'http://127.0.0.1:{web_port}'
             host.bind((address,0));host.listen();endpoint=host.getsockname()
             host_socket=backend/'host.sock';host_unix.bind(str(host_socket));host_unix.listen()
             (backend/'pom.xml').write_text('<project/>')
@@ -515,8 +560,49 @@ HTTPServer(('127.0.0.1',urlparse(os.environ['AGENTIC_TEST_API_BASE_URL']).port),
             wrapper.chmod(0o755)
             front=root/'admin';front.mkdir();(front/'node_modules').symlink_to(modules,target_is_directory=True)
             (front/'package.json').write_text('{"dependencies":{"react":"1"}}');(front/'e2e').mkdir()
-            (front/'playwright.config.ts').write_text('export default { testDir: "./e2e", workers: 1 };')
             (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend","container_backend":true}')
+            config=front/'config';config.mkdir()
+            (config/'default.conf').write_text('legacy hosted nginx configuration')
+            (config/'settings.json').write_text('{"legacy":true}')
+            (front/dg.FIXTURE_DESCRIPTOR).write_text(json.dumps({
+                'files':[{'source':'config/default.conf','target':'/etc/nginx/conf.d/default.conf'},
+                         {'source':'config/settings.json','target':'/app/settings.json'}],
+                'hosted_compatibility':{'image':dg.RELAY_IMAGE,'web_port':web_port,'backend_port':8080}}))
+            # Real Playwright webServer startup uses the unmodified legacy
+            # Docker host-mode request and two read-only file binds.
+            legacy_code="""from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import urllib.request
+assert Path('/etc/nginx/conf.d/default.conf').read_text()=='legacy hosted nginx configuration'
+assert Path('/app/settings.json').read_text()=='{"legacy":true}'
+for p in ('/etc/nginx/conf.d/default.conf','/app/settings.json'):
+    try:Path(p).write_text('forbidden')
+    except OSError:pass
+    else:raise RuntimeError('writable fixture')
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        data=urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5).read()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.end_headers()
+        self.wfile.write(data)
+HTTPServer(('127.0.0.1',WEB_PORT),Handler).serve_forever()
+""".replace('WEB_PORT',str(web_port))
+            launch=front/'launch-hosted.py'
+            launch.write_text(
+                'import subprocess\n'
+                'cid=subprocess.check_output('+repr(['docker','run','-d','--pull=never','--network','host',
+                    '-v',str(config/'default.conf')+':/etc/nginx/conf.d/default.conf:ro',
+                    '-v',str(config/'settings.json')+':/app/settings.json:ro',
+                    dg.RELAY_IMAGE,'python','-u','-c',legacy_code])+',text=True,timeout=30).strip()\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n')
+            compile(launch.read_bytes(),str(launch),'exec')
+            import shlex
+            (front/'playwright.config.ts').write_text('export default '+json.dumps({
+                'testDir':'./e2e','workers':1,'timeout':90000,
+                'webServer':{'command':shlex.join([sys.executable,str(launch)]),
+                             'url':legacy_url,'timeout':45000,'reuseExistingServer':False}})+';')
             (front/'e2e/db.spec.ts').write_text('''
 import {test,expect} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
@@ -534,8 +620,13 @@ test('database and SMTP backed page', async ({page}) => {
     } finally {
         execFileSync('docker',['rm','-f',cid],{timeout:30000});
     }
+    await page.setViewportSize({width:1280,height:800});
+    await page.goto(LEGACY_URL);
+    await expect(page.locator('body')).toContainText('"rows": 1');
+    await page.setViewportSize({width:390,height:844});
+    await expect(page.locator('body')).toContainText('"email": true');
 });
-''')
+'''.replace('LEGACY_URL',json.dumps(legacy_url)))
             with patch.dict(os.environ,{'JAVA_HOME':str(jdk.parent),'GASTON_ENGINE_MODE':'legacy'}):
                 for result in (
                     backend_runner.run(root,'backend',timeout=100,allow_docker=True),
@@ -546,8 +637,15 @@ test('database and SMTP backed page', async ({page}) => {
                     self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
                     self.assertTrue(result['docker_allowed']);self.assertEqual(result['docker_cleanup'],'complete')
                     self.assertEqual(len(result['docker_images']),3)
+                self.assertTrue(result['docker_hosted_compatibility_used'])
+                self.assertEqual(result['docker_hosted_web_port'],web_port)
+                self.assertEqual(result['docker_fixture_count'],2)
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
+            host_web.settimeout(.25)
+            with self.assertRaises(socket.timeout):host_web.accept()
+            self.assertEqual((config/'default.conf').read_text(),'legacy hosted nginx configuration')
+            self.assertEqual((config/'settings.json').read_text(),'{"legacy":true}')
 
 JAVA_POM='''<project xmlns="http://maven.apache.org/POM/4.0.0">
 <modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>docker-check</artifactId><version>1</version>
