@@ -76,12 +76,11 @@ print(json.dumps([json.loads(one.stdout),json.loads(two.stdout)]))
             with self.subTest(platform=platform), patch.object(network_isolation.sys, 'platform', platform):
                 with self.assertRaises(network_isolation.IsolationUnavailable):
                     network_isolation.isolated_command([sys.executable, '-c', 'pass'])
-                with patch('docker_gateway.session') as docker, patch.object(network_isolation, '_run_worker') as worker:
+                with patch.object(network_isolation, '_run_worker') as worker:
                     for operation in ('backend', 'api', 'web_browser', 'native_tests'):
-                        result = network_isolation.run_worker(operation, '.', '.', options={}, timeout=5, allow_docker=True)
+                        result = network_isolation.run_worker(operation, '.', '.', options={}, timeout=5)
                         self.assertEqual(result['status'], 'blocked', result)
                         self.assertFalse(result['network_enforced'])
-                    docker.assert_not_called()
                     worker.assert_not_called()
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux namespace implementation')

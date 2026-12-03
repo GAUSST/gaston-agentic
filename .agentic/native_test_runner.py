@@ -109,7 +109,7 @@ def _native_maven_command(root, folder, argv, env):
     return command
 
 
-def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped_docker=False,native_host=False,native_docker=False,execute=None):
+def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,native_host=False,native_docker=False,execute=None):
     from web_acceptance import execute_owned
     from project_layout import project_state
     import offline_postgres
@@ -121,12 +121,9 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped
               'FLUTTER_ROOT','PUB_CACHE','VIRTUAL_ENV','XDG_CACHE_HOME','SYSTEMROOT','TMPDIR'}
         if native_host:
             keep.update({'USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','TEMP','TMP','WINDIR','SYSTEMDRIVE','PROGRAMFILES','PLAYWRIGHT_BROWSERS_PATH'})
-        if native_docker and (not native_host or scoped_docker):raise ValueError('Native Docker requires approved native host execution')
+        if native_docker and not native_host:raise ValueError('Native Docker requires approved native host execution')
         env=offline_postgres.clean_environment({k:v for k,v in os.environ.items() if k in keep},database_env)
         env['CI']='true'
-        if scoped_docker:
-            import docker_gateway
-            docker_gateway.environment(env,True)
         if native_docker:
             from managed_backend import local_docker_environment
             local_docker_environment(env)
