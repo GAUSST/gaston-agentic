@@ -285,7 +285,6 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,managed_
         return result
 
     if backend:
-        import managed_backend
         if managed_run is None:
             return {'status':'blocked','project':project,'visual_only':True,'backend_project':backend,
                     'reason_code':'NETWORK_APPROVAL_REQUIRED','reason':'Managed visual inspection needs a shared native backend lifecycle; request scoped native host approval for visual_web, or run actual offline Playwright specs.'}
