@@ -30,6 +30,102 @@ class GatewayPolicyTests(unittest.TestCase):
         finally:
             left.close();right.close()
 
+    def test_foreground_attach_and_wait_options_are_narrow(self):
+        from urllib.parse import parse_qs
+        self.assertEqual(parse_qs(dg._attach_flags('stream=1&stdout=1&stderr=1&stdin=0')),
+                         {'stdin':['0'],'stream':['1'],'stdout':['1'],'stderr':['1'],'logs':['0']})
+        for query in ('stdin=1&stdout=1&stream=1','stdout=1','stream=1',
+                      'stream=1&stdout=1&stdout=0','stream=1&stdout=1&extra=secret',
+                      'stream=1&stdout=maybe'):
+            with self.subTest(query=query),self.assertRaises(dg.Denied):dg._attach_flags(query)
+        self.assertEqual(dg._wait_target('/owned',''),'/owned/wait')
+        self.assertEqual(dg._wait_target('/owned','condition=next-exit'),'/owned/wait?condition=next-exit')
+        self.assertEqual(dg._wait_target('/owned','condition=removed'),'/owned/wait?condition=next-exit')
+        self.assertEqual(dg._wait_target('/owned','condition=not-running'),'/owned/wait?condition=not-running')
+        with self.assertRaises(dg.Denied):dg._wait_target('/owned','condition=unknown')
+        self.assertEqual(dg._diagnostic_route('POST','/v1.44/containers/'+'a'*64+'/attach?secret=value'),
+                         {'method':'POST','endpoint':'containers','action':'attach'})
+        self.assertNotIn('secret',str(dg._diagnostic_route('GET','/containers/private-id/secret?secret=value')))
+
+    def test_api_pipe_preserves_output_after_client_half_close(self):
+        import threading
+        a,client=socket.socketpair();b,upstream=socket.socketpair()
+        with a,client,b,upstream:
+            worker=threading.Thread(target=dg.pipe,args=(a,b),kwargs={'idle_timeout':3,'half_close':True},daemon=True)
+            worker.start()
+            client.settimeout(3);upstream.settimeout(3)
+            client.sendall(b'request');client.shutdown(socket.SHUT_WR)
+            received=b''
+            while True:
+                chunk=upstream.recv(64)
+                if not chunk:break
+                received+=chunk
+            self.assertEqual(received,b'request')
+            upstream.sendall(b'response');upstream.shutdown(socket.SHUT_WR)
+            received=b''
+            while True:
+                chunk=client.recv(64)
+                if not chunk:break
+                received+=chunk
+            self.assertEqual(received,b'response')
+            worker.join(3);self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(sys.platform=='linux','Unix Docker API handshake fixture')
+    def test_owned_attach_preserves_upgrade_and_multiplexed_bytes(self):
+        import socketserver
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/'daemon.sock')
+            observed=[]
+            payload=b'\x01\x00\x00\x00\x00\x00\x00\x03out\x02\x00\x00\x00\x00\x00\x00\x03err'
+            class Daemon(socketserver.BaseRequestHandler):
+                def handle(self):
+                    self.request.settimeout(3)
+                    raw=b''
+                    while b'\r\n\r\n' not in raw:
+                        chunk=self.request.recv(4096)
+                        if not chunk:return
+                        raw+=chunk
+                    observed.append(raw)
+                    # Header and first stream bytes share a read; nothing may
+                    # discard those bytes or apply HTTP body framing to them.
+                    self.request.sendall(b'HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n'+payload)
+            daemon=dg.background(dg.UnixServer(path,Daemon))
+            api=dg.background(dg.TCPServer(('127.0.0.1',0),dg.APIHandler))
+            broker=dg.Broker(path,tmp);api.broker=broker
+            cid='a'*64;broker.containers[cid]={}
+            def attach(container,query):
+                with socket.create_connection(api.server_address,timeout=5) as client:
+                    dg.greeting(client)
+                    client.settimeout(5)
+                    client.sendall(('POST /v1.44/containers/'+container+'/attach?'+query+
+                        ' HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n').encode())
+                    client.shutdown(socket.SHUT_WR)
+                    raw=b''
+                    while True:
+                        chunk=client.recv(4096)
+                        if not chunk:break
+                        raw+=chunk
+                    return raw
+            try:
+                flags='stream=1&stdout=1&stderr=1'
+                self.assertIn(b'403',attach('b'*64,flags).split(b'\r\n',1)[0])
+                self.assertIn(b'403',attach(cid,flags+'&stdin=1').split(b'\r\n',1)[0])
+                self.assertEqual(observed,[])
+                failure=broker.trace.snapshot()['last_failure']
+                self.assertEqual((failure['method'],failure['endpoint'],failure['action'],failure['http_status']),
+                                 ('POST','containers','attach',403))
+                raw=attach(cid,flags)
+                head,body=raw.split(b'\r\n\r\n',1)
+                self.assertTrue(head.startswith(b'HTTP/1.1 101'))
+                self.assertEqual(body,payload)
+                self.assertEqual(len(observed),1)
+                self.assertIn(b'stdin=0',observed[0])
+                self.assertNotIn(cid,json.dumps(broker.trace.snapshot()))
+                self.assertIn('attach_upgrade_ok',[e['stage'] for e in broker.trace.snapshot()['events']])
+            finally:
+                broker.closing=True
+                for server in (api,daemon):server.shutdown();server.server_close()
+
     def test_only_declared_readonly_fixture_mounts_become_owned_volumes(self):
         source='/example/project/fixture';target='/app/fixture'
         fixtures={(source,target):'owned-volume'}
@@ -636,15 +732,13 @@ test('hosted desktop and mobile layouts', async ({page}) => {
                 'source=Path('+repr(str(source/'index.html'))+')\n'
                 '(dist/"index.html").write_text(source.read_text().replace("Workspace source","Fresh generated dist"))\n'
                 'port=os.environ["HOSTED_FIXTURE_PORT"]\n'
-                'argv='+repr(['docker','run','-d','--pull=never','--network','host',
+                'argv='+repr(['docker','run','--rm','--pull=never','--network','host',
                               '-v',str(source)+':/app/source:ro',
                               '-v',str(dist)+':/usr/share/nginx/html:ro',
                               '-v',str(template)+':/etc/nginx/templates/default.conf.template:ro',
                               '-v',str(snippet)+':/etc/nginx/snippets/dashboard-headers.conf:ro'])+'\n'
                 'argv+=["-e","HOSTED_FIXTURE_PORT="+port,'+repr(image)+']\n'
-                'cid=subprocess.check_output(argv,text=True,timeout=60).strip()\n'
-                'try: subprocess.run(["docker","wait",cid],check=True)\n'
-                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n')
+                'subprocess.run(argv,check=True)\n')
             compile(launch.read_bytes(),str(launch),'exec')
             import shlex
             selector='import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
@@ -761,6 +855,14 @@ else:raise AssertionError('direct egress allowed')
 probe=api('POST','/containers/create',{'Image':'python:3.12-alpine','Cmd':['python','-c',PROBE]},201)['Id']
 api('POST','/containers/'+probe+'/start',expected=204)
 assert api('POST','/containers/'+probe+'/wait')['StatusCode']==0
+# Exercise the real foreground attach, stdout/stderr multiplexing and
+# nonzero exit status (including --rm) before the detached compatibility test.
+for auto_remove in ([],['--rm']):
+    foreground=subprocess.run(['docker','run',*auto_remove,'--pull=never','python:3.12-alpine',
+        'python','-c','import sys; print("foreground-out",flush=True); print("foreground-err",file=sys.stderr,flush=True); sys.exit(7)'],
+        text=True,capture_output=True,timeout=40)
+    assert foreground.returncode==7,(foreground.returncode,foreground.stdout,foreground.stderr)
+    assert 'foreground-out' in foreground.stdout and 'foreground-err' in foreground.stderr,(foreground.stdout,foreground.stderr)
 # Exercise real Docker CLI serialization, not just hand-built API bodies.
 cli=subprocess.check_output(['docker','run','-d','--pull=never','python:3.12-alpine','python','-c',PROBE],text=True,timeout=30).strip()
 assert subprocess.check_output(['docker','wait',cli],text=True,timeout=30).strip()=='0'

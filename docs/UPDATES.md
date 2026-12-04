@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.2.10
+
+- Support foreground noninteractive Docker runs through an owned, output-only HTTP upgrade for stdout/stderr; preserve multiplexed bytes, client half-close and foreground exit status. Keep daemon auto-removal under owned cleanup; never relay stdin or arbitrary upgraded requests. Report sanitized method, endpoint, action and status for gateway denials. Real Nginx hosted browser fixture now uses foreground `docker run --rm`; the real Docker CLI fixture verifies both stdout/stderr and a nonzero exit with and without `--rm`.
+
 ## v2.2.9
 
 - Accept a single declared read-only Nginx snippets/*.conf file mount alongside existing template and conf.d fixtures. Keep whole-directory snippet mounts and unrelated /etc paths blocked. Extend the real nested hosted Nginx/Chromium regression to require the included snippet's HTTP header at desktop/mobile widths.
