@@ -257,6 +257,7 @@ class GatewayPolicyTests(unittest.TestCase):
             root=Path(tmp);broker=dg.Broker('unused',tmp)
             @contextmanager
             def session(**kwargs):
+                broker.trace=kwargs['trace']
                 yield broker
             def worker(*args,**kwargs):
                 with self.assertRaises(dg.ContractDenied):
@@ -271,6 +272,26 @@ class GatewayPolicyTests(unittest.TestCase):
             self.assertEqual({item['code'] for item in result['docker_contract_denials']},
                              {'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'})
             self.assertNotIn('/project/config',json.dumps(result))
+            trace=result['docker_trace']
+            self.assertEqual(trace['last_failure']['stage'],'container_contract_denied')
+            self.assertTrue((root/trace['log_path']).is_file())
+            self.assertIn('worker_returned',[event['stage'] for event in trace['events']])
+
+    def test_diagnostic_trace_records_rejection_without_raw_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp)
+            with patch.object(dg,'request',return_value=(403,{},b'private diagnostic token')):
+                with self.assertRaises(dg.GatewayError):
+                    broker.call('POST','/containers/create',{'Env':['SECRET=private-value']})
+            snapshot=broker.trace.snapshot()
+            self.assertEqual(snapshot['last_failure']['stage'],'daemon_rejected')
+            self.assertEqual(snapshot['last_failure']['http_status'],403)
+            self.assertNotIn('private',json.dumps(snapshot))
+            for _ in range(200):broker.trace.record('test_event')
+            snapshot=broker.trace.snapshot()
+            self.assertLessEqual(len(snapshot['events']),160)
+            self.assertGreater(snapshot['omitted_events'],0)
+            self.assertEqual(snapshot['last_failure']['http_status'],403)
 
     def test_legacy_hosted_compatibility_requires_explicit_exact_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
