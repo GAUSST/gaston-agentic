@@ -971,20 +971,27 @@ def prepare_java(root):
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
     (source/'RealMySQLTest.java').write_text(JAVA_MYSQL_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
-    cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
-    command=['mvn','-B','-ntp','-U','-Dmaven.repo.local='+str(cache),
-             '-Dmaven.wagon.http.retryHandler.count=8','-Dtest=CacheWarmupTest','test']
-    for attempt in range(4):
+    cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True,exist_ok=True)
+    command=['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),
+             '-Dmaven.wagon.http.retryHandler.count=2','-Dtest=CacheWarmupTest','test']
+    # A restored complete cache needs no network. Never claim readiness
+    # without executing the warmup against that exact offline repository.
+    offline=command+['-o']
+    try:
+        subprocess.run(offline,cwd=project,check=True,timeout=45)
+        return
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+        print('Java fixture cache incomplete; bounded online preparation required',flush=True)
+    for attempt in range(2):
         try:
-            subprocess.run(command,cwd=project,check=True,timeout=600)
+            subprocess.run(command+['-U'],cwd=project,check=True,timeout=150)
             break
-        except subprocess.CalledProcessError:
-            if attempt==3:
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            if attempt==1:
                 raise
-            # Maven Central occasionally returns HTTP 429 during hosted CI.
-            # Keep successful downloads. -U forces a recheck of cached missing
-            # artifacts rather than repeating a stale negative lookup.
-            time.sleep(30*(attempt+1))
+            print('Java fixture dependency fetch failed; one retry in 20 seconds',flush=True)
+            time.sleep(20)
+    subprocess.run(offline,cwd=project,check=True,timeout=45)
 
 
 class UnixProxyTests(unittest.TestCase):
@@ -1035,24 +1042,43 @@ class UnixProxyTests(unittest.TestCase):
 
 
 class PrepareJavaRetryTests(unittest.TestCase):
+    def test_prepare_java_uses_restored_cache_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess,'run') as run:
+            (Path(tmp)/'.agentic/local/backend-dependencies/maven-repository').mkdir(parents=True)
+            prepare_java(tmp)
+        run.assert_called_once()
+        self.assertIn('-o',run.call_args.args[0])
+        self.assertNotIn('-U',run.call_args.args[0])
+
     def test_prepare_java_retries_transient_maven_repository_failure(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(subprocess,'run',side_effect=[
                  subprocess.CalledProcessError(1,['mvn']),
-                 subprocess.CalledProcessError(1,['mvn']),None]) as run, \
+                 subprocess.CalledProcessError(1,['mvn']),None,None]) as run, \
              patch('time.sleep') as sleep:
             prepare_java(tmp)
-        self.assertEqual(run.call_count,3)
+        self.assertEqual(run.call_count,4)
+        self.assertIn('-o',run.call_args_list[0].args[0])
+        self.assertIn('-o',run.call_args_list[-1].args[0])
         self.assertTrue(all('-U' in c.args[0] and '-o' not in c.args[0]
-                            for c in run.call_args_list))
+                            for c in run.call_args_list[1:-1]))
         import xml.etree.ElementTree as ET
         ns={'m':'http://maven.apache.org/POM/4.0.0'}
         plugins={x.findtext('m:artifactId',namespaces=ns):x.findtext('m:version',namespaces=ns)
                  for x in ET.fromstring(JAVA_POM).findall('m:build/m:plugins/m:plugin',ns)}
         self.assertEqual(plugins['maven-resources-plugin'],'3.3.1')
-        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=8' in c.args[0]
+        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=2' in c.args[0]
                             for c in run.call_args_list))
-        self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[20])
+
+    def test_prepare_java_stops_after_two_online_timeouts(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(subprocess,'run',side_effect=subprocess.TimeoutExpired(['mvn'],150)) as run, \
+             patch('time.sleep') as sleep:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                prepare_java(tmp)
+        self.assertEqual(run.call_count,3)
+        sleep.assert_called_once_with(20)
 
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Testcontainers hosted CI fixture')
