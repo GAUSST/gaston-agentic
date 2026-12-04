@@ -4,7 +4,7 @@
 
 - Source-free application root README and Git ignore files use normal scoped edits rather than legacy toolkit filename protection. Engine/provider state, instruction files and unrelated task scopes remain protected.
 - Direct developer terminal command `dev configure-env path/to/.env.local VARIABLE_NAME` adds a single-token credential to an ignored, untracked local application environment file without accepting the value in arguments or MCP. No automatic overwrite, tracking, network change or project setup reset.
-- Exclude environment-file variants from Git inspection and commit selection; check the full staged index before adding unrelated ordinary files. Protect environment variants from operational log reads. Ordinary templates are not yet distinguished by this patch.
+- Exclude environment-file variants from Git inspection and commit selection; check the full staged index before adding unrelated ordinary files. Protect environment variants from operational log reads. Exact .env.example placeholder templates remain ordinary application source; do not put real credentials there.
 
 ## v2.2.6
 

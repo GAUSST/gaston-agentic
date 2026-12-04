@@ -192,7 +192,8 @@ def path_for(root, name, *, scope=False):
     relative=relative_path(root,name)
     rel=PurePosixPath(relative)
     def folded(value):return value.casefold() if os.name=='nt' else value
-    if any(x.casefold().startswith('.env') for x in rel.parts):
+    from workspace_git import private_environment_path
+    if private_environment_path(relative):
         raise ValueError('Private environment file: '+name+'; for an ignored local API key, ask the developer to use dev configure-env in their own terminal (never include its value in a tool call)')
     if any(folded(x) in {folded(item) for item in PRIVATE} for x in rel.parts):
         raise ValueError('Private or unsafe path: '+name)
