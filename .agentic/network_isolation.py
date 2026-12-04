@@ -327,15 +327,29 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                     'reason_code':'DOCKER_FIXTURE_CONFLICT'}
         if operation=='backend' and options.get('goal')=='test-compile':
             return blocked('Compile-only checks do not require Docker')
+        trace=docker_gateway.DiagnosticTrace()
+        local=None
+        def trace_result():
+            from platform_compat import persist_verification_log
+            snapshot=trace.snapshot()
+            log_path=persist_verification_log(local/'verification-logs' if local else None,
+                                               json.dumps(snapshot,indent=2),'')
+            evidence={**snapshot,'events':snapshot['events'][-12:]}
+            if log_path:evidence['log_path']=Path(log_path).resolve().relative_to(root).as_posix()
+            return evidence
         try:
+            local=_local_runtime_directory(root)
+            trace.record('contract_preflight')
             declaration={'invocation':invocation} if invocation is not None else {}
             fixtures=docker_gateway.requested_fixtures(root,relative_path,operation,**declaration)
             hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation,**declaration)
-            local = _local_runtime_directory(root)
-            with docker_gateway.session(directory_parent=local, **({'fixtures':fixtures} if fixtures else {}),
+            trace.record('contract_ready',fixture_count=len(fixtures),hosted=bool(hosted))
+            with docker_gateway.session(directory_parent=local,trace=trace, **({'fixtures':fixtures} if fixtures else {}),
                                         **({'hosted_compatibility':hosted} if hosted else {})) as broker:
+                trace.record('worker_started')
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
+                trace.record('worker_returned',status=result.get('status') if result.get('status') in ('pass','fail','blocked') else 'unknown')
                 images=sorted(broker.image_ids)
                 with broker.lock:
                     issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
@@ -344,7 +358,7 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                     hosted_port=next(iter(broker.hosted_ports.values()),None)
                     fixture_staged_count=len(broker.fixture_staged)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
-                    'docker_images':images,'docker_cleanup':'complete',
+                    'docker_images':images,'docker_cleanup':'complete','docker_trace':trace_result(),
                     'docker_fixture_count':len(fixtures),'docker_fixture_staged_count':fixture_staged_count,
                     **({'docker_fixture_contract_source':'invocation'} if invocation is not None else {}),
                     **({'docker_hosted_compatibility_used':True,
@@ -353,9 +367,10 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                         'docker_contract_note':'Observed rejected container-create or hosted-start requests; not proof of the cause of every test failure.'}
                        if issues else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
+            trace.record('verification_blocked',failed=True,error_type=type(exc).__name__)
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
-                    'docker_cleanup':'unconfirmed'}
+                    'docker_cleanup':'unconfirmed','docker_trace':trace_result()}
     try:
         if database:
             local = _local_runtime_directory(root)
@@ -522,8 +537,12 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
         import web_acceptance
         from project_layout import project_state
         def execute(argv, *, cwd, env, timeout):
-            result = web_acceptance.execute_owned(argv, cwd=cwd, env=env, timeout=timeout,
-                                                  log_dir=project_state(root)/'local/verification-logs')
+            result = web_acceptance.execute_with_diagnostics(argv,cwd=cwd,env=env,timeout=timeout,
+                                                  local=_local_runtime_directory(root))
+            diagnostics=result.get('browser_diagnostics',{})
+            if isinstance(diagnostics.get('artifact_dir'),str):
+                try:diagnostics['artifact_dir']=Path(diagnostics['artifact_dir']).resolve().relative_to(root.resolve()).as_posix()
+                except (OSError,ValueError):diagnostics.pop('artifact_dir',None)
             if isinstance(result.get('log_path'), str):
                 try:
                     result['log_path'] = Path(result['log_path']).resolve().relative_to(root.resolve()).as_posix()
