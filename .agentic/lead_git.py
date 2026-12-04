@@ -195,8 +195,13 @@ def commit(root: Path, project: dict | None = None, *, repository: str,
         repo = _repo(root.resolve(), project, repository)
         selected = _literal_paths(repo, paths)
         entries = _status_entries(repo)
-        unrelated_staged=[e['path'] for e in entries
-                          if e['index'] not in (' ', '?') and e['path'] not in set(selected)]
+        # Inspection excludes private files; commit preflight must inspect the
+        # entire index by name, without ever reading excluded file contents.
+        index = _git(repo, 'diff', '--cached', '--name-only', '-z')
+        if index.returncode != 0:
+            return {'status':'blocked','reason':'Cannot establish complete staged-file scope'}
+        unrelated_staged=[os.fsdecode(name) for name in index.stdout.split(b'\0')
+                          if name and os.fsdecode(name) not in set(selected)]
         if unrelated_staged:
             return {'status':'blocked','reason':'Unrelated staged files detected; refusing to include them in the commit',
                     'staged_paths':unrelated_staged[:75]}
