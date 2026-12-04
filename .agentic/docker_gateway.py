@@ -852,6 +852,7 @@ class Broker:
                 clean,ports=sanitized_create(translated,self.network_id,None,self.token,fixtures=self.fixture_volumes)
             except ContractDenied as exc:
                 self.contract_issues.update(exc.codes)
+                self.trace.record('container_contract_denied',failed=True,contract_codes=list(exc.codes))
                 raise
             self.trace.record('container_create_validated',hosted=hosted,mount_count=len(clean['HostConfig'].get('Mounts',[])))
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
@@ -914,6 +915,7 @@ class Broker:
 
     def _discover_hosted_port(self):
         excluded={CONTAINER_BACKEND_PORT,self.hosted_compatibility['backend_port']}
+        candidates=set()
         deadline=time.monotonic()+10
         while time.monotonic()<deadline:
             candidates={p for p in self._hosted_listener_ports() if p>=1024 and p not in excluded}
