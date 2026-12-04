@@ -27,14 +27,19 @@ class LocalEnvironmentTests(unittest.TestCase):
     def git(self,*args):
         return subprocess.run(['git',*args],cwd=self.root,check=True,capture_output=True)
 
-    def test_central_application_readme_and_ignore_follow_normal_scope(self):
+    def test_central_application_root_files_follow_normal_scope(self):
         with patch.object(orch,'central_mode',return_value=True):
-            for name in ('README.md','.gitignore','.env.example'):
+            for name in ('README.md','.gitignore','.env.example','AGENTS.md','CLAUDE.md','dev'):
                 self.assertEqual(orch.path_for(self.root,name),self.root/name)
-            for name in ('.env.local','.ENV.local','.gaston/config.json','AGENTS.md'):
+            for name in ('.env.local','.ENV.local','.gaston/config.json','.agentic/native_hooks.py'):
                 with self.assertRaises(ValueError):orch.path_for(self.root,name)
         with patch.object(orch,'central_mode',return_value=False):
-            for name in ('README.md','.gitignore'):
+            for name in ('README.md','.gitignore','AGENTS.md','CLAUDE.md','dev'):
+                with self.assertRaises(ValueError):orch.path_for(self.root,name)
+        (self.root/'.agentic').mkdir()
+        (self.root/'.agentic/manifest.json').write_text('{}')
+        with patch.object(orch,'central_mode',return_value=True):
+            for name in ('AGENTS.md','CLAUDE.md','dev'):
                 with self.assertRaises(ValueError):orch.path_for(self.root,name)
 
     def test_local_entry_preserves_existing_values_and_never_overwrites(self):
@@ -73,6 +78,22 @@ class LocalEnvironmentTests(unittest.TestCase):
             self.assertNotIn(secret,str(result))
             self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
             self.assertFalse((self.root/'task-12345678').exists())
+
+    def test_local_configuration_does_not_require_a_dummy_implementation_task(self):
+        import verification_mcp as vm
+        secret='synthetic_direct_key'
+        args={'purpose':'local_configuration','edits':[{'path':'.env.local','variable':'API_KEY','value':secret}]}
+        with patch.object(vm,'ROOT',self.root),patch.object(vm,'_task_folder') as task, \
+             patch.object(vm,'_approval_session',return_value=('codex','session')), \
+             patch.object(vm,'_native_approval_context',return_value=('Set API_KEY='+secret+' in .env.local','event',None,[])), \
+             patch.object(orch,'active_builders',return_value=[]),patch('verification_coordination.assert_write_allowed'):
+            result=vm.lead_edit_files(args)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertNotIn('task_id',result)
+            self.assertNotIn(secret,str(result))
+            task.assert_not_called()
+            with self.assertRaises(ValueError):vm.lead_edit_files({'purpose':'implementation','edits':[]})
+        self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
 
     def test_prior_key_accepts_natural_language_scoped_consent(self):
         import verification_mcp as vm
