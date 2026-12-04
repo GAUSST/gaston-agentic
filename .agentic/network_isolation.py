@@ -341,14 +341,16 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                     issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
                             for code in sorted(broker.contract_issues)]
                     hosted_used=broker.hosted_container is not None
+                    hosted_port=next(iter(broker.hosted_ports.values()),None)
+                    fixture_staged_count=len(broker.fixture_staged)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete',
-                    'docker_fixture_count':len(fixtures),
+                    'docker_fixture_count':len(fixtures),'docker_fixture_staged_count':fixture_staged_count,
                     **({'docker_fixture_contract_source':'invocation'} if invocation is not None else {}),
                     **({'docker_hosted_compatibility_used':True,
-                        'docker_hosted_web_port':hosted['web_port']} if hosted_used and hosted else {}),
+                        'docker_hosted_web_port':hosted_port} if hosted_used and hosted else {}),
                     **({'docker_contract_denials':issues,
-                        'docker_contract_note':'Observed rejected container-create requests; not proof of the cause of every test failure.'}
+                        'docker_contract_note':'Observed rejected container-create or hosted-start requests; not proof of the cause of every test failure.'}
                        if issues else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
