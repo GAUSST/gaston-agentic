@@ -1,5 +1,14 @@
 # Publishing and updating Gaston
 
+## v2.2.8
+
+- Support reviewed hosted browser fixtures outside nested gates, including generated assets captured at container creation, narrow Nginx configuration mounts and automatic discovery of a single private web listener. Retain cached-image restrictions, private relay isolation and owned cleanup.
+- Persist bounded Docker lifecycle diagnostics and retain private Playwright traces on isolated browser failures. Do not infer a layout defect's cause from host load or a passing focused rerun.
+- Accept genuine natural-language consent for a previously supplied local configuration entry, without requesting the key again or requiring a dummy implementation task. Preserve ignored/untracked file requirements, no-overwrite behavior and secret-free task evidence.
+- Enable ordinary native development network access for workspace-write Codex sessions; select Claude auto mode where supported with an acceptEdits fallback for older versions. Default routine Codex Lead permissions without a startup question; preserve saved choices and native managed restrictions. Managed offline verification remains isolated.
+- Treat initial task scope as coordination rather than a native edit permission list. Central application root files remain application-owned; independently attributed changes extend scope during reconciliation. Dead verification owners do not permanently prevent ordinary editing. Preserve protected toolkit paths, real concurrency safeguards and independent acceptance.
+- Bound hosted CI dependency preparation, probe actual browser startup before installing missing system dependencies, and reuse a verified offline Maven fixture cache. Keep real browser, database and scoped Docker integrations mandatory.
+
 ## v2.2.7
 
 - Source-free application root README and Git ignore files use normal scoped edits rather than legacy toolkit filename protection. Engine/provider state, instruction files and unrelated task scopes remain protected.

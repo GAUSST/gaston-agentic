@@ -119,43 +119,23 @@ def _documentation_target(value: object, root: Path) -> bool:
 
 
 def block_native_builder_tool(event):
-    """Reject known direct file writes outside current scope; native shell is not a path sandbox."""
-    from builder_compile import active_attempt
-    from orchestration import read_record,path_for,within
+    """Protect workspace boundaries, not the Builder's advisory task scope.
+
+    Native file operations do not require an active task or a predeclared
+    filename. The actual changed paths remain subject to independent review.
+    """
+    from orchestration import path_for
     tool=str(event.get('tool_name',''))
     if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
-    active=active_attempt(ROOT)
-    # A manually opened Builder conversation has no task grant.
-    if not active:
-        print('Gaston Builder: no active delegated write scope.',file=sys.stderr);raise SystemExit(2)
-    folder,_=active;scope=read_record(folder/'task.json').get('write_scope') or []
-    info=event.get('tool_input');paths=[]
-    if tool in ('apply_patch','ApplyPatch'):
-        # Codex PreToolUse sends the raw patch in tool_input.command, not
-        # a shell command. Older providers/fixtures may use patch or input.
-        # Never select one of conflicting representations of the mutation.
-        patch = info if isinstance(info, str) else None
-        if isinstance(info, dict):
-            values = [info[key] for key in ('command', 'patch', 'input') if key in info]
-            if values and all(isinstance(value, str) and value == values[0] for value in values):
-                patch = values[0]
-        if isinstance(patch, str):
-            # The provider trims the patch envelope; preserve every operation,
-            # including both sides of a move, and handle CRLF transport.
-            paths = re.findall(r'^\*\*\* (?:Add File:|Update File:|Delete File:|Move to:) (.+)$', patch.strip().replace('\r\n', '\n'), re.M)
-    elif isinstance(info,dict):
-        if tool=='mcp__filesystem__move_file':paths=[info.get('source'),info.get('destination')]
-        else:paths=[info.get('file_path') or info.get('path') or info.get('notebook_path')]
     try:
-        if not paths:raise ValueError('Unrecognized direct edit input')
+        paths=_native_edit_paths(tool,event.get('tool_input'))
+        if not paths or any(not isinstance(name,str) for name in paths):
+            raise ValueError('Unrecognized direct edit input')
         for name in paths:
-            if not isinstance(name,str):raise ValueError('Missing edit path')
-            from orchestration import relative_path
-            name=relative_path(ROOT,name)
-            target=path_for(ROOT,name,scope=True)
-            if not within(target.relative_to(ROOT.resolve()).as_posix(),scope):raise ValueError('Outside approved task scope: '+name)
-    except (ValueError,OSError) as exc:
-        print('Gaston Builder: '+str(exc)+'. Ask the Lead for a scope extension.',file=sys.stderr);raise SystemExit(2)
+            path_for(ROOT,name,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file'))
+    except (ValueError,OSError,RuntimeError,TypeError) as exc:
+        print('Gaston Builder: '+str(exc),file=sys.stderr)
+        raise SystemExit(2)
 
 
 def _claude_memory_target(value, event, provider):
@@ -330,7 +310,9 @@ def refresh_central_claude_hooks(root: Path) -> bool:
 def receive(provider: str, event: dict) -> str:
     """Return a brief status for tests; hook CLI prints nothing to models."""
     role=registered_role(provider,event)
-    if event.get('hook_event_name')=='PreToolUse' and role in (None,'builder') and os.environ.get('GASTON_BUILDER_TASK_ID') and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve():
+    if (event.get('hook_event_name')=='PreToolUse'
+            and (role=='builder' or (role is None and os.environ.get('GASTON_BUILDER_TASK_ID')))
+            and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve()):
         block_native_builder_tool(event)
     if role is None:
         if event.get('hook_event_name')=='PreToolUse' and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve():

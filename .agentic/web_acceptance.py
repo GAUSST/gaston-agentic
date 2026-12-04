@@ -201,6 +201,38 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             'reason':'No isolated startup contract: configure Playwright webServer or gaston-web-e2e.json with backend_project. Do not restart Lead or export variables to repair this.'}
 
 
+def execute_with_diagnostics(argv, *, cwd, env, timeout, local):
+    """Retain failure traces privately without changing app or test source."""
+    import tempfile
+    from platform_compat import protect_private_path
+    local=Path(local)
+    artifact_dir=None
+    try:
+        parent=local/'browser-traces'
+        parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if parent.is_symlink():raise OSError('Linked browser trace directory')
+        if os.name!='nt':parent.chmod(0o700)
+        protect_private_path(parent)
+        artifact_dir=Path(tempfile.mkdtemp(prefix='run-',dir=parent))
+        protect_private_path(artifact_dir)
+    except (OSError,ValueError,RuntimeError):
+        artifact_dir=None
+    command=[*argv,'--trace','retain-on-failure','--output',str(artifact_dir)] if artifact_dir else argv
+    started=__import__('time').monotonic()
+    result=execute_owned(command,cwd=cwd,env=env,timeout=timeout,log_dir=local/'verification-logs')
+    info={'elapsed_ms':round((__import__('time').monotonic()-started)*1000),
+          'trace_mode':'retain-on-failure' if artifact_dir else 'unavailable',
+          'exit_code':result.get('exit_code')}
+    if artifact_dir:
+        # Return only the directory and count; traces can contain sensitive
+        # test screenshots or request data and are never uploaded by Gaston.
+        try:info['trace_count']=sum(1 for p in artifact_dir.rglob('trace.zip') if p.is_file() and not p.is_symlink())
+        except OSError:info['trace_count']=None
+        info['artifact_dir']=str(artifact_dir)
+    result['browser_diagnostics']=info
+    return result
+
+
 def execute_owned(argv, *, cwd, env, timeout, log_dir=None):
     """Playwright webServer and browser processes belong to this invocation."""
     from platform_compat import popen_kwargs, stop_owned

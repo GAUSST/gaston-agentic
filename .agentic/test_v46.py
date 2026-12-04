@@ -152,12 +152,14 @@ class ScopeLifecycleTests(Fixture):
         other=self.root/'.agentic/runs/other-task-46';orch.put(other/'lead-edits.json',{'files':{outside:{'edited_at':101,'after_sha256':'d'}}})
         result=orch.scope_observation(self.root,self.folder,before,after,[self.code],[])
         self.assertEqual(result['pending_paths'],[]);self.assertEqual(result['matching_lead_ledger'],[outside])
-    def test_scope_reconciliation_requires_exact_scope_and_facts(self):
+    def test_scope_reconciliation_extends_reviewed_scope_in_one_operation(self):
         outside='backend/pom.xml';build=orch.read_record(self.folder/'build.json');build.update(status='blocked',scope_review_required=[outside],out_of_scope_reported=[outside],scope_prior_status='done',scope_prior_questions=[]);orch.put(self.folder/'build.json',build);orch.put(self.folder/'state.json',{'stage':'needs_lead_decision'})
         decision={outside:{'attribution':'builder','evidence':'Reviewed the actual change and original task diff'}}
-        with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,decision)
-        orch.extend_task_scope(self.root,self.folder.name,[outside],'Required shared build configuration')
+        with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,{outside:{'attribution':'builder','evidence':''}})
+        with patch.object(orch,'active_builders',return_value=[{'task_id':'other','scope':[outside]}]):
+            with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,decision)
         result=orch.reconcile_scope(self.root,self.folder.name,decision)
+        self.assertIn(outside,orch.read_record(self.folder/'task.json')['write_scope'])
         self.assertEqual(result['stage'],'awaiting_lead_review');self.assertIn(outside,orch.read_record(self.folder/'build.json')['changed_files'])
         self.assertFalse(orch.read_record(self.folder/'state.json').get('lead_verified'))
     def test_scope_reconciliation_preserves_unrelated_blockers(self):
@@ -169,8 +171,12 @@ class ScopeLifecycleTests(Fixture):
         orch.put(self.folder/'worker.json',{'attempt':ATTEMPT});orch.put(self.folder/'state.json',{'stage':'implementing'})
         with patch.object(hooks,'ROOT',self.root),patch.dict(os.environ,{'GASTON_BUILDER_TASK_ID':self.folder.name,'GASTON_BUILDER_ATTEMPT':ATTEMPT}),contextlib.redirect_stderr(io.StringIO()):
             hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':str(self.root/self.code)}})
-            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':'backend/pom.xml'}})
-            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: backend/pom.xml\n*** End Patch'}})
+            hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':'backend/pom.xml'}})
+            hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: backend/pom.xml\n*** End Patch'}})
+            for name in ('.agentic/native_hooks.py','.git/config','../outside.py'):
+                with self.subTest(name=name),self.assertRaises(SystemExit):
+                    hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':name}})
+            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: .agentic/native_hooks.py\n*** End Patch'}})
             hooks.block_native_builder_tool({'tool_name':'Bash'}) # not falsely claimed path sandbox
 
 class CompileTests(Fixture):

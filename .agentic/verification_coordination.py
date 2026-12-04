@@ -102,8 +102,11 @@ def recover_reservation(root,*,developer_confirmed=False):
 
 def assert_write_allowed(root,paths):
     row=active(root)
-    if row and overlaps(paths,row.get('read_scope')):
-        raise ValueError('Write scope overlaps active or unreconciled verification: '+str(row.get('project')))
+    # An interrupted run cannot produce current acceptance. Preserve its
+    # reservation for cleanup before another verification, but do not make
+    # a dead owner a permanent lock on ordinary application development.
+    if row and row.get('owner_state')!='dead' and overlaps(paths,row.get('read_scope')):
+        raise ValueError('Write scope overlaps active verification: '+str(row.get('project')))
 
 def _safe_project(root,project):
     if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:return None

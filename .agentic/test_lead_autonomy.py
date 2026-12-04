@@ -142,23 +142,25 @@ class NativeLeadTests(unittest.TestCase):
             self.assertIn('declares approval_policy=never',eng.codex_approval_notice(self.root))
         self.assertFalse(any('approval_policy' in arg for arg in eng.codex_lead_permission_args(interactive=True)))
 
-    def test_codex_interactive_approval_is_explicit_and_scoped(self):
+    def test_codex_development_network_enabled_without_setup_question(self):
         import setup_wizard as sw
-        pref={}
         with patch.object(sw,'yesno',return_value=True) as ask:
-            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=True),'on-request')
+            self.assertEqual(sw.select_codex_lead_approval({},interactive=True),'inherit')
+            self.assertEqual(sw.select_codex_lead_approval({},interactive=True,change=True),'on-request')
             ask.assert_called_once()
-            self.assertFalse(ask.call_args.kwargs['default'])
-        self.assertEqual(pref,{})
         with patch.object(sw,'yesno',return_value=False) as ask:
-            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=True),'inherit')
-            self.assertEqual(sw.select_codex_lead_approval(pref,interactive=False),'inherit')
+            self.assertEqual(sw.select_codex_lead_approval({},interactive=False),'inherit')
             self.assertEqual(sw.select_codex_lead_approval({'codex_lead_approval':'on-request'},interactive=True),'on-request')
-            self.assertEqual(ask.call_count,1)
-        self.assertEqual(eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'),
-                         ['--sandbox','workspace-write','-c','approval_policy="on-request"'])
+            ask.assert_not_called()
+        for args in (eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'),
+                     eng.codex_builder_permission_args('workspace-write',interactive=True),
+                     eng.codex_builder_permission_args('workspace-write',interactive=False)):
+            self.assertIn('sandbox_workspace_write.network_access=true',args)
+            self.assertIn('workspace-write',args)
         self.assertEqual(eng.codex_lead_permission_args(interactive=False,approval_mode='on-request'),
                          ['--sandbox','read-only','-c','approval_policy="never"'])
+        self.assertNotIn('sandbox_workspace_write.network_access=true',eng.codex_builder_permission_args('read-only',interactive=False))
+
 
     def test_native_turn_diagnostics_require_exact_session_and_workspace(self):
         sid='00000000-0000-4000-8000-000000000009'
@@ -250,7 +252,7 @@ class LauncherContractTests(unittest.TestCase):
                 eng.chat_command('claude',handoff_after=False,role='reviewer')
             self.assertEqual(argv[0:3],['claude','--resume','34e29cc8-88de-4801-ac52-1fa148b9b7c5'])
             self.assertNotIn('--tools',argv)
-            self.assertEqual(argv[argv.index('--permission-mode')+1],'default')
+            self.assertIn(argv[argv.index('--permission-mode')+1],('auto','acceptEdits'))
             self.assertIn('mcp__gaston_verify__git_inspect',argv)
             self.assertNotIn('Bash(git status *)',argv)
             self.assertIn('sample-backend',argv[argv.index('--append-system-prompt')+1])
@@ -258,6 +260,15 @@ class LauncherContractTests(unittest.TestCase):
             self.assertNotIn('mcp__gaston_verify__git_commit',argv[argv.index('--allowedTools')+1:argv.index('--append-system-prompt')])
 
 class PromptResumeCompatibilityTests(unittest.TestCase):
+    def test_development_permission_mode_is_auto_on_supported_versions(self):
+        from types import SimpleNamespace
+        for version,mode in [('2.1.300','auto'),('2.1.240','acceptEdits')]:
+            with self.subTest(version=version),patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=version+' (Claude Code)')):
+                self.assertEqual(eng.claude_development_permission_mode(),mode)
+                self.assertEqual(eng.claude_lead_permission_args(interactive=True)[1],mode)
+                self.assertEqual(eng.claude_builder_permission_args()[1],mode)
+                self.assertEqual(eng.claude_builder_permission_args(planning=True)[1],'plan')
+
     def test_supported_claude_version_refreshes_resumed_prompt(self):
         import eng
         from types import SimpleNamespace
