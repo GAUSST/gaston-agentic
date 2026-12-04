@@ -418,7 +418,7 @@ def select_codex_lead_approval(preferences, *, interactive, lang='en', change=Fa
     saved=preferences.get('codex_lead_approval')
     if saved in ('inherit','on-request') and not change:
         return saved
-    if not interactive:
+    if not interactive or not change:
         return saved if saved in ('inherit','on-request') else 'inherit'
     accepted=yesno(tr(lang,
         'Allow this project’s interactive Codex Lead to request native approval (on-request)? This does not approve tools, enable network access or override managed restrictions. No keeps native policy',
@@ -442,10 +442,10 @@ def select_codex_routine_tools(preferences, *, approval_mode, interactive, lang=
 
 
 def select_codex_lead_tool_profile(preferences, *, interactive, lang='en', change=False):
-    """One explicit versioned Lead permission choice for verification and browsers."""
+    """No routine setup question; broader browser parity stays an explicit choice."""
     if not interactive:return 'native'
     saved=preferences.get('codex_lead_tool_profile')
-    if saved in ('native','claude-v1') and not change:return saved
+    if not change:return saved if saved in ('native','claude-v1') else 'native'
     accepted=yesno(tr(lang,
         'Use Claude-style permissions for this project’s Codex Lead? Allow the fixed Gaston coordination, scoped editing, testing, database diagnostics, semantic inspection and routine headed/headless browser tools without repeated tool prompts. Browser interactions can change application data or visit nonlocal websites: use authorized test targets only. Gaston’s explicit Internet, high-risk change and other action-specific consent checks remain required. Arbitrary native commands, unrestricted browser code, uploads and unrelated MCPs retain native restrictions. No keeps existing permissions',
         'Utiliser les permissions de type Claude pour le Lead Codex de ce projet ? Autoriser les outils Gaston définis de coordination, édition limitée, tests, diagnostic de base de données, inspection sémantique et navigation courante sans validations répétées. Le navigateur peut modifier les données ou visiter des sites externes : utilisez seulement les cibles autorisées. Les accords explicites Gaston pour Internet, changements à risque et autres actions restent requis. Les commandes natives arbitraires, le code navigateur sans restriction, téléversements et MCP externes gardent les restrictions natives. Non conserve les permissions existantes'),
