@@ -454,8 +454,8 @@ def _network_approval_prompt(operation, project, *, task_id=None, goal=None, tes
 def _native_approval_context(provider,sid,*,supplied_value=None,value_events=None):
     """Last two genuine user events and visible assistant text between them.
 
-    Optionally collect only the digests of genuine messages containing a
-    supplied value. Never return earlier secret-bearing message text.
+    Optionally collect the event digest and exact span of a supplied value
+    in genuine user text. Never return earlier secret-bearing message text.
     """
     import token_intelligence as ti
     last=None;previous=None;latest_text=None;between=[];shown=[]
@@ -490,7 +490,8 @@ def _native_approval_context(provider,sid,*,supplied_value=None,value_events=Non
             previous=last;last=digest(event);latest_text=text if isinstance(text,str) else None
             if (value_events is not None and isinstance(supplied_value,str) and supplied_value
                     and isinstance(text,str) and supplied_value in text):
-                value_events.add(last)
+                for match in re.finditer(re.escape(supplied_value),text):
+                    value_events.add((last,match.start(),match.end()))
             shown=between;between=[]
         elif isinstance(assistant,str) and last:
             between.append(assistant)
@@ -2279,21 +2280,21 @@ def _local_configuration_consent(edit,args,task_id):
         record=_read_approval(directory/(key+'.json'))
         if (record.get('provider')!=provider or record.get('session')!=sid
                 or record.get('request_event')!=previous or record.get('scope')!=scope
-                or record.get('prompt')!=prompt or record.get('source_event') not in value_events
+                or record.get('prompt')!=prompt or tuple(record.get('source',[])) not in value_events
                 or ' '.join(prompt.split()) not in ' '.join(' '.join(shown).split())):
             return denied()
         # Consume once, before the write. A failed write needs fresh consent.
         receipt=directory/(key+'.approved.json')
         try:
             _write_exclusive_approval(receipt,{'scope':scope,'request_event':previous,
-                'approval_event':event,'source_event':record['source_event']})
+                'approval_event':event,'source':record['source']})
         except FileExistsError:return denied()
         return None
-    # Choose a deterministic matching source digest; the next invocation must
-    # prove the same supplied value appears in that same genuine user event.
+    # Bind the exact span, not just the event: one message can contain
+    # several different credentials. Store no credential bytes or hashes.
     key=_batch_key(provider,sid,event)
     record={'provider':provider,'session':sid,'request_event':event,
-            'scope':scope,'prompt':prompt,'source_event':sorted(value_events)[0]}
+            'scope':scope,'prompt':prompt,'source':list(sorted(value_events)[0])}
     try:_write_exclusive_approval(directory/(key+'.json'),record)
     except FileExistsError:
         if _read_approval(directory/(key+'.json'))!=record:return denied()
