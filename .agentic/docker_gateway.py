@@ -294,7 +294,7 @@ def _fixture_target(target, *, single_file):
         # snapshot replace a configuration file or the entire Nginx tree.
         if single_file:
             nginx=(target=='/etc/nginx/nginx.conf' or
-                   bool(re.fullmatch(r'/etc/nginx/conf\.d/[A-Za-z0-9][A-Za-z0-9._-]*\.conf',target)) or
+                   bool(re.fullmatch(r'/etc/nginx/(?:conf\.d|snippets)/[A-Za-z0-9][A-Za-z0-9._-]*\.conf',target)) or
                    bool(re.fullmatch(r'/etc/nginx/templates/[A-Za-z0-9][A-Za-z0-9._-]*\.template',target)))
         else:
             nginx=target in ('/etc/nginx/conf.d','/etc/nginx/templates')

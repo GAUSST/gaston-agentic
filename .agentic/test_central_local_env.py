@@ -70,7 +70,7 @@ class LocalEnvironmentTests(unittest.TestCase):
              patch.object(vm,'_native_approval_context',return_value=('Configure API_KEY','event',None,[])), \
              patch.object(orch,'active_builders',return_value=[]), patch('verification_coordination.assert_write_allowed'):
             denied=vm.lead_edit_files(args)
-            self.assertEqual(denied['status'],'blocked')
+            self.assertEqual(denied['status'],'approval_required')
             self.assertFalse(self.env.exists())
             with patch.object(vm,'_native_approval_context',return_value=('Set API_KEY='+secret+' in .env.local','event',None,[])):
                 result=vm.lead_edit_files(args)
@@ -95,58 +95,69 @@ class LocalEnvironmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):vm.lead_edit_files({'purpose':'implementation','edits':[]})
         self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
 
-    def test_prior_key_accepts_natural_language_scoped_consent(self):
+    def test_prior_authorization_needs_no_registered_question_or_native_transcript(self):
         import verification_mcp as vm
-        import token_intelligence as ti
         secret='synthetic_prior_key'
-        edit={'path':'.env.local','variable':'API_KEY','value':secret}
-        args={'task_id':'task-12345678','purpose':'local_configuration','edits':[edit]}
+        (self.root/'sample-app').mkdir()
+        dest=self.root/'sample-app/.env.local'
+        edit={'path':'sample-app/.env.local','variable':'API_KEY','value':secret,'before_sha256':None}
+        args={'task_id':'stale-legacy-task','purpose':'local_configuration','edits':[edit],
+              'explicit_developer_approval':True}
         for provider in ('codex','claude'):
             with self.subTest(provider=provider):
-                if self.env.exists():self.env.unlink()
-                def user(text):
-                    if provider=='codex':
-                        return {'type':'event_msg','payload':{'type':'user_message','message':text}}
-                    return {'type':'user','message':{'content':text}}
-                def assistant(text):
-                    if provider=='codex':
-                        return {'type':'event_msg','payload':{'type':'agent_message','message':text}}
-                    return {'type':'assistant','message':{'content':[{'type':'text','text':text}]}}
-                other='synthetic_other_key'
-                events=[user('The key is '+secret+'; another key is '+other),user('Configure the local integration')]
-                state=self.root/('state-'+provider)
-                with patch.object(vm,'ROOT',self.root),patch.object(vm,'project_state',return_value=state), \
-                     patch.object(vm,'_task_folder',return_value=self.root/'task-12345678'), \
+                if dest.exists():dest.unlink()
+                with patch.object(vm,'ROOT',self.root), \
                      patch.object(vm,'_approval_session',return_value=(provider,'session')), \
-                     patch.object(ti,'_native_file'),patch.object(ti,'_events',side_effect=lambda _:iter(events)), \
-                     patch.object(orch,'active_builders',return_value=[]),patch('verification_coordination.assert_write_allowed'):
-                    pending=vm.lead_edit_files(args)
-                    self.assertEqual(pending['status'],'approval_required',pending)
-                    self.assertNotIn(secret,str(pending))
-                    self.assertFalse(self.env.exists())
-                    events.extend([assistant(pending['approval_prompt']),user('Yes, go ahead.')])
-                    approved={**args,'explicit_developer_approval':True,'approval_quote':'Yes, go ahead.'}
-                    wrong={**approved,'edits':[{**edit,'variable':'OTHER_KEY'}]}
-                    self.assertEqual(vm.lead_edit_files(wrong)['status'],'blocked')
-                    self.assertEqual(vm.lead_edit_files({**approved,'approval_quote':'invented approval'})['status'],'blocked')
-                    switched={**approved,'edits':[{**edit,'value':other}]}
-                    self.assertEqual(vm.lead_edit_files(switched)['status'],'blocked')
-                    events[-1]=user('No.')
-                    self.assertEqual(vm.lead_edit_files({**approved,'approval_quote':'No.'})['status'],'blocked')
-                    events[-1]=user('Yes, go ahead.')
-                    events[-2]=assistant('An unrelated question?')
-                    self.assertEqual(vm.lead_edit_files(approved)['status'],'blocked')
-                    events[-2]=assistant(pending['approval_prompt'])
-                    self.assertFalse(self.env.exists())
-                    result=vm.lead_edit_files(approved)
+                     patch.object(vm,'_native_approval_context',side_effect=AssertionError('No transcript required')), \
+                     patch.object(vm,'_task_folder') as task, \
+                     patch.object(orch,'active_builders',return_value=[]), \
+                     patch('verification_coordination.assert_write_allowed'):
+                    result=vm.lead_edit_files(args)
                     self.assertEqual(result['status'],'pass',result)
                     self.assertNotIn(secret,str(result))
-                    self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
-                    for record in (state/'local/local-configuration-requests').glob('*.json'):
-                        self.assertNotIn(secret,record.read_text())
-                    self.env.unlink()
-                    self.assertEqual(vm.lead_edit_files(approved)['status'],'blocked')
-                    self.assertFalse(self.env.exists())
+                    self.assertEqual(dest.read_text(),'API_KEY='+secret+'\n')
+                    self.assertEqual(vm.lead_edit_files(args)['status'],'blocked')
+                    self.assertEqual(dest.read_text(),'API_KEY='+secret+'\n')
+                    task.assert_not_called()
+
+    def test_missing_authorization_requires_only_normal_consent_and_enrolled_lead(self):
+        import verification_mcp as vm
+        secret='synthetic_prior_key'
+        args={'purpose':'local_configuration','edits':[{'path':'.env.local','variable':'API_KEY','value':secret}]}
+        with patch.object(vm,'ROOT',self.root), \
+             patch.object(vm,'_approval_session',return_value=('codex','session')), \
+             patch.object(vm,'_native_approval_context',return_value=(None,None,None,[])), \
+             patch.object(orch,'active_builders',return_value=[]), \
+             patch('verification_coordination.assert_write_allowed'):
+            result=vm.lead_edit_files(args)
+            self.assertEqual(result['status'],'approval_required',result)
+            self.assertFalse(self.env.exists())
+            self.assertNotIn(secret,str(result))
+            self.assertNotIn('approval_prompt',result)
+            with patch.object(vm,'_approval_session',side_effect=ValueError('No enrolled Lead')):
+                self.assertEqual(vm.lead_edit_files({**args,'explicit_developer_approval':True})['status'],'blocked')
+            self.assertFalse(self.env.exists())
+            self.assertEqual(vm.lead_edit_files({**args,'approval_quote':'Yes'})['status'],'approval_required')
+            self.assertFalse(self.env.exists())
+            self.assertEqual(vm.lead_edit_files({**args,'explicit_developer_approval':True})['status'],'pass')
+        self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
+
+    def test_local_configuration_keeps_private_target_and_payload_constraints(self):
+        import verification_mcp as vm
+        edit={'path':'.env.local','variable':'API_KEY','value':'synthetic_key'}
+        args={'purpose':'local_configuration','explicit_developer_approval':True,'edits':[edit]}
+        with patch.object(vm,'ROOT',self.root), \
+             patch.object(vm,'_approval_session',return_value=('codex','session')), \
+             patch.object(orch,'active_builders',return_value=[]), \
+             patch('verification_coordination.assert_write_allowed'):
+            for bad in ({**edit,'content':'unrelated'}, {**edit,'before_sha256':'unexpected'},
+                        {**edit,'path':'../.env.local'}, {**edit,'path':'.env.production'},
+                        {**edit,'value':'invalid\nentry'}):
+                self.assertEqual(vm.lead_edit_files({**args,'edits':[bad]})['status'],'blocked')
+            self.assertFalse(self.env.exists())
+            (self.root/'.gitignore').write_text('')
+            self.assertEqual(vm.lead_edit_files(args)['status'],'blocked')
+            self.assertFalse(self.env.exists())
 
     def test_env_variants_excluded_from_diff_and_commit(self):
         tracked=self.root/'.env.production'
