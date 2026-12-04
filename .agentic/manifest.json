@@ -143,7 +143,7 @@
     ".agentic/test_network_isolation.py": "dbcc12b3a35761f9a11005d57891d02e2f84cc2327ee06bdbedc8d568be20689",
     ".agentic/offline_postgres.py": "755eb49c1a8cd2836f49be750e6a57bacd8f26161c11f3a19b51227c95403d03",
     ".agentic/test_offline_postgres.py": "3721caa209a9a6dfcab30272db5594eba406b7b1f4752c70a8df1afeb1b97b66",
-    ".agentic/docker_gateway.py": "3b526b2d877f6198d790e5915dcc13dc6b742ef0195caed8d2933a5a41c48295",
+    ".agentic/docker_gateway.py": "78a92d81e6faf01db9b13438de70b307c74d2c7c068e8ce5dccfc477679a95f3",
     ".agentic/test_docker_gateway.py": "6dcf13055cb912a84b91224f27330810b6bae40a1277f75044997a344009f7c6",
     ".agentic/native_test_runner.py": "06ed15eca641768dce278653f58c4598309c0529e479032d2a724f9b35639039",
     ".agentic/test_central_database_selection.py": "743d78e83b750e8a06ff598a8337a70b33e617ec532141f423257920a7487488",
