@@ -1,17 +1,14 @@
-"""Direct developer-only entry of a local single-token credential.
+"""Narrow, developer-authorized local configuration for the existing Lead edit tool.
 
-No value is accepted in argv or MCP, printed, or stored in task records.
-This is not a secrets manager or a filesystem sandbox.
+Only metadata is returned; values already disclosed to the provider may remain
+in its native history. This is not a secrets manager or filesystem sandbox.
 """
 from __future__ import annotations
-import getpass
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
-import warnings
 
 import orchestration as orch
 
@@ -60,13 +57,13 @@ def _snapshot(dest, name):
         except UnicodeError:raise ValueError('Local file must be UTF-8') from None
         pattern=rb'(?m)^[ \t]*(?:export[ \t]+)?'+name.encode('ascii')+rb'[ \t]*='
         if re.search(pattern,before):
-            raise ValueError('Variable already exists; use your local editor to replace it')
+            raise ValueError('Variable already exists; no overwrite performed')
     return before
 
 
 def _write(root, relative, name, value, before):
     if not isinstance(value,str) or not _VALUE.fullmatch(value):
-        raise ValueError('Expected a nonempty single-token API key; complex values need a local editor')
+        raise ValueError('Expected a nonempty single-token API key; complex values are not supported')
     with orch.mutation_guard(root):
         dest=_target(root,relative,name)
         from verification_coordination import assert_write_allowed
@@ -100,19 +97,10 @@ def _write(root, relative, name, value, before):
             if os.path.exists(temp):os.unlink(temp)
 
 
-def main(root, relative, name):
-    if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise ValueError('Credential entry requires a direct interactive developer terminal; never pipe a value')
+def add(root, relative, name, value):
+    """Add a single explicitly authorized entry; do not return or log its value."""
     dest=_target(root,relative,name)
     before=_snapshot(dest,name)
-    print('Add one local variable to '+str(dest.relative_to(Path(root).resolve()))+
-          '. The value is not echoed or passed to Gaston agents.',file=sys.stderr)
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error',getpass.GetPassWarning)
-            value=getpass.getpass(name+': ')
-    except (EOFError,KeyboardInterrupt,getpass.GetPassWarning):
-        raise ValueError('Local credential entry cancelled or hidden input unavailable') from None
     _write(root,relative,name,value,before)
-    print('Local variable configured; value not displayed. Restart the application if required.')
-    return 0
+    return {'status':'pass','configured_file':dest.relative_to(Path(root).resolve()).as_posix(),
+            'variable':name,'note':'Local configuration added; no secret values returned. Not application source acceptance.'}

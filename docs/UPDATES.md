@@ -3,7 +3,7 @@
 ## v2.2.7
 
 - Source-free application root README and Git ignore files use normal scoped edits rather than legacy toolkit filename protection. Engine/provider state, instruction files and unrelated task scopes remain protected.
-- Direct developer terminal command `dev configure-env path/to/.env.local VARIABLE_NAME` adds a single-token credential to an ignored, untracked local application environment file without accepting the value in arguments or MCP. No automatic overwrite, tracking, network change or project setup reset.
+- Existing Lead edit tool supports an explicitly authorized single-token local configuration entry in an ignored, untracked .env.local. No new CLI command, automatic overwrite, tracking, network change or project setup reset. Values already supplied in provider history may remain there; Gaston does not echo or persist them in task evidence.
 - Exclude environment-file variants from Git inspection and commit selection; check the full staged index before adding unrelated ordinary files. Protect environment variants from operational log reads. Exact .env.example placeholder templates remain ordinary application source; do not put real credentials there.
 
 ## v2.2.6

@@ -2775,7 +2775,7 @@ def main(argv: list[str] | None = None) -> None:
     """Preserve the approved public command surface; dev update is dispatched by the launcher."""
     parser=argparse.ArgumentParser(
         description='Gaston Agentic — dev opens the Engineering Lead; tools run through the agents.',
-        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update, dev configure-env')
+        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update')
     sub=parser.add_subparsers(dest='command')
     init=sub.add_parser('init',help='Configure this workspace and its tools')
     init.add_argument('--non-interactive',action='store_true')

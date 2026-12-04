@@ -55,11 +55,24 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.git('add','-f','.env.local')
         with self.assertRaises(ValueError):local_env._target(self.root,'.env.local','OTHER')
 
-    def test_noninteractive_never_prompts(self):
-        with patch.object(local_env.sys.stdin,'isatty',return_value=False), \
-             patch.object(local_env.getpass,'getpass') as prompt:
-            with self.assertRaises(ValueError):local_env.main(self.root,'.env.local','API_KEY')
-            prompt.assert_not_called()
+    def test_existing_edit_tool_requires_actual_developer_message_and_returns_no_value(self):
+        import verification_mcp as vm
+        secret='synthetic_test_key'
+        args={'task_id':'task-12345678','purpose':'local_configuration',
+              'edits':[{'path':'.env.local','variable':'API_KEY','value':secret}]}
+        with patch.object(vm,'ROOT',self.root), patch.object(vm,'_task_folder',return_value=self.root/'task-12345678'), \
+             patch.object(vm,'_approval_session',return_value=('codex','session')), \
+             patch.object(vm,'_native_approval_context',return_value=('Configure API_KEY','event',None,[])), \
+             patch.object(orch,'active_builders',return_value=[]), patch('verification_coordination.assert_write_allowed'):
+            denied=vm.lead_edit_files(args)
+            self.assertEqual(denied['status'],'blocked')
+            self.assertFalse(self.env.exists())
+            with patch.object(vm,'_native_approval_context',return_value=('Set API_KEY='+secret+' in .env.local','event',None,[])):
+                result=vm.lead_edit_files(args)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertNotIn(secret,str(result))
+            self.assertEqual(self.env.read_text(),'API_KEY='+secret+'\n')
+            self.assertFalse((self.root/'task-12345678').exists())
 
     def test_env_variants_excluded_from_diff_and_commit(self):
         tracked=self.root/'.env.production'
