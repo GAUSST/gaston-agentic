@@ -91,7 +91,8 @@ class LocalEnvironmentTests(unittest.TestCase):
                     if provider=='codex':
                         return {'type':'event_msg','payload':{'type':'agent_message','message':text}}
                     return {'type':'assistant','message':{'content':[{'type':'text','text':text}]}}
-                events=[user('The key is '+secret),user('Configure the local integration')]
+                other='synthetic_other_key'
+                events=[user('The key is '+secret+'; another key is '+other),user('Configure the local integration')]
                 state=self.root/('state-'+provider)
                 with patch.object(vm,'ROOT',self.root),patch.object(vm,'project_state',return_value=state), \
                      patch.object(vm,'_task_folder',return_value=self.root/'task-12345678'), \
@@ -107,6 +108,14 @@ class LocalEnvironmentTests(unittest.TestCase):
                     wrong={**approved,'edits':[{**edit,'variable':'OTHER_KEY'}]}
                     self.assertEqual(vm.lead_edit_files(wrong)['status'],'blocked')
                     self.assertEqual(vm.lead_edit_files({**approved,'approval_quote':'invented approval'})['status'],'blocked')
+                    switched={**approved,'edits':[{**edit,'value':other}]}
+                    self.assertEqual(vm.lead_edit_files(switched)['status'],'blocked')
+                    events[-1]=user('No.')
+                    self.assertEqual(vm.lead_edit_files({**approved,'approval_quote':'No.'})['status'],'blocked')
+                    events[-1]=user('Yes, go ahead.')
+                    events[-2]=assistant('An unrelated question?')
+                    self.assertEqual(vm.lead_edit_files(approved)['status'],'blocked')
+                    events[-2]=assistant(pending['approval_prompt'])
                     self.assertFalse(self.env.exists())
                     result=vm.lead_edit_files(approved)
                     self.assertEqual(result['status'],'pass',result)
