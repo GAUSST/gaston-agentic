@@ -1051,7 +1051,7 @@ def _wait_target(target,query):
 def _diagnostic_route(method,raw_path):
     """Static route vocabulary only: never include raw URI, ID or query."""
     method=method if method in ('GET','HEAD','POST','DELETE','PUT','PATCH') else 'other'
-    try:path=unquote(re.sub(r'^/v[0-9]+\\.[0-9]+(?=/)','',urlsplit(raw_path).path))
+    try:path=unquote(re.sub(r'^/v[0-9]+\.[0-9]+(?=/)','',urlsplit(raw_path).path))
     except ValueError:path=''
     parts=path.strip('/').split('/')
     endpoint=parts[0] if parts[0] in ('containers','exec','images','networks','volumes','events','version','info','_ping','__gaston_ports','__gaston_port_contract','__gaston_ready') else 'other'
