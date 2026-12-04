@@ -29,7 +29,7 @@ class LocalEnvironmentTests(unittest.TestCase):
 
     def test_central_application_readme_and_ignore_follow_normal_scope(self):
         with patch.object(orch,'central_mode',return_value=True):
-            for name in ('README.md','.gitignore'):
+            for name in ('README.md','.gitignore','.env.example'):
                 self.assertEqual(orch.path_for(self.root,name),self.root/name)
             for name in ('.env.local','.ENV.local','.gaston/config.json','AGENTS.md'):
                 with self.assertRaises(ValueError):orch.path_for(self.root,name)
@@ -68,7 +68,11 @@ class LocalEnvironmentTests(unittest.TestCase):
         self.git('commit','-qm','synthetic fixture')
         tracked.write_text('API_KEY=new_synthetic')
         self.assertTrue(workspace_git.is_excluded_path('nested/.ENV.production'))
+        self.assertTrue(workspace_git.is_excluded_path('nested/.env.example/child'))
+        self.assertFalse(workspace_git.is_excluded_path('nested/.env.example'))
+        template=self.root/'.env.example';template.write_text('API_KEY=placeholder')
         result=lead_git.inspect(self.root,diff=True)
+        self.assertIn('.env.example',str(result))
         self.assertNotIn('new_synthetic',str(result))
         out=lead_git.commit(self.root,repository='.',paths=[tracked.name],
             message='test: private file',explicit_user_request=True,requested_by_user='Please commit this file')

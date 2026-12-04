@@ -17,17 +17,33 @@ EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh
 MAX_UNTRACKED_BYTES = 15 * 1024 * 1024
 
 
+def private_environment_path(relative: str | os.PathLike) -> bool:
+    """Only an exact leaf .env.example is ordinary placeholder source."""
+    parts=os.fspath(relative).replace('\\','/').split('/')
+    return any(part.casefold().startswith('.env') and
+               (i!=len(parts)-1 or part.casefold()!='.env.example')
+               for i,part in enumerate(parts))
+
+
 def is_excluded_path(relative: str | os.PathLike) -> bool:
     """Whether a workspace-relative Git path belongs to private/tool or generated state."""
     value = os.fspath(relative).replace('\\', '/')
-    return any(part in EXCLUDED or part.casefold().startswith('.env') for part in value.split('/') if part not in ('', '.'))
+    return private_environment_path(value) or any(part in EXCLUDED for part in value.split('/') if part not in ('', '.'))
 
 
 def git_exclusion_pathspecs() -> list[str]:
     """Git pathspecs excluding reserved directories and private state at every depth."""
+    # Git exclusion pathspecs always win over inclusions. Match the complement
+    # of the exact placeholder filename instead of excluding all .env* files.
+    example='.env.example'
+    private_names=[example[:i] for i in range(4,len(example))]
+    private_names += [example[:i]+'[!'+example[i]+']*' for i in range(4,len(example))]
+    private_names += [example+'?*']
+    env_patterns=[pattern for name in private_names for pattern in
+                  (f':(exclude,glob,icase)**/{name}', f':(exclude,glob,icase)**/{name}/**')]
     return [pattern for name in sorted(EXCLUDED)
-            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')] + [
-                ':(exclude,glob,icase)**/.env*', ':(exclude,glob,icase)**/.env*/**']
+            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')] + env_patterns + [
+                ':(exclude,glob,icase)**/.env.example/**']
 
 
 def _run(args, *, cwd: Path, timeout=30):

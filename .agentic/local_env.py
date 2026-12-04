@@ -84,7 +84,12 @@ def _write(root, relative, name, value, before):
         data+=name.encode('ascii')+b'='+value.encode('ascii')+newline
         fd,temp=tempfile.mkstemp(prefix='.env.local.gaston-',dir=dest.parent)
         try:
-            with os.fdopen(fd,'wb') as out:
+            # Restrict the empty staging file before any credential bytes are
+            # written; on Windows this removes inherited broad ACLs.
+            os.close(fd)
+            from platform_compat import protect_private_path
+            protect_private_path(Path(temp))
+            with open(temp,'wb') as out:
                 out.write(data)
                 out.flush()
                 os.fsync(out.fileno())

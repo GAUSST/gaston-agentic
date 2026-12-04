@@ -96,7 +96,7 @@ def inspect(root, action='overview', relative_path='', pattern='', max_results=8
         if action == 'overview':
             records=[]
             for child in sorted(folder.iterdir(), key=lambda f:f.name.lower()):
-                if child.name in SKIP_DIRS or child.name in SECRET_NAMES or child.name.startswith('.env'):
+                if child.name in SKIP_DIRS or child.name in SECRET_NAMES or (child.name.casefold().startswith('.env') and (child.name.casefold()!='.env.example' or child.is_dir())):
                     continue
                 records.append({'name':child.name,'type':'directory' if child.is_dir() else 'file' if child.is_file() else 'other'})
                 if len(records)>=max_results: break
@@ -111,7 +111,7 @@ def inspect(root, action='overview', relative_path='', pattern='', max_results=8
             dirs_seen+=1
             if dirs_seen>800:break
             for file_name in files:
-                if query in file_name.casefold() and file_name not in SECRET_NAMES and not file_name.startswith('.env'):
+                if query in file_name.casefold() and file_name not in SECRET_NAMES and (not file_name.casefold().startswith('.env') or file_name.casefold()=='.env.example'):
                     f=Path(base)/file_name
                     if not f.is_symlink() and f.suffix not in SECRET_SUFFIXES:
                         records.append(f.relative_to(Path(root).resolve()).as_posix())
