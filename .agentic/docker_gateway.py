@@ -630,15 +630,22 @@ def greeting(sock):
     if received!=GREETING:raise GatewayError('Unexpected Docker relay endpoint')
 
 
-def pipe(a,b,*,idle_timeout=120):
+def pipe(a,b,*,idle_timeout=120,half_close=False):
     a.settimeout(None);b.settimeout(None)
-    while True:
-        ready,_,_=select.select([a,b],[],[],idle_timeout)
+    readers=[a,b]
+    while readers:
+        ready,_,_=select.select(readers,[],[],idle_timeout)
         if not ready:return
         for src in ready:
+            dest=b if src is a else a
             data=src.recv(65536)
-            if not data:return
-            (b if src is a else a).sendall(data)
+            if not data:
+                if not half_close:return
+                readers.remove(src)
+                try:dest.shutdown(socket.SHUT_WR)
+                except OSError:pass
+                continue
+            dest.sendall(data)
 
 class UnixServer(getattr(socketserver,'ThreadingUnixStreamServer',socketserver.BaseServer)):
     daemon_threads=True
@@ -1009,6 +1016,49 @@ class Broker:
             if actual.get('Labels',{}).get(LABEL)!=self.token:raise GatewayError('Unverifiable network ownership')
             self.call('DELETE','/networks/'+self.network_id,ok=(204,404))
 
+def _attach_flags(query):
+    """Only output streaming; no interactive stdin or arbitrary query relay."""
+    pairs=parse_qsl(query,keep_blank_values=True,max_num_fields=8)
+    values={}
+    for key,value in pairs:
+        if key not in ('stdout','stderr','stdin','stream','logs','detachKeys') or key in values:
+            raise Denied('Unsupported attach options')
+        if key=='detachKeys':
+            # CLI may send its configured escape keys. No stdin is forwarded.
+            if len(value)>128:raise Denied('Invalid attach option')
+            values[key]=value
+        elif value in ('1','true','0','false'):
+            values[key]=value in ('1','true')
+        else:raise Denied('Invalid attach flag')
+    if values.get('stdin') or not values.get('stream') or not (values.get('stdout') or values.get('stderr')):
+        raise Denied('Only read-only stdout/stderr container attach streaming is supported')
+    return urlencode({key:'1' if values.get(key) else '0'
+                      for key in ('stdin','stdout','stderr','stream','logs')})
+
+
+def _wait_target(target,query):
+    pairs=parse_qsl(query,keep_blank_values=True,max_num_fields=2)
+    if not pairs:return target+'/wait'
+    if len(pairs)!=1 or pairs[0][0]!='condition' or pairs[0][1] not in ('not-running','next-exit','removed'):
+        raise Denied('Unsupported container wait condition')
+    # The gateway deliberately disables daemon auto-removal for owned cleanup.
+    # A foreground --rm client must wait for exit, not a removal that cannot
+    # happen until the worker completes. Cleanup still removes the container.
+    condition='next-exit' if pairs[0][1]=='removed' else pairs[0][1]
+    return target+'/wait?'+urlencode({'condition':condition})
+
+
+def _diagnostic_route(method,raw_path):
+    """Static route vocabulary only: never include raw URI, ID or query."""
+    method=method if method in ('GET','HEAD','POST','DELETE','PUT','PATCH') else 'other'
+    try:path=unquote(re.sub(r'^/v[0-9]+\.[0-9]+(?=/)','',urlsplit(raw_path).path))
+    except ValueError:path=''
+    parts=path.strip('/').split('/')
+    endpoint=parts[0] if parts[0] in ('containers','exec','images','networks','volumes','events','version','info','_ping','__gaston_ports','__gaston_port_contract','__gaston_ready') else 'other'
+    action=parts[-1] if parts[-1] in ('create','start','stop','kill','logs','wait','attach','resize','json','exec','archive','update','rename','pause','unpause','top','stats','export','prune','connect','disconnect') else ('resource' if len(parts)<=2 else 'unsupported')
+    return {'method':method,'endpoint':endpoint,'action':action}
+
+
 class APIHandler(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.0'
     def setup(self):
@@ -1043,6 +1093,60 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
                     if total>MAX_RESPONSE and not stream:raise GatewayError('Docker response exceeds bound')
                     self.wfile.write(data);self.wfile.flush()
         finally:conn.close()
+    def attach_output(self,target):
+        """Relay one validated Docker HTTP upgrade, output bytes only.
+
+        http.client's normal response reader treats 101 as a bodyless
+        response. Read the bounded handshake separately so already received
+        multiplexed stdout/stderr bytes are not lost or interpreted as HTTP.
+        """
+        b=self.server.broker
+        if (self.headers.get('Upgrade','').casefold()!='tcp' or
+                'upgrade' not in [x.strip().casefold() for x in self.headers.get('Connection','').split(',')] or
+                self.headers.get('Transfer-Encoding') or self.headers.get('Content-Length','0')!='0'):
+            raise Denied('Expected a bodyless TCP upgrade for container attach')
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as daemon:
+            daemon.settimeout(30);daemon.connect(b.docker)
+            daemon.sendall(('POST '+target+' HTTP/1.1\r\nHost: localhost\r\n'
+                            'Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n').encode('ascii'))
+            raw=b''
+            while b'\r\n\r\n' not in raw:
+                chunk=daemon.recv(4096)
+                if not chunk:raise GatewayError('Docker attach handshake closed')
+                raw+=chunk
+                if len(raw)>65536:raise GatewayError('Docker attach handshake exceeds bound')
+            head,initial=raw.split(b'\r\n\r\n',1)
+            status_line,_,headers=head.partition(b'\r\n')
+            match=re.fullmatch(rb'HTTP/1\.[01] ([0-9]{3})(?: .*)?',status_line)
+            status=int(match[1]) if match else 0
+            fields=http.client.parse_headers(io.BytesIO(headers+b'\r\n\r\n'))
+            if (status!=101 or fields.get('Upgrade','').casefold()!='tcp' or
+                    'upgrade' not in [x.strip().casefold() for x in fields.get('Connection','').split(',')]):
+                b.trace.record('attach_upgrade_rejected',failed=True,method='POST',endpoint='containers',action='attach',http_status=status)
+                raise GatewayError('Local Docker refused attach upgrade')
+            media=fields.get('Content-Type','').split(';',1)[0].strip().casefold()
+            if media not in ('application/vnd.docker.raw-stream','application/vnd.docker.multiplexed-stream'):
+                raise GatewayError('Unexpected Docker attach stream type')
+            self.close_connection=True
+            self._upgraded=True
+            self.connection.settimeout(30)
+            self.connection.sendall(('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n'
+                                     'Content-Type: '+media+'\r\n\r\n').encode('ascii'))
+            b.trace.record('attach_upgrade_ok',method='POST',endpoint='containers',action='attach',http_status=101)
+            if initial:self.connection.sendall(initial)
+            deadline=time.monotonic()+API_STREAM_IDLE_SECONDS
+            while not b.closing:
+                if time.monotonic()>=deadline:raise GatewayError('Docker attach stream idle timeout')
+                ready,_,_=select.select([daemon],[],[],1)
+                if not ready:continue
+                chunk=daemon.recv(65536)
+                if not chunk:break
+                # Never relay client bytes (including after a half-close) to
+                # the daemon. This route is strictly output-only.
+                self.connection.sendall(chunk)
+                deadline=time.monotonic()+API_STREAM_IDLE_SECONDS
+            b.trace.record('attach_stream_closed',method='POST',endpoint='containers',action='attach')
+
     def dispatch(self):
         b=self.server.broker;method=self.command;url=urlsplit(self.path)
         if url.scheme or url.netloc:raise Denied('Absolute proxy requests forbidden')
@@ -1093,7 +1197,7 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
                 if not isinstance(data,dict) or any(k not in ('Detach','Tty') and not empty(v) for k,v in data.items()) or data.get('Detach') or data.get('Tty'):
                     raise Denied('Detached or interactive exec forbidden')
                 return self.upstream('POST','/exec/'+eid+'/start',stream=True,data={'Detach':False,'Tty':False})
-        match=re.fullmatch(r'/containers/([a-f0-9]{64})(?:/(json|start|stop|kill|logs|wait))?',path)
+        match=re.fullmatch(r'/containers/([a-f0-9]{64})(?:/(json|start|stop|kill|logs|wait|attach))?',path)
         if match:
             cid=b.owned(match[1]);action=match[2];target='/containers/'+cid
             if method=='GET' and action=='json':return self.reply(200,b.inspect(cid))
@@ -1103,7 +1207,10 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
             if method=='POST' and action in ('stop','kill'):
                 b.call('POST',target+'/'+action+('?t=2' if action=='stop' else ''),ok=(204,304))
                 return self.reply(204)
-            if method=='POST' and action=='wait':return self.upstream('POST',target+'/wait',stream=True)
+            if method=='POST' and action=='attach':
+                return self.attach_output(target+'/attach?'+_attach_flags(url.query))
+            if method=='POST' and action=='wait':
+                return self.upstream('POST',_wait_target(target,url.query),stream=True)
             if method=='GET' and action=='logs':
                 flags=[(k,v) for k,v in parse_qsl(url.query) if k in ('stdout','stderr','follow','tail','timestamps','since','until')]
                 return self.upstream('GET',target+'/logs?'+urlencode(flags),stream=True)
@@ -1112,13 +1219,18 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
                 return self.reply(204)
         raise Denied('Docker operation unsupported offline: pulls, mounts, host access and custom networks forbidden')
     def handle_request(self):
+        self._upgraded=False
         try:self.dispatch()
         except (BrokenPipeError,ConnectionResetError):pass
         except (GatewayError,ValueError,TypeError,KeyError,OSError,http.client.HTTPException) as exc:
+            status=403 if isinstance(exc,Denied) else 503
             self.server.broker.trace.record('gateway_request_failed',failed=True,error_type=type(exc).__name__,
+                **_diagnostic_route(self.command,self.path),http_status=None if self._upgraded else status,
                 contract_codes=list(exc.codes) if isinstance(exc,ContractDenied) else [])
-            try:self.reply(403 if isinstance(exc,Denied) else 503,{'message':str(exc)[:500]})
-            except (BrokenPipeError,ConnectionResetError):pass
+            # Once upgraded, a second HTTP response would corrupt the stream.
+            if not self._upgraded:
+                try:self.reply(status,{'message':str(exc)[:500]})
+                except (BrokenPipeError,ConnectionResetError):pass
     do_GET=do_HEAD=do_POST=do_DELETE=do_PUT=do_PATCH=handle_request
 
 class PortHandler(socketserver.BaseRequestHandler):
@@ -1221,7 +1333,7 @@ def unix_proxy(path, *, stop_event=None):
         def handle(self):
             try:
                 with socket.create_connection((HOST,API_PORT),timeout=10) as remote:
-                    pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS)
+                    pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS,half_close=True)
             except OSError:
                 pass
     # Apply the restrictive mode before bind makes the socket path visible.
@@ -1273,7 +1385,7 @@ def relay(directory):
     class API(socketserver.BaseRequestHandler):
         def handle(self):
             try:
-                with connect('api.sock') as remote:pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS)
+                with connect('api.sock') as remote:pipe(self.request,remote,idle_timeout=API_STREAM_IDLE_SECONDS,half_close=True)
             except (OSError,GatewayError):pass
     server=background(TCPServer((HOST,API_PORT),API));listeners={}
     try:
