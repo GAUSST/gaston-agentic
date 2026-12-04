@@ -11,7 +11,7 @@
     ".agentic/builder_compile.py": "a9a3ecd8fddca2cf719ad1d77bdec2c12e6be4c063b960defd66dd2e85748e3a",
     ".agentic/cli_bootstrap.py": "1ae060936ba9eb2100eb6ed0cbacd2aade143037d07153dea2a1802e263b6eab",
     ".agentic/code_quality.py": "51322efa2170e6ec22b5187a8cd95fb394459d1349f1e6d27cd5dbc24571b821",
-    ".agentic/context_brief.py": "1fdf6dd89c62cdc7d32001970e6f826b197bc142452119d6bedbac22d04d497e",
+    ".agentic/context_brief.py": "02be07a3d6d210ab7f09b54e2824308f42cddc4ef97d64f602c2d089383c7f95",
     ".agentic/development_db.py": "2b01233cec3bb0ba4819ce6dae7fb4a8897dcf046f09b200296ee9da8b455cc7",
     ".agentic/documentation_review.py": "dfaa39af711a1a23f0a509686713e452a0679a27390da11682d6f341a11c8fa2",
     ".agentic/efficiency_runtime.py": "4f57bf03c1951bbead799fae5809bf7a8ec7d9d5a0a36a1252351208a7496b11",
@@ -82,7 +82,7 @@
     ".agentic/token_intelligence.py": "3b5720fa71e791c1bcbd99a32a85e5ca09686e03433300cc4fc0c0276cd6ca33",
     ".agentic/uninstall.py": "060c343c31af86feb5d452f71f8f67ad26ade28c4129eb4a186d4caafdd3c2cc",
     ".agentic/verification_brief.py": "b33c5e40745913127200e09fb69f104c763f93fcbe1fe6f28ebbdd492fe37089",
-    ".agentic/verification_mcp.py": "b4fc0fe4e98dacb8f88bbc010921024871af59c5961833a3e317d5efa8bbab4a",
+    ".agentic/verification_mcp.py": "7577eaf00faf2ee2c27e54b144dc73aeadd7625111c40dee4cdfaf80cfe1ec5e",
     ".agentic/verification_planner.py": "93978f5390b2381420b60cd969dd867714e3b76ee06bcdd3774456ede04b17e9",
     ".agentic/workspace_checks.py": "0b8f52b22dd3dd0442a6f05f6c547602afd83cc29427122e0905c5136d6d7666",
     ".agentic/workspace_git.py": "2cf8c7dbba977e2a112f35fd4f98c1f228174087c0c405df75467a7a29834bcf",
@@ -151,7 +151,7 @@
     ".agentic/mysql_diagnostics.py": "c95af827f9a9ecf3296fb43f7ff2d1c6e9be0952b70d12a0c336540927b308cd",
     ".agentic/test_central_codex_routine_permissions.py": "b45f67381ede78011228d81292516d402b671f7535c5e78890dc78f66a8123a6",
     ".agentic/local_env.py": "8ee33d090fae35ad11414c41403dd5c3d513aedb9232ed8182aca1ad7bb00d75",
-    ".agentic/test_central_local_env.py": "a5658b7e7ccbeff8bdfe3c5a8edf1e9fa3f299bfc0f77f6dc8f0481f728a2c0a"
+    ".agentic/test_central_local_env.py": "b07fe0a7a98a9aa1d2b9c45447a202c845abce240a1bf5c6ad6a349141cca5c4"
   },
   "build": "2.2.7"
 }
