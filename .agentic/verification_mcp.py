@@ -139,7 +139,7 @@ _schema('record_lead_inspection','Record independent Lead evidence (exact files,
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
 _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str,'variable':_str,'value':{'type':'string','description':'Only for local_configuration: exact single-token value already supplied by the developer; do not request or echo secrets.'}},'required':['path'],'additionalProperties':False}
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
-_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration accepts exactly one edit with path, variable and value already supplied by the developer in their latest genuine message. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
+_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the current message does not authorize the exact entry, call once to register a scoped question without the value; present approval_prompt and accept any clear affirmative wording. Retry with explicit_developer_approval=true and approval_quote equal to the genuine reply, never a prescribed phrase. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: Lead attests the genuine reply clearly approves the displayed scope'},'approval_quote':{'type':'string','description':'Only for local_configuration: exact actual reply, not a required phrase; do not echo or persist it'}},['task_id','purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
@@ -451,8 +451,12 @@ def _network_approval_prompt(operation, project, *, task_id=None, goal=None, tes
          'goal':goal,'test_filter':test_filter},sort_keys=True,separators=(',',':'),ensure_ascii=True)
 
 
-def _native_approval_context(provider,sid):
-    """Last two genuine user events and visible assistant text between them."""
+def _native_approval_context(provider,sid,*,supplied_value=None,value_events=None):
+    """Last two genuine user events and visible assistant text between them.
+
+    Optionally collect only the digests of genuine messages containing a
+    supplied value. Never return earlier secret-bearing message text.
+    """
     import token_intelligence as ti
     last=None;previous=None;latest_text=None;between=[];shown=[]
     def digest(event):
@@ -484,6 +488,9 @@ def _native_approval_context(provider,sid):
                 assistant='\n'.join(x['text'] for x in content if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str))
         if user:
             previous=last;last=digest(event);latest_text=text if isinstance(text,str) else None
+            if (value_events is not None and isinstance(supplied_value,str) and supplied_value
+                    and isinstance(text,str) and supplied_value in text):
+                value_events.add(last)
             shown=between;between=[]
         elif isinstance(assistant,str) and last:
             between.append(assistant)
@@ -2242,6 +2249,58 @@ def take_over_builder_task(args):
     return response('ready',task_id=folder.name,next_step='Lead repairs with native edits or lead_edit_files, then completes and independently verifies.')
 
 
+def _local_configuration_consent(edit,args,task_id):
+    """Bind natural-language consent to a displayed, exact local entry.
+
+    The enrolled Lead interprets meaning; the engine verifies native event
+    provenance and scope. The registry contains event digests and metadata,
+    never the secret or raw developer text.
+    """
+    provider,sid=_approval_session()
+    value_events=set()
+    actual,event,previous,shown=_native_approval_context(
+        provider,sid,supplied_value=edit['value'],value_events=value_events)
+    denied=lambda:response('blocked',reason='Clear developer authorization for this exact local entry is required; do not request or repeat the secret')
+    if not event or not isinstance(actual,str):return denied()
+    normalized=actual.strip().casefold().rstrip('.!')
+    if (normalized in ('no','non','no thanks','not approved','decline','reject','cancel','stop')
+            or normalized.startswith(('no ','do not ',"don't ",'cancel ','stop ','never '))):
+        return denied()
+    # Preserve direct, explicit developer requests containing the whole entry.
+    if all(edit[k] in actual for k in ('path','variable','value')):
+        return None
+    if not value_events:return denied()
+    scope={'path':edit['path'],'variable':edit['variable'],'task_id':task_id}
+    prompt='Add the previously supplied value to '+edit['path']+' as '+edit['variable']+'?'
+    directory=_approval_directory('local-configuration-requests')
+    if args.get('explicit_developer_approval') is True:
+        if args.get('approval_quote')!=actual or not previous:return denied()
+        key=_batch_key(provider,sid,previous)
+        record=_read_approval(directory/(key+'.json'))
+        if (record.get('provider')!=provider or record.get('session')!=sid
+                or record.get('request_event')!=previous or record.get('scope')!=scope
+                or record.get('prompt')!=prompt or record.get('source_event') not in value_events
+                or ' '.join(prompt.split()) not in ' '.join(' '.join(shown).split())):
+            return denied()
+        # Consume once, before the write. A failed write needs fresh consent.
+        receipt=directory/(key+'.approved.json')
+        try:
+            _write_exclusive_approval(receipt,{'scope':scope,'request_event':previous,
+                'approval_event':event,'source_event':record['source_event']})
+        except FileExistsError:return denied()
+        return None
+    # Choose a deterministic matching source digest; the next invocation must
+    # prove the same supplied value appears in that same genuine user event.
+    key=_batch_key(provider,sid,event)
+    record={'provider':provider,'session':sid,'request_event':event,
+            'scope':scope,'prompt':prompt,'source_event':sorted(value_events)[0]}
+    try:_write_exclusive_approval(directory/(key+'.json'),record)
+    except FileExistsError:
+        if _read_approval(directory/(key+'.json'))!=record:return denied()
+    return response('approval_required',approval_prompt=prompt,
+        instruction='Ask the displayed question without the secret. Accept any clear affirmative reply in ordinary language; pass that actual reply as approval_quote with explicit_developer_approval=true. Do not ask for an exact phrase or repeat the key.')
+
+
 def lead_edit_files(args):
     folder=_task_folder(args.get('task_id'))
     if not folder:raise ValueError('Unknown task')
@@ -2249,7 +2308,7 @@ def lead_edit_files(args):
     if purpose=='local_configuration':
         # The existing authenticated Lead workflow handles this non-source
         # operation, independently of application Git acceptance evidence.
-        # Require the actual latest developer message, not a claimed quote.
+        # Require genuine developer authorization, not a model-created quote.
         edits=args.get('edits')
         if not isinstance(edits,list) or len(edits)!=1 or not isinstance(edits[0],dict) or set(edits[0])!={'path','variable','value'}:
             return response('blocked',reason='Select exactly one local configuration path, variable and developer-supplied value')
@@ -2257,16 +2316,13 @@ def lead_edit_files(args):
         if not all(isinstance(edit[k],str) and edit[k] for k in ('path','variable','value')):
             return response('blocked',reason='Invalid local configuration request')
         try:
-            provider,sid=_approval_session()
-            actual,event,_,_=_native_approval_context(provider,sid)
-            # Bind to a genuine message containing the exact requested target,
-            # variable and value. Lead interprets authorization; do not write
-            # on refusal or ambiguity. No approval text/value persisted.
-            if not event or not isinstance(actual,str) or any(edit[k] not in actual for k in ('path','variable','value')):
-                return response('blocked',reason='The current developer message must explicitly authorize this exact local entry; do not request a secret in chat')
-            if actual.strip().casefold().startswith(('no ','do not ','don\'t ','cancel ','stop ','never ')):
-                return response('blocked',reason='Developer refusal or ambiguous configuration authorization')
             import local_env
+            # Validate the path and variable before including them in a question.
+            local_env._target(ROOT,edit['path'],edit['variable'])
+            if not local_env._VALUE.fullmatch(edit['value']):
+                return response('blocked',reason='Expected one valid single-token developer-supplied key')
+            pending=_local_configuration_consent(edit,args,folder.name)
+            if pending is not None:return pending
             return {**local_env.add(ROOT,edit['path'],edit['variable'],edit['value']),'task_id':folder.name}
         except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError):
             return response('blocked',reason='Local configuration not written: require an authorized ignored untracked .env.local, valid new variable, and no active conflicting work')
