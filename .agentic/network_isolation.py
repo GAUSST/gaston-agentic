@@ -335,7 +335,9 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
             log_path=persist_verification_log(local/'verification-logs' if local else None,
                                                json.dumps(snapshot,indent=2),'')
             evidence={**snapshot,'events':snapshot['events'][-12:]}
-            if log_path:evidence['log_path']=Path(log_path).resolve().relative_to(root).as_posix()
+            if log_path:
+                try:evidence['log_path']=Path(log_path).resolve().relative_to(root).as_posix()
+                except (OSError,ValueError):pass
             return evidence
         try:
             local=_local_runtime_directory(root)
@@ -367,7 +369,7 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                         'docker_contract_note':'Observed rejected container-create or hosted-start requests; not proof of the cause of every test failure.'}
                        if issues else {})}
         except (docker_gateway.GatewayError,OSError,ValueError) as exc:
-            trace.record('verification_blocked',failed=True,error_type=type(exc).__name__)
+            trace.record('verification_blocked',failed=trace.snapshot()['last_failure'] is None,error_type=type(exc).__name__)
             return {**blocked('Scoped Docker verification unavailable: '+str(exc)),
                     'reason_code':'DOCKER_FIXTURE_UNAVAILABLE','docker_allowed':True,
                     'docker_cleanup':'unconfirmed','docker_trace':trace_result()}
