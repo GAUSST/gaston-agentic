@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.2.7
+
+- Source-free application root README and Git ignore files use normal scoped edits rather than legacy toolkit filename protection. Engine/provider state, instruction files and unrelated task scopes remain protected.
+- Direct developer terminal command `dev configure-env path/to/.env.local VARIABLE_NAME` adds a single-token credential to an ignored, untracked local application environment file without accepting the value in arguments or MCP. No automatic overwrite, tracking, network change or project setup reset.
+- Exclude environment-file variants from Git inspection and commit selection; check the full staged index before adding unrelated ordinary files. Protect environment variants from operational log reads. Ordinary templates are not yet distinguished by this patch.
+
 ## v2.2.6
 
 - Restore the v2.2.3 engine and scoped Docker verification subsystem after the v2.2.4/v2.2.5 changes. Existing signed releases and user data remain untouched. Later native verification and Docker-removal changes are intentionally not carried forward.

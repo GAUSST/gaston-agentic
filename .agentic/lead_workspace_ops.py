@@ -72,7 +72,7 @@ def _safe_read_path(root, relative):
     f = _path(root, relative, file=True)
     root = Path(root).resolve()
     rel = f.relative_to(root)
-    if f.name.lower() in SECRET_NAMES or f.suffix.lower() in SECRET_SUFFIXES:
+    if any(part.casefold().startswith('.env') for part in rel.parts) or f.name.lower() in SECRET_NAMES or f.suffix.lower() in SECRET_SUFFIXES:
         raise ValueError('Secret/configuration file is not readable through operational diagnostics')
     if '.git' in rel.parts or ('.agentic' in rel.parts and 'lead-verification-token' in rel.parts):
         raise ValueError('Git metadata and authorization secrets are restricted')

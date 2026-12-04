@@ -30,6 +30,7 @@ LEAD_TOOL_GUIDANCE = (
     'Gaston translates only that reviewed request into its private relay namespace, never actual host networking. '
     'Otherwise use scoped virtual ports/private backend relay; never relax isolation. '
     'Propose project changes for developer approval, do not silently edit launch scripts or fixture declarations. '
+    'Ordinary project-owned files follow task scope. For an ignored .env.local API key, the developer can run dev configure-env with the relative filename and variable name in a separate local terminal. Never request secret values in chat, tool arguments, logs or task records. '
     'Report unexecuted responsive checks as untested, and a focused passing rerun separately from a failed full suite. '
     'Before substantial implementation check that Gaston coordination tools are actually callable (git_inspect, then plan_work when needed). '
     'An MCP approval denial under approval_policy=never is a native policy conflict, not a project defect. '

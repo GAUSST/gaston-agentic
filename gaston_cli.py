@@ -219,6 +219,15 @@ def main():
             start = Path(os.environ.get('GASTON_ROOT') or Path.cwd()).expanduser().resolve()
             if arguments == ['init', '--fresh']:
                 return _central_init(fresh=True)
+            if arguments and arguments[0] == 'configure-env':
+                root, kind = find_project(start)
+                if kind != 'central':
+                    raise ValueError('Local credential entry requires an initialized central project')
+                if len(arguments)!=3:
+                    raise ValueError('Usage: dev configure-env PROJECT_RELATIVE_ENV_LOCAL VARIABLE_NAME (value is prompted locally)')
+                os.environ['GASTON_ENGINE_PROJECT']=str(root)
+                os.environ['GASTON_ENGINE_MODE']='central'
+                return _central_module('local_env',root).main(root,arguments[1],arguments[2])
             if arguments == ['init', '--setup']:
                 raise ValueError('`dev init --setup` is unnecessary; run `dev init` in an interactive terminal.')
             # The installed updater always updates the global engine. When
