@@ -290,10 +290,15 @@ def _fixture_target(target, *, single_file):
             or target=='/var/run' or target.startswith('/var/run/')):
         raise Denied('Invalid Docker fixture container target')
     if dest.parts[1]=='etc':
-        # Only the Nginx configuration tree inside the disposable container.
-        # Exact read-only snapshots still apply, including template directories.
-        nginx=len(dest.parts)>=3 and dest.parts[2]=='nginx'
-        if not nginx or (single_file and len(dest.parts)==3):
+        # Distinguish file and directory destinations. Never let a directory
+        # snapshot replace a configuration file or the entire Nginx tree.
+        if single_file:
+            nginx=(target=='/etc/nginx/nginx.conf' or
+                   bool(re.fullmatch(r'/etc/nginx/conf\.d/[A-Za-z0-9][A-Za-z0-9._-]*\.conf',target)) or
+                   bool(re.fullmatch(r'/etc/nginx/templates/[A-Za-z0-9][A-Za-z0-9._-]*\.template',target)))
+        else:
+            nginx=target in ('/etc/nginx/conf.d','/etc/nginx/templates')
+        if not nginx:
             raise Denied('Only declared Nginx configuration fixtures may target /etc')
     return dest
 
@@ -646,9 +651,37 @@ def background(server):
     threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True).start()
     return server
 
+class DiagnosticTrace:
+    """Bounded metadata-only timeline. Never record Docker request bodies,
+    environment values, raw daemon output, paths, or credentials."""
+    def __init__(self):
+        from collections import deque
+        self.started=time.monotonic()
+        self.events=deque(maxlen=160)
+        self.total=0
+        self.last_failure=None
+        self.lock=threading.Lock()
+
+    def record(self,stage,*,failed=False,**fields):
+        with self.lock:
+            event={'sequence':self.total+1,'elapsed_ms':round((time.monotonic()-self.started)*1000),
+                   'stage':stage,**fields}
+            self.total+=1
+            if failed:
+                event['failed']=True
+                self.last_failure=event.copy()
+            self.events.append(event)
+
+    def snapshot(self):
+        with self.lock:
+            return {'event_count':self.total,'omitted_events':self.total-len(self.events),
+                    'last_failure':self.last_failure,'events':list(self.events)}
+
+
 class Broker:
-    def __init__(self,docker,directory,*,fixtures=(),hosted_compatibility=None):
+    def __init__(self,docker,directory,*,fixtures=(),hosted_compatibility=None,trace=None):
         self.docker=docker;self.directory=Path(directory);self.token=secrets.token_hex(12)
+        self.trace=trace if trace is not None else DiagnosticTrace()
         self.fixture_specs=tuple(fixtures);self.fixture_volumes={}
         self.fixture_staged=set();self.fixture_bytes=0;self.fixture_image=None
         self.contract_issues=set()
@@ -660,20 +693,33 @@ class Broker:
         self.lock=threading.RLock();self.servers=[]
         self.image_ids=set();self.closing=False
     def call(self,method,path,body=None,*,ok=(200,201,204),timeout=30):
-        status,_,raw=request(self.docker,method,path,body,timeout)
-        if status not in ok:raise GatewayError(f'Local Docker {method} {path.split("?")[0].split("/")[1]} returned {status}')
+        parts=path.split('?')[0].split('/')
+        endpoint=parts[1]
+        action=parts[-1] if parts[-1] in ('create','start','stop','kill','archive','exec','json','wait','logs') else endpoint
+        try:status,_,raw=request(self.docker,method,path,body,timeout)
+        except (OSError,GatewayError,http.client.HTTPException) as exc:
+            self.trace.record('daemon_request_failed',failed=True,method=method,endpoint=endpoint,action=action,error_type=type(exc).__name__)
+            raise
+        if status not in ok:
+            self.trace.record('daemon_rejected',failed=True,method=method,endpoint=endpoint,action=action,http_status=status)
+            raise GatewayError(f'Local Docker {method} {endpoint} returned {status}')
+        if method!='GET':
+            self.trace.record('daemon_request_ok',method=method,endpoint=endpoint,action=action,http_status=status)
         return parsed(raw) if raw else None
     def cached_image(self,name):
         if not isinstance(name,str) or not name or len(name)>512 or any(c.isspace() for c in name):
             raise Denied('Invalid local image reference')
         status,_,raw=request(self.docker,'GET','/images/'+quote(name,safe='')+'/json')
-        if status==404:raise Denied('Required image is not cached; prepare separately with approval')
-        if status!=200:raise GatewayError('Could not inspect cached image')
+        if status!=200:
+            self.trace.record('cached_image_unavailable',failed=True,http_status=status)
+            if status==404:raise Denied('Required image is not cached; prepare separately with approval')
+            raise GatewayError('Could not inspect cached image')
         data=parsed(raw);image=data.get('Id')
         if not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image):
             raise GatewayError('Unverifiable cached image identity')
         return image
     def start(self):
+        self.trace.record('broker_start')
         version=self.call('GET','/version')
         match=re.match(r'(\d+)\.',str(version.get('Version','')))
         if not match or int(match[1])<28 or version.get('Os')!='linux':
@@ -683,6 +729,7 @@ class Broker:
         network=self.call('POST','/networks/create',{'Name':self.network,'Driver':'bridge',
             'Internal':True,'EnableIPv6':False,'Options':options,'Labels':{LABEL:self.token}})
         self.network_id=network['Id']
+        self.trace.record('private_network_created')
         actual=self.call('GET','/networks/'+self.network_id)
         if (actual.get('Internal') is not True or actual.get('Driver')!='bridge' or
             actual.get('EnableIPv6') is not False or actual.get('Options',{}).get(
@@ -714,10 +761,12 @@ class Broker:
             if (relaydir/'sidecar.sock').is_socket():break
             time.sleep(.1)
         else:raise GatewayError('Disposable port relay did not start')
+        self.trace.record('relay_socket_ready')
         self._stage_fixtures(image)
         for path,handler in [('api.sock',APIHandler),('ports.sock',PortHandler)]:
             server=UnixServer(str(self.directory/path),handler);server.broker=self
             self.servers.append(background(server))
+        self.trace.record('broker_ready',fixture_count=len(self.fixture_specs),staged_count=len(self.fixture_staged))
     def _stage_fixtures(self,image):
         self.fixture_image=image
         for index,(source,target,archive,*file_subpath) in enumerate(self.fixture_specs):
@@ -734,9 +783,12 @@ class Broker:
         if index in self.fixture_staged:return
         _,_,archive,*_=self.fixture_specs[index]
         image=self.fixture_image
-        if isinstance(archive,DeferredFixture):
+        deferred=isinstance(archive,DeferredFixture)
+        self.trace.record('fixture_snapshot_started',fixture_index=index,deferred=deferred)
+        if deferred:
             try:archive=archive.snapshot()
             except (OSError,GatewayError,ValueError) as exc:
+                self.trace.record('fixture_snapshot_failed',failed=True,fixture_index=index,error_type=type(exc).__name__)
                 raise ContractDenied(('DOCKER_FIXTURE_SOURCE_UNAVAILABLE',)) from exc
         if self.fixture_bytes+len(archive)>MAX_FIXTURE_BYTES+2*1024*1024:
             raise Denied('Combined Docker fixture archive limit exceeded')
@@ -758,6 +810,7 @@ class Broker:
             self.call('DELETE','/containers/'+cid+'?force=1&v=0',ok=(204,404))
         self.fixture_staged.add(index)
         self.fixture_bytes+=len(archive)
+        self.trace.record('fixture_staged',fixture_index=index,archive_bytes=len(archive))
 
     def _stage_requested_fixtures(self,clean):
         names={mount['Source'] for mount in clean['HostConfig'].get('Mounts',[])}
@@ -800,6 +853,7 @@ class Broker:
             except ContractDenied as exc:
                 self.contract_issues.update(exc.codes)
                 raise
+            self.trace.record('container_create_validated',hosted=hosted,mount_count=len(clean['HostConfig'].get('Mounts',[])))
             image=self.cached_image(data.get('Image') if isinstance(data,dict) else None)
             clean['Image']=image
             if hosted:
@@ -831,14 +885,18 @@ class Broker:
                 if hosted:self.hosted_ports[virtual]=port
             if hosted:self.hosted_container=cid
             assigned=list(self.containers[cid].values())
+        self.trace.record('container_created',hosted=hosted,port_count=len(assigned))
         self._wait_ports_ready(assigned)
         return result
 
     def _wait_ports_ready(self,assigned):
         deadline=time.monotonic()+10
         while any(port not in self.ready for port in assigned):
-            if time.monotonic()>deadline:raise GatewayError('Could not establish isolated test port listeners')
+            if time.monotonic()>deadline:
+                self.trace.record('port_registration_timeout',failed=True,port_count=len(assigned))
+                raise GatewayError('Could not establish isolated test port listeners')
             time.sleep(.03)
+        if assigned:self.trace.record('ports_registered',port_count=len(assigned))
 
     def _hosted_listener_ports(self):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
@@ -862,11 +920,14 @@ class Broker:
             if len(candidates)==1:return next(iter(candidates))
             if len(candidates)>1:break
             time.sleep(.05)
+        self.trace.record('hosted_listener_unavailable',failed=True,candidate_count=len(candidates))
         raise ContractDenied(('DOCKER_HOSTED_PORT_UNAVAILABLE',))
 
     def start_container(self,cid):
         cid=self.owned(cid)
+        self.trace.record('container_start_requested',hosted=cid==self.hosted_container)
         self.call('POST','/containers/'+cid+'/start',ok=(204,304))
+        self.trace.record('container_start_returned',hosted=cid==self.hosted_container)
         if cid!=self.hosted_container or self.hosted_compatibility['web_port']!='auto':
             return
         with self.lock:
@@ -884,6 +945,7 @@ class Broker:
             self.port_map[virtual]=(cid,port)
             self.containers[cid][str(port)+'/tcp']=virtual
             self.hosted_ports[virtual]=port
+            self.trace.record('hosted_port_discovered',port=port,virtual_port=virtual)
         self._wait_ports_ready([virtual])
 
     def inspect(self,cid):
@@ -1051,6 +1113,8 @@ class APIHandler(http.server.BaseHTTPRequestHandler):
         try:self.dispatch()
         except (BrokenPipeError,ConnectionResetError):pass
         except (GatewayError,ValueError,TypeError,KeyError,OSError,http.client.HTTPException) as exc:
+            self.server.broker.trace.record('gateway_request_failed',failed=True,error_type=type(exc).__name__,
+                contract_codes=list(exc.codes) if isinstance(exc,ContractDenied) else [])
             try:self.reply(403 if isinstance(exc,Denied) else 503,{'message':str(exc)[:500]})
             except (BrokenPipeError,ConnectionResetError):pass
     do_GET=do_HEAD=do_POST=do_DELETE=do_PUT=do_PATCH=handle_request
@@ -1118,7 +1182,9 @@ def reverse_backend(directory, host, url):
 
 
 @contextmanager
-def session(directory_parent=None,*,fixtures=(),hosted_compatibility=None):
+def session(directory_parent=None,*,fixtures=(),hosted_compatibility=None,trace=None):
+    trace=trace if trace is not None else DiagnosticTrace()
+    trace.record('docker_socket_check')
     docker=local_socket()
     if directory_parent is None:
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-')
@@ -1128,9 +1194,20 @@ def session(directory_parent=None,*,fixtures=(),hosted_compatibility=None):
             raise GatewayError('Project-local Docker relay directory is unavailable')
         context=tempfile.TemporaryDirectory(prefix='gaston-dk-',dir=parent)
     with context as directory:
-        broker=Broker(docker,directory,fixtures=fixtures,hosted_compatibility=hosted_compatibility)
-        try:broker.start();yield broker
-        finally:broker.cleanup()
+        broker=Broker(docker,directory,fixtures=fixtures,hosted_compatibility=hosted_compatibility,trace=trace)
+        try:
+            broker.start()
+            yield broker
+        except BaseException as exc:
+            trace.record('session_failed',failed=True,error_type=type(exc).__name__)
+            raise
+        finally:
+            trace.record('cleanup_started')
+            try:broker.cleanup()
+            except BaseException as exc:
+                trace.record('cleanup_failed',failed=True,error_type=type(exc).__name__)
+                raise
+            else:trace.record('cleanup_complete')
 
 def unix_proxy(path, *, stop_event=None):
     """Expose only the scoped gateway at the conventional in-namespace Docker socket path."""
