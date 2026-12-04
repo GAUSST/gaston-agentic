@@ -788,7 +788,7 @@ def builder_runtime_brief() -> str:
     """Both providers retain native implementation capabilities, not Lead authority."""
     return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. '
             'Use the declared write scope as a coordination plan, not a file-edit permission list. Make necessary project changes, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
-            'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. The Lead can use prepare_builder_dependencies for the managed cache when needed. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
+            'Run focused self-tests and correct discovered implementation defects for the authorized task before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. The Lead can use prepare_builder_dependencies for the managed cache when needed. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
             'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def claude_builder_mcp_args():
@@ -1474,7 +1474,7 @@ def planning_prompt(task: dict) -> str:
 
 def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
     return (
-      'You are the Builder: implement one requested scoped implementation slice. The Lead normally writes tests and sets up fixtures; only edit test files explicitly included in your write scope. '
+      'You are the Builder: implement one requested scoped implementation slice. The Lead owns independent acceptance; add or update implementation tests and fixtures necessary to the authorized task, preserve independent acceptance intent, and report changes. '
       'Use native tools, skills, documentation research, connected MCP servers, local implementation commands and focused self-tests. '
       'The Engineering Lead owns independent review, acceptance and task outcome. '
       'Run appropriate self-tests and correct implementation defects before handoff. For Java, the optional offline-only builder_compile helper records compilation; normal native project dependency retrieval and public research are permitted. Preserve offline verification contracts and report missing prerequisites honestly. '

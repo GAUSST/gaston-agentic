@@ -152,12 +152,14 @@ class ScopeLifecycleTests(Fixture):
         other=self.root/'.agentic/runs/other-task-46';orch.put(other/'lead-edits.json',{'files':{outside:{'edited_at':101,'after_sha256':'d'}}})
         result=orch.scope_observation(self.root,self.folder,before,after,[self.code],[])
         self.assertEqual(result['pending_paths'],[]);self.assertEqual(result['matching_lead_ledger'],[outside])
-    def test_scope_reconciliation_requires_exact_scope_and_facts(self):
+    def test_scope_reconciliation_extends_reviewed_scope_in_one_operation(self):
         outside='backend/pom.xml';build=orch.read_record(self.folder/'build.json');build.update(status='blocked',scope_review_required=[outside],out_of_scope_reported=[outside],scope_prior_status='done',scope_prior_questions=[]);orch.put(self.folder/'build.json',build);orch.put(self.folder/'state.json',{'stage':'needs_lead_decision'})
         decision={outside:{'attribution':'builder','evidence':'Reviewed the actual change and original task diff'}}
-        with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,decision)
-        orch.extend_task_scope(self.root,self.folder.name,[outside],'Required shared build configuration')
+        with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,{outside:{'attribution':'builder','evidence':''}})
+        with patch.object(orch,'active_builders',return_value=[{'task_id':'other','scope':[outside]}]):
+            with self.assertRaises(ValueError):orch.reconcile_scope(self.root,self.folder.name,decision)
         result=orch.reconcile_scope(self.root,self.folder.name,decision)
+        self.assertIn(outside,orch.read_record(self.folder/'task.json')['write_scope'])
         self.assertEqual(result['stage'],'awaiting_lead_review');self.assertIn(outside,orch.read_record(self.folder/'build.json')['changed_files'])
         self.assertFalse(orch.read_record(self.folder/'state.json').get('lead_verified'))
     def test_scope_reconciliation_preserves_unrelated_blockers(self):

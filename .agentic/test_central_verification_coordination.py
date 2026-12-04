@@ -47,6 +47,16 @@ class CoordinationTests(unittest.TestCase):
         with patch.object(orch,'active_builders',return_value=[{'task_id':'worker','scope':['admin/app.ts']}]):
             with self.assertRaises(c.Busy):
                 with c.reserve(self.root,'api','backend'):pass
+    def test_dead_verification_reservation_preserves_cleanup_without_blocking_edits(self):
+        row={'owner_state':'dead','read_scope':['backend'],'project':'backend'}
+        with patch.object(c,'active',return_value=row),patch.object(c,'_recover_proven_windows_job',return_value=False):
+            c.assert_write_allowed(self.root,['backend/service.java'])
+            with self.assertRaises(c.Busy):
+                with c.reserve(self.root,'backend','backend'):pass
+        for state in ('live','unknown'):
+            with patch.object(c,'active',return_value={**row,'owner_state':state}):
+                with self.assertRaises(ValueError):c.assert_write_allowed(self.root,['backend/service.java'])
+
     def test_reservation_released_on_failure(self):
         with self.assertRaises(RuntimeError):
             with c.reserve(self.root,'backend','backend'):raise RuntimeError('failed')
