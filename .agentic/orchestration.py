@@ -192,9 +192,12 @@ def path_for(root, name, *, scope=False):
     relative=relative_path(root,name)
     rel=PurePosixPath(relative)
     def folded(value):return value.casefold() if os.name=='nt' else value
-    if any(folded(x) in {folded(item) for item in PRIVATE} or folded(x).startswith('.env') for x in rel.parts):
+    if any(x.casefold().startswith('.env') for x in rel.parts):
+        raise ValueError('Private environment file: '+name+'; for an ignored local API key, ask the developer to use dev configure-env in their own terminal (never include its value in a tool call)')
+    if any(folded(x) in {folded(item) for item in PRIVATE} for x in rel.parts):
         raise ValueError('Private or unsafe path: '+name)
-    if (len(rel.parts)==1 and folded(rel.name) in {folded(x) for x in ROOT_PROTECTED}) or rel.suffix.lower() in KEY_EXT:
+    protected=ROOT_PROTECTED-({'.gitignore','README.md'} if central_mode() and not (root/'.agentic/manifest.json').exists() else set())
+    if (len(rel.parts)==1 and folded(rel.name) in {folded(x) for x in protected}) or rel.suffix.lower() in KEY_EXT:
         raise ValueError('Protected toolkit or key path: '+name)
     if re.search(r'(^|[-_.])(secret[s]?|credentials?|private[-_]?key)([-_.]|$)',rel.name,re.I) and rel.suffix.lower() not in {'.java','.kt','.py','.ts','.js','.go','.rs','.md','.sh'}:
         raise ValueError('Potential secret path: '+name)

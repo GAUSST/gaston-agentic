@@ -20,13 +20,14 @@ MAX_UNTRACKED_BYTES = 15 * 1024 * 1024
 def is_excluded_path(relative: str | os.PathLike) -> bool:
     """Whether a workspace-relative Git path belongs to private/tool or generated state."""
     value = os.fspath(relative).replace('\\', '/')
-    return any(part in EXCLUDED for part in value.split('/') if part not in ('', '.'))
+    return any(part in EXCLUDED or part.casefold().startswith('.env') for part in value.split('/') if part not in ('', '.'))
 
 
 def git_exclusion_pathspecs() -> list[str]:
     """Git pathspecs excluding reserved directories and private state at every depth."""
     return [pattern for name in sorted(EXCLUDED)
-            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')]
+            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')] + [
+                ':(exclude,glob,icase)**/.env*', ':(exclude,glob,icase)**/.env*/**']
 
 
 def _run(args, *, cwd: Path, timeout=30):
