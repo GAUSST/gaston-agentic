@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.2.9
+
+- Accept a single declared read-only Nginx snippets/*.conf file mount alongside existing template and conf.d fixtures. Keep whole-directory snippet mounts and unrelated /etc paths blocked. Extend the real nested hosted Nginx/Chromium regression to require the included snippet's HTTP header at desktop/mobile widths.
+- Remove the extra transcript-bound local configuration approval ceremony. An enrolled Lead may attest actual prior authorization for the exact local entry without a second question, transcript replay, exact quote or implementation task. Accept an optional null before_sha256 from the shared edit schema. Keep ignored/untracked local file, no-overwrite, containment, private staging and concurrency checks. This trusts enrolled Lead attestation rather than independently proving consent from transcript events.
+
 ## v2.2.8
 
 - Support reviewed hosted browser fixtures outside nested gates, including generated assets captured at container creation, narrow Nginx configuration mounts and automatic discovery of a single private web listener. Retain cached-image restrictions, private relay isolation and owned cleanup.

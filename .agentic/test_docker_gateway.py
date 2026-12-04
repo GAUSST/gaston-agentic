@@ -85,6 +85,17 @@ class GatewayPolicyTests(unittest.TestCase):
             with tarfile.open(fileobj=io.BytesIO(spec[2]),mode='r:') as archive:
                 self.assertEqual(archive.getnames(),[dg.FIXTURE_FILE_ENTRY])
                 self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'server fixture')
+            snippet_target='/etc/nginx/snippets/dashboard-headers.conf'
+            snippet,=specs(dest=snippet_target)
+            self.assertEqual(snippet[:2],(str(source),snippet_target))
+            with tarfile.open(fileobj=io.BytesIO(snippet[2]),mode='r:') as archive:
+                self.assertEqual(archive.getnames(),[dg.FIXTURE_FILE_ENTRY])
+                self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'server fixture')
+            for dest in ('/etc/nginx/snippets','/etc/nginx/snippets/nested/headers.conf',
+                         '/etc/nginx/snippets/headers.txt','/etc/nginx/snippets/.hidden.conf'):
+                with self.subTest(dest=dest),self.assertRaises(dg.Denied):specs(dest=dest)
+            for dest in ('/etc/nginx/snippets',snippet_target):
+                with self.assertRaises(dg.Denied):specs(path='fixtures',dest=dest,kind='folders')
             source.write_text('changed after snapshot')
             with tarfile.open(fileobj=io.BytesIO(spec[2]),mode='r:') as archive:
                 self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'server fixture')
@@ -605,13 +616,17 @@ test('hosted desktop and mobile layouts', async ({page}) => {
             (source/'index.html').write_text(html)
             config=root/'deploy/nginx';config.mkdir(parents=True)
             template=config/'default.conf.template'
-            template.write_text('server { listen 127.0.0.1:${HOSTED_FIXTURE_PORT}; root /usr/share/nginx/html; location /source/ { alias /app/source/; } }')
+            snippet=config/'dashboard-headers.conf'
+            snippet.write_text('add_header X-Gaston-Fixture included always;')
+            template.write_text('server { listen 127.0.0.1:${HOSTED_FIXTURE_PORT}; root /usr/share/nginx/html; include /etc/nginx/snippets/dashboard-headers.conf; location /source/ { alias /app/source/; } }')
             contract={
                 'folders':[{'source_root':'workspace','source':'sample-admin/src','target':'/app/source'},
                            {'source_root':'workspace','source':'sample-admin/dist','target':'/usr/share/nginx/html',
                             'snapshot_at':'container_create'}],
                 'files':[{'source_root':'workspace','source':'deploy/nginx/default.conf.template',
-                          'target':'/etc/nginx/templates/default.conf.template'}],
+                          'target':'/etc/nginx/templates/default.conf.template'},
+                         {'source_root':'workspace','source':'deploy/nginx/dashboard-headers.conf',
+                          'target':'/etc/nginx/snippets/dashboard-headers.conf'}],
                 'hosted_compatibility':{'image':image,'web_port':'auto'}}
             launch=front/'launch.py'
             launch.write_text(
@@ -624,7 +639,8 @@ test('hosted desktop and mobile layouts', async ({page}) => {
                 'argv='+repr(['docker','run','-d','--pull=never','--network','host',
                               '-v',str(source)+':/app/source:ro',
                               '-v',str(dist)+':/usr/share/nginx/html:ro',
-                              '-v',str(template)+':/etc/nginx/templates/default.conf.template:ro'])+'\n'
+                              '-v',str(template)+':/etc/nginx/templates/default.conf.template:ro',
+                              '-v',str(snippet)+':/etc/nginx/snippets/dashboard-headers.conf:ro'])+'\n'
                 'argv+=["-e","HOSTED_FIXTURE_PORT="+port,'+repr(image)+']\n'
                 'cid=subprocess.check_output(argv,text=True,timeout=60).strip()\n'
                 'try: subprocess.run(["docker","wait",cid],check=True)\n'
@@ -644,7 +660,8 @@ test('hosted desktop and mobile layouts', async ({page}) => {
 import {test,expect} from '@playwright/test';
 test('generated assets and real deployment template at desktop and mobile widths', async ({page}) => {
     await page.setViewportSize({width:1280,height:800});
-    await page.goto('/');
+    const response=await page.goto('/');
+    expect(response?.headers()['x-gaston-fixture']).toBe('included');
     await expect(page.getByRole('heading',{name:'Fresh generated dist'})).toBeVisible();
     await expect(page.locator('#wide')).toBeVisible();
     await page.setViewportSize({width:390,height:844});
@@ -662,12 +679,13 @@ test('generated assets and real deployment template at desktop and mobile widths
             self.assertEqual(result['status'],'pass',result)
             self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
             self.assertEqual(result['docker_cleanup'],'complete')
-            self.assertEqual(result['docker_fixture_count'],3)
-            self.assertEqual(result['docker_fixture_staged_count'],3)
+            self.assertEqual(result['docker_fixture_count'],4)
+            self.assertEqual(result['docker_fixture_staged_count'],4)
             self.assertTrue(result['docker_hosted_compatibility_used'])
             self.assertIsInstance(result['docker_hosted_web_port'],int)
             self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
             self.assertEqual((source/'index.html').read_text(),html)
+            self.assertEqual(snippet.read_text(),'add_header X-Gaston-Fixture included always;')
             self.assertIn('Fresh generated dist',(dist/'index.html').read_text())
             self.assertIn('${HOSTED_FIXTURE_PORT}',template.read_text())
 
