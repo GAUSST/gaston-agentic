@@ -197,7 +197,9 @@ def path_for(root, name, *, scope=False):
         raise ValueError('Private environment file: '+name+'; for authorized ignored local configuration use the existing Lead edit tool with purpose=local_configuration; never inspect or echo credential values')
     if any(folded(x) in {folded(item) for item in PRIVATE} for x in rel.parts):
         raise ValueError('Private or unsafe path: '+name)
-    protected=ROOT_PROTECTED-({'.gitignore','README.md'} if central_mode() and not (root/'.agentic/manifest.json').exists() else set())
+    # Central application roots do not contain the overlay toolkit files.
+    # README, instructions and a project-owned dev script belong to the app.
+    protected=set() if central_mode() and not (root/'.agentic/manifest.json').exists() else ROOT_PROTECTED
     if (len(rel.parts)==1 and folded(rel.name) in {folded(x) for x in protected}) or rel.suffix.lower() in KEY_EXT:
         raise ValueError('Protected toolkit or key path: '+name)
     if re.search(r'(^|[-_.])(secret[s]?|credentials?|private[-_]?key)([-_.]|$)',rel.name,re.I) and rel.suffix.lower() not in {'.java','.kt','.py','.ts','.js','.go','.rs','.md','.sh'}:
@@ -1007,15 +1009,20 @@ def reconcile_scope(root,tid,decisions):
     paths=build.get('scope_review_required') or []
     if not paths or state.get('stage')!='needs_lead_decision':raise ValueError('No pending scope reconciliation')
     if not isinstance(decisions,dict) or set(decisions)!=set(paths):raise ValueError('Classify each exact pending path')
-    changed=set(build.get('changed_files',[]));scope=task.get('write_scope') or []
+    changed=set(build.get('changed_files',[]));scope=task.get('write_scope') or [];extensions=[]
     for name,entry in decisions.items():
         path_for(root,name)
         if not isinstance(entry,dict) or entry.get('attribution') not in ('builder','external') or not isinstance(entry.get('evidence'),str) or not entry['evidence'].strip():raise ValueError('Supply factual independent attribution evidence, or leave scope unresolved')
         if entry['attribution']=='builder':
-            if not within(name,scope):raise ValueError('Extend the plan/task scope first or correct the unintended change: '+name)
+            if not within(name,scope):extensions.append(name)
             changed.add(name)
         elif name not in lead_paths(folder) and name not in scope:
             changed.discard(name)
+    # Independently attributed task changes extend the coordination plan in
+    # this same operation. Unknown attribution and actual ownership conflicts
+    # still block; no extra scope-approval round trip is needed.
+    if extensions:
+        extend_task_scope(root,tid,extensions,'Lead independently inspected and attributed the actual task changes')
     prior_status=build.get('scope_prior_status','blocked');questions=build.get('scope_prior_questions') or []
     put(folder/'scope-reconciliation.json',{'decisions':decisions,'observation':read_record(folder/'scope-observation.json'),'recorded_at':time.time()})
     built={**build,'status':prior_status,'questions':questions,'changed_files':canonical_change_paths(changed|lead_paths(folder)),'scope_review_required':[],'out_of_scope_reported':[]}

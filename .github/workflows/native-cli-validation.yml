@@ -7,6 +7,7 @@ jobs:
   native-cli:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -106,46 +107,85 @@ jobs:
           PYTHONPATH: .agentic
       - name: Install live browser fixture dependencies
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        timeout-minutes: 7
+        shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund vite@6 @playwright/test@1.51.1
-          node "$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js" install --with-deps chromium
-          if ! command -v Xvfb >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffplay >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y xvfb xauth ffmpeg
+          timeout --kill-after=10s 120s npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 vite@6 @playwright/test@1.51.1
+          cli="$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js"
+          # Install the pinned browser, not the OS packages unconditionally.
+          # Hosted runner images usually already contain its runtime libraries.
+          timeout --kill-after=10s 150s node "$cli" install chromium
+          browser_probe() {
+            timeout --kill-after=5s 25s node -e 'const {chromium}=require(process.argv[1]); (async()=>{const browser=await chromium.launch({timeout:15000}); await browser.close()})().catch(error=>{console.error(error);process.exit(1)})' "$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test"
+          }
+          if ! browser_probe; then
+            echo "::warning::Chromium startup failed; attempting one bounded dependency installation"
+            sudo timeout --kill-after=10s 120s "$(command -v node)" "$cli" install-deps chromium
+            browser_probe
           fi
+          if ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffplay >/dev/null; then
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y xvfb xauth ffmpeg
+          fi
+          command -v Xvfb xauth ffmpeg ffplay
       - name: Real Vite and Chromium integration
+        timeout-minutes: 3
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         run: |
           GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic xvfb-run -a python -m unittest discover -s .agentic -p 'test_central_visual_web.py' -v
       - name: Real isolated PostgreSQL backend, API and browser fixture
+        timeout-minutes: 5
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash
         run: |
           if ! test -x /usr/lib/postgresql/16/bin/initdb; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql-16
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y postgresql-16
           fi
           GASTON_REAL_POSTGRES=1 GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_offline_postgres.py' -v
+      - name: Restore Java integration dependency cache
+        id: java-fixture-cache
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        timeout-minutes: 2
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gaston-java-docker/.agentic/local/backend-dependencies/maven-repository
+          key: gaston-java-fixture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.agentic/test_docker_gateway.py') }}
+          restore-keys: gaston-java-fixture-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Prepare cached Docker integration fixture images
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        timeout-minutes: 3
         shell: bash
         run: |
           docker version
-          docker pull python:3.12-alpine
-          docker pull postgres:16-alpine
-          docker pull axllent/mailpit:v1.24.0
-          PYTHONPATH=.agentic python .agentic/test_docker_gateway.py --prepare-java "$RUNNER_TEMP/gaston-java-docker"
+          for image in python:3.12-alpine nginx:1.28-alpine postgres:16-alpine axllent/mailpit:v1.24.0; do
+            timeout --kill-after=10s 90s docker pull "$image"
+          done
+      - name: Prepare Java integration dependencies
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        timeout-minutes: 7
+        shell: bash
+        run: PYTHONPATH=.agentic python .agentic/test_docker_gateway.py --prepare-java "$RUNNER_TEMP/gaston-java-docker"
+      - name: Save verified Java integration dependency cache
+        if: runner.os == 'Linux' && matrix.python-version == '3.11' && steps.java-fixture-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gaston-java-docker/.agentic/local/backend-dependencies/maven-repository
+          key: ${{ steps.java-fixture-cache.outputs.cache-primary-key }}
       - name: Real MySQL development lifecycle
+        timeout-minutes: 6
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash
         run: |
           if ! command -v mysql >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y default-mysql-client
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo timeout --kill-after=10s 90s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y default-mysql-client
           fi
-          docker pull mysql:8.4
+          timeout --kill-after=10s 90s docker pull mysql:8.4
           GASTON_REAL_MYSQL=1 PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_central_database_selection.py' -v
       - name: Real scoped Docker backend, API and Chromium fixture
+        timeout-minutes: 5
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         shell: bash
         run: |
@@ -161,6 +201,7 @@ jobs:
       - name: Package integrity
         run: python .agentic/release_audit.py
       - name: Full regression suite (Linux)
+        timeout-minutes: 5
         if: runner.os == 'Linux'
         run: python -m unittest discover -s .agentic -p 'test_*.py' -q
         env:

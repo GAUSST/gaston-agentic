@@ -108,6 +108,102 @@ class GatewayPolicyTests(unittest.TestCase):
                     (folder/name).unlink()
             self.assertEqual(source.read_text(),'changed after snapshot')
 
+    @unittest.skipUnless(sys.platform=='linux','Linux no-follow snapshot')
+    def test_nested_gate_workspace_sources_and_generated_snapshot(self):
+        import io,tarfile
+        with tempfile.TemporaryDirectory(prefix='Gaston workspace fixtures ') as tmp:
+            root=Path(tmp).resolve()
+            gate=root/'gates/hosted';gate.mkdir(parents=True)
+            admin=root/'sample-admin';admin.mkdir()
+            config=root/'deploy/nginx';config.mkdir(parents=True)
+            source=config/'default.conf.template';source.write_text('actual deployment config')
+            (config/'undeclared.txt').write_text('not a fixture')
+            dist=admin/'dist'
+            contract={
+                'folders':[{'source_root':'workspace','source':'sample-admin/dist',
+                            'target':'/usr/share/nginx/html','snapshot_at':'container_create'}],
+                'files':[{'source_root':'workspace','source':'deploy/nginx/default.conf.template',
+                          'target':'/etc/nginx/templates/default.conf.template'}]}
+            specs=dg.requested_fixtures(root,'gates/hosted','web_browser',invocation=contract)
+            self.assertEqual([spec[:2] for spec in specs],[
+                (str(dist),'/usr/share/nginx/html'),
+                (str(source),'/etc/nginx/templates/default.conf.template')])
+            self.assertFalse(dist.exists())
+            self.assertIsInstance(specs[0][2],dg.DeferredFixture)
+            with tarfile.open(fileobj=io.BytesIO(specs[1][2])) as archive:
+                self.assertEqual(archive.getnames(),[dg.FIXTURE_FILE_ENTRY])
+                self.assertEqual(archive.extractfile(dg.FIXTURE_FILE_ENTRY).read(),b'actual deployment config')
+            broker=dg.Broker('unused',tmp,fixtures=specs)
+            broker.network_id='private'
+            uploads=[]
+            def daemon(method,path,body=None,**kwargs):
+                if path=='/volumes/create':
+                    return {**body,'Options':{}}
+                if path=='/containers/create':
+                    return {'Id':'b'*64}
+                if method=='PUT':uploads.append(body)
+            with patch.object(broker,'call',side_effect=daemon):
+                broker._stage_fixtures('cached')
+                self.assertEqual(broker.fixture_staged,{1})
+                cfg={'HostConfig':{'Binds':[str(dist)+':/usr/share/nginx/html:ro']}}
+                clean,_=dg.sanitized_create(cfg,'private','cached',broker.token,fixtures=broker.fixture_volumes)
+                with self.assertRaises(dg.ContractDenied) as denied:
+                    broker._stage_requested_fixtures(clean)
+                self.assertEqual(denied.exception.codes,('DOCKER_FIXTURE_SOURCE_UNAVAILABLE',))
+                dist.mkdir();(dist/'index.html').write_text('fresh generated asset')
+                broker._stage_requested_fixtures(clean)
+                self.assertEqual(broker.fixture_staged,{0,1})
+                broker._stage_requested_fixtures(clean)
+                self.assertEqual(len(uploads),2)
+                with tarfile.open(fileobj=io.BytesIO(uploads[-1])) as archive:
+                    self.assertEqual(archive.getnames(),['index.html'])
+                    self.assertEqual(archive.extractfile('index.html').read(),b'fresh generated asset')
+            descriptor=gate/dg.FIXTURE_DESCRIPTOR
+            descriptor.write_text(json.dumps(contract))
+            with self.assertRaises(dg.Denied):
+                dg.requested_fixtures(root,'gates/hosted','web_browser')
+            descriptor.unlink()
+            for bad in ('../outside','/etc/passwd','.gaston/project.json',
+                        'deploy/nginx/.env.local','deploy/nginx/credentials.json','deploy/nginx/private.pem'):
+                with self.subTest(source=bad),self.assertRaises(dg.Denied):
+                    dg.requested_fixtures(root,'gates/hosted','web_browser',invocation={
+                        'files':[{**contract['files'][0],'source':bad}]})
+            (root/'alias').symlink_to(config,target_is_directory=True)
+            with self.assertRaises((dg.Denied,OSError)):
+                dg.requested_fixtures(root,'gates/hosted','web_browser',invocation={
+                    'files':[{**contract['files'][0],'source':'alias/default.conf.template'}]})
+            (dist/'private.pem').write_text('synthetic private file')
+            with self.assertRaises(dg.Denied):specs[0][2].snapshot()
+            self.assertFalse((gate/'deploy').exists())
+            self.assertFalse((gate/'sample-admin').exists())
+            with self.assertRaises(dg.Denied):
+                dg.requested_fixtures(root,'gates/hosted','backend',invocation=contract)
+
+    def test_auto_hosted_port_is_bound_only_after_private_container_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);gate=root/'web';gate.mkdir()
+            spec=dg.requested_hosted_compatibility(root,'web','web_browser',invocation={
+                'hosted_compatibility':{'image':'cached','web_port':'auto'}})
+            broker=dg.Broker('unused',tmp,hosted_compatibility=spec)
+            broker.network_id='private';broker.sidecar='a'*64;broker.backend_host='172.18.0.2'
+            cid='b'*64
+            data={'Image':'cached','HostConfig':{'NetworkMode':'host'}}
+            with patch.object(broker,'cached_image',return_value='sha256:cached'), \
+                 patch.object(broker,'call',return_value={'Id':cid}), \
+                 patch.object(broker,'_wait_ports_ready') as ready:
+                broker.create(data)
+                self.assertEqual(broker.port_map,{})
+                ready.assert_called_once_with([])
+                with patch.object(broker,'inspect',return_value={'State':{'Running':True}}), \
+                     patch.object(broker,'_hosted_listener_ports',return_value={dg.CONTAINER_BACKEND_PORT,49152}):
+                    broker.start_container(cid)
+                self.assertEqual(broker.hosted_ports,{dg.FIRST_VIRTUAL_PORT:49152})
+                self.assertEqual(broker.port_map,{dg.FIRST_VIRTUAL_PORT:(cid,49152)})
+                ready.assert_called_with([dg.FIRST_VIRTUAL_PORT])
+            with patch.object(broker,'_hosted_listener_ports',return_value={dg.CONTAINER_BACKEND_PORT,49152,49153}):
+                with self.assertRaises(dg.ContractDenied) as denied:broker._discover_hosted_port()
+                self.assertEqual(denied.exception.codes,('DOCKER_HOSTED_PORT_UNAVAILABLE',))
+
     def test_declared_single_file_mount_uses_owned_volume_subpath(self):
         src='/project/config.json';dest='/app/config.json'
         fixtures={(src,dest):('owned-file-volume',dg.FIXTURE_FILE_ENTRY)}
@@ -161,6 +257,7 @@ class GatewayPolicyTests(unittest.TestCase):
             root=Path(tmp);broker=dg.Broker('unused',tmp)
             @contextmanager
             def session(**kwargs):
+                broker.trace=kwargs['trace']
                 yield broker
             def worker(*args,**kwargs):
                 with self.assertRaises(dg.ContractDenied):
@@ -175,6 +272,26 @@ class GatewayPolicyTests(unittest.TestCase):
             self.assertEqual({item['code'] for item in result['docker_contract_denials']},
                              {'DOCKER_FIXTURE_DECLARATION_REQUIRED','DOCKER_HOST_NETWORK_FORBIDDEN'})
             self.assertNotIn('/project/config',json.dumps(result))
+            trace=result['docker_trace']
+            self.assertEqual(trace['last_failure']['stage'],'container_contract_denied')
+            self.assertTrue((root/trace['log_path']).is_file())
+            self.assertIn('worker_returned',[event['stage'] for event in trace['events']])
+
+    def test_diagnostic_trace_records_rejection_without_raw_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp)
+            with patch.object(dg,'request',return_value=(403,{},b'private diagnostic token')):
+                with self.assertRaises(dg.GatewayError):
+                    broker.call('POST','/containers/create',{'Env':['SECRET=private-value']})
+            snapshot=broker.trace.snapshot()
+            self.assertEqual(snapshot['last_failure']['stage'],'daemon_rejected')
+            self.assertEqual(snapshot['last_failure']['http_status'],403)
+            self.assertNotIn('private',json.dumps(snapshot))
+            for _ in range(200):broker.trace.record('test_event')
+            snapshot=broker.trace.snapshot()
+            self.assertLessEqual(len(snapshot['events']),160)
+            self.assertGreater(snapshot['omitted_events'],0)
+            self.assertEqual(snapshot['last_failure']['http_status'],403)
 
     def test_legacy_hosted_compatibility_requires_explicit_exact_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -472,6 +589,87 @@ test('hosted desktop and mobile layouts', async ({page}) => {
             self.assertFalse((fixture/'forbidden.txt').exists())
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
+
+    def test_nested_hosted_gate_builds_dist_and_uses_real_nginx_dynamic_port(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        image='nginx:1.28-alpine'
+        with tempfile.TemporaryDirectory(prefix='Gaston nested hosted ') as tmp:
+            root=Path(tmp).resolve()
+            front=root/'gates/hosted';front.mkdir(parents=True)
+            (front/'node_modules').symlink_to(modules,target_is_directory=True)
+            (front/'package.json').write_text('{"dependencies":{"react":"1"}}')
+            (front/'e2e').mkdir()
+            source=root/'sample-admin/src';source.mkdir(parents=True)
+            dist=source.parent/'dist'
+            html='<meta name="viewport" content="width=device-width, initial-scale=1"><style>@media(max-width:600px){#wide{display:none}}@media(min-width:601px){#narrow{display:none}}</style><h1>Workspace source</h1><p id="wide">desktop</p><p id="narrow">mobile</p>'
+            (source/'index.html').write_text(html)
+            config=root/'deploy/nginx';config.mkdir(parents=True)
+            template=config/'default.conf.template'
+            template.write_text('server { listen 127.0.0.1:${HOSTED_FIXTURE_PORT}; root /usr/share/nginx/html; location /source/ { alias /app/source/; } }')
+            contract={
+                'folders':[{'source_root':'workspace','source':'sample-admin/src','target':'/app/source'},
+                           {'source_root':'workspace','source':'sample-admin/dist','target':'/usr/share/nginx/html',
+                            'snapshot_at':'container_create'}],
+                'files':[{'source_root':'workspace','source':'deploy/nginx/default.conf.template',
+                          'target':'/etc/nginx/templates/default.conf.template'}],
+                'hosted_compatibility':{'image':image,'web_port':'auto'}}
+            launch=front/'launch.py'
+            launch.write_text(
+                'import os,subprocess\nfrom pathlib import Path\n'
+                'dist=Path('+repr(str(dist))+')\n'
+                'dist.mkdir()\n'
+                'source=Path('+repr(str(source/'index.html'))+')\n'
+                '(dist/"index.html").write_text(source.read_text().replace("Workspace source","Fresh generated dist"))\n'
+                'port=os.environ["HOSTED_FIXTURE_PORT"]\n'
+                'argv='+repr(['docker','run','-d','--pull=never','--network','host',
+                              '-v',str(source)+':/app/source:ro',
+                              '-v',str(dist)+':/usr/share/nginx/html:ro',
+                              '-v',str(template)+':/etc/nginx/templates/default.conf.template:ro'])+'\n'
+                'argv+=["-e","HOSTED_FIXTURE_PORT="+port,'+repr(image)+']\n'
+                'cid=subprocess.check_output(argv,text=True,timeout=60).strip()\n'
+                'try: subprocess.run(["docker","wait",cid],check=True)\n'
+                'finally: subprocess.run(["docker","rm","-f",cid],check=False)\n')
+            compile(launch.read_bytes(),str(launch),'exec')
+            import shlex
+            selector='import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+            (front/'playwright.config.ts').write_text(
+                "import {execFileSync} from 'node:child_process';\n"
+                'process.env.HOSTED_FIXTURE_PORT ||= execFileSync('+json.dumps(sys.executable)+','+
+                    json.dumps(['-c',selector])+',{encoding:"utf8"}).trim();\n'
+                'const baseURL="http://127.0.0.1:"+process.env.HOSTED_FIXTURE_PORT;\n'
+                'export default {testDir:"./e2e",workers:1,timeout:60000,use:{baseURL,trace:"retain-on-failure"},'
+                'webServer:{command:'+json.dumps(shlex.join([sys.executable,str(launch)]))+
+                ',url:baseURL,timeout:90000,reuseExistingServer:false}};\n')
+            (front/'e2e/hosted.spec.ts').write_text("""
+import {test,expect} from '@playwright/test';
+test('generated assets and real deployment template at desktop and mobile widths', async ({page}) => {
+    await page.setViewportSize({width:1280,height:800});
+    await page.goto('/');
+    await expect(page.getByRole('heading',{name:'Fresh generated dist'})).toBeVisible();
+    await expect(page.locator('#wide')).toBeVisible();
+    await page.setViewportSize({width:390,height:844});
+    await expect(page.locator('#narrow')).toBeVisible();
+    await expect(page.locator('#wide')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.goto('/source/index.html');
+    await expect(page.getByRole('heading',{name:'Workspace source'})).toBeVisible();
+});
+""")
+            self.assertFalse(dist.exists())
+            result=network_isolation.run_worker('web_browser',root,'gates/hosted',options={
+                'visible':False,'timeout_seconds':150,'docker_fixture_contract':contract},
+                timeout=210,allow_docker=True)
+            self.assertEqual(result['status'],'pass',result)
+            self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
+            self.assertEqual(result['docker_cleanup'],'complete')
+            self.assertEqual(result['docker_fixture_count'],3)
+            self.assertEqual(result['docker_fixture_staged_count'],3)
+            self.assertTrue(result['docker_hosted_compatibility_used'])
+            self.assertIsInstance(result['docker_hosted_web_port'],int)
+            self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
+            self.assertEqual((source/'index.html').read_text(),html)
+            self.assertIn('Fresh generated dist',(dist/'index.html').read_text())
+            self.assertIn('${HOSTED_FIXTURE_PORT}',template.read_text())
 
     def test_backend_api_browser_use_real_cached_db_and_smtp_without_egress(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
@@ -773,20 +971,27 @@ def prepare_java(root):
     (source/'RealTestcontainersTest.java').write_text(JAVA_TEST,encoding='utf-8')
     (source/'RealMySQLTest.java').write_text(JAVA_MYSQL_TEST,encoding='utf-8')
     (source/'CacheWarmupTest.java').write_text('import org.junit.jupiter.api.Test; public class CacheWarmupTest { @Test void warm() {} }',encoding='utf-8')
-    cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True)
-    command=['mvn','-B','-ntp','-U','-Dmaven.repo.local='+str(cache),
-             '-Dmaven.wagon.http.retryHandler.count=8','-Dtest=CacheWarmupTest','test']
-    for attempt in range(4):
+    cache=root/'.agentic/local/backend-dependencies/maven-repository';cache.mkdir(parents=True,exist_ok=True)
+    command=['mvn','-B','-ntp','-Dmaven.repo.local='+str(cache),
+             '-Dmaven.wagon.http.retryHandler.count=2','-Dtest=CacheWarmupTest','test']
+    # A restored complete cache needs no network. Never claim readiness
+    # without executing the warmup against that exact offline repository.
+    offline=command+['-o']
+    try:
+        subprocess.run(offline,cwd=project,check=True,timeout=45)
+        return
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+        print('Java fixture cache incomplete; bounded online preparation required',flush=True)
+    for attempt in range(2):
         try:
-            subprocess.run(command,cwd=project,check=True,timeout=600)
+            subprocess.run(command+['-U'],cwd=project,check=True,timeout=150)
             break
-        except subprocess.CalledProcessError:
-            if attempt==3:
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            if attempt==1:
                 raise
-            # Maven Central occasionally returns HTTP 429 during hosted CI.
-            # Keep successful downloads. -U forces a recheck of cached missing
-            # artifacts rather than repeating a stale negative lookup.
-            time.sleep(30*(attempt+1))
+            print('Java fixture dependency fetch failed; one retry in 20 seconds',flush=True)
+            time.sleep(20)
+    subprocess.run(offline,cwd=project,check=True,timeout=45)
 
 
 class UnixProxyTests(unittest.TestCase):
@@ -837,24 +1042,43 @@ class UnixProxyTests(unittest.TestCase):
 
 
 class PrepareJavaRetryTests(unittest.TestCase):
+    def test_prepare_java_uses_restored_cache_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess,'run') as run:
+            (Path(tmp)/'.agentic/local/backend-dependencies/maven-repository').mkdir(parents=True)
+            prepare_java(tmp)
+        run.assert_called_once()
+        self.assertIn('-o',run.call_args.args[0])
+        self.assertNotIn('-U',run.call_args.args[0])
+
     def test_prepare_java_retries_transient_maven_repository_failure(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(subprocess,'run',side_effect=[
                  subprocess.CalledProcessError(1,['mvn']),
-                 subprocess.CalledProcessError(1,['mvn']),None]) as run, \
+                 subprocess.CalledProcessError(1,['mvn']),None,None]) as run, \
              patch('time.sleep') as sleep:
             prepare_java(tmp)
-        self.assertEqual(run.call_count,3)
+        self.assertEqual(run.call_count,4)
+        self.assertIn('-o',run.call_args_list[0].args[0])
+        self.assertIn('-o',run.call_args_list[-1].args[0])
         self.assertTrue(all('-U' in c.args[0] and '-o' not in c.args[0]
-                            for c in run.call_args_list))
+                            for c in run.call_args_list[1:-1]))
         import xml.etree.ElementTree as ET
         ns={'m':'http://maven.apache.org/POM/4.0.0'}
         plugins={x.findtext('m:artifactId',namespaces=ns):x.findtext('m:version',namespaces=ns)
                  for x in ET.fromstring(JAVA_POM).findall('m:build/m:plugins/m:plugin',ns)}
         self.assertEqual(plugins['maven-resources-plugin'],'3.3.1')
-        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=8' in c.args[0]
+        self.assertTrue(all('-Dmaven.wagon.http.retryHandler.count=2' in c.args[0]
                             for c in run.call_args_list))
-        self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[20])
+
+    def test_prepare_java_stops_after_two_online_timeouts(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(subprocess,'run',side_effect=subprocess.TimeoutExpired(['mvn'],150)) as run, \
+             patch('time.sleep') as sleep:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                prepare_java(tmp)
+        self.assertEqual(run.call_count,3)
+        sleep.assert_called_once_with(20)
 
 @unittest.skipUnless(sys.platform=='linux' and os.environ.get('GASTON_REAL_DOCKER')=='1',
                      'required real Testcontainers hosted CI fixture')

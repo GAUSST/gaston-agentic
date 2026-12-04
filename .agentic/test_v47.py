@@ -250,12 +250,17 @@ class StrictCompileReceiptTests(unittest.TestCase):
                 self.assertEqual(build['compile_preflight_advisory'][0]['status'],status)
                 self.assertEqual(states,['implementing','awaiting_lead_review'])
 
-    def test_builder_and_lead_prompts_require_explicit_network_authorization(self):
+    def test_development_network_guidance_preserves_offline_verification(self):
         import eng
-        self.assertIn('offline-only',eng.builder_runtime_brief())
-        self.assertIn('prepare_builder_dependencies',eng.builder_runtime_brief())
-        self.assertIn('developer approval',eng.builder_runtime_brief())
-        self.assertIn('Never infer network consent',eng.lead_runtime_brief())
+        builder=eng.builder_runtime_brief()
+        lead=eng.lead_runtime_brief()
+        self.assertIn('ordinary native project dependency downloads and public research are permitted',builder)
+        self.assertIn('offline-only',builder)
+        self.assertIn('Keep explicitly offline verification offline',builder)
+        self.assertIn('prepare_builder_dependencies',builder)
+        self.assertIn('without separate Gaston approval',lead)
+        self.assertIn('Isolated acceptance checks remain offline unless explicitly authorized online',lead)
+        self.assertIn('production operations, destructive changes',lead)
 
 
 if __name__=='__main__':

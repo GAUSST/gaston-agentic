@@ -103,7 +103,7 @@ class LargeHandoffTests(unittest.TestCase):
         cfg={'models':{'claude_builder':'claude-sonnet-5-5'},'reasoning':{'claude_builder':'low'}}
         prompt='Complete prompt. '*30000+'END'
         with patch.object(eng,'SESSIONS',session),patch.object(eng,'recover_claude_session',return_value={'id':'abc'}), \
-             patch.object(eng,'load_config',return_value=cfg),patch.object(eng,'claude_prompt_refresh_args',return_value=[]), \
+             patch.object(eng,'load_config',return_value=cfg),patch.object(eng,'claude_prompt_refresh_args',return_value=[]),patch.object(eng,'claude_development_permission_mode',return_value='acceptEdits'), \
              patch.object(eng,'run_process',return_value=subprocess.CompletedProcess([],0,stdout='{"structured_output":{"status":"done"}}')) as run:
             eng.provider_structured('claude',prompt,{'type':'object'},self.root/'build.json',cfg,'build')
         self.assertEqual(run.call_args.kwargs['stdin'],prompt)

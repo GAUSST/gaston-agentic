@@ -96,7 +96,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
     {'name':'run_web_smoke','description':'Run an isolated temporary Playwright counter test; default headless. Set visible=true to show a dedicated browser window for observation on a graphical desktop; clean up temporary fixtures.',
      'inputSchema':{'type':'object','properties':{'visible':{'type':'boolean','description':'Show a dedicated isolated Chromium window for visual debugging (default false). Requires a desktop display.'}},'additionalProperties':False}},
-     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using native webServer or an isolated project-owned backend launcher. Optional scoped Docker uses only the isolated cached-image gateway; it never exposes the host Docker socket or host network. For hosted launch scripts, inspect the existing launcher and pass its reviewed read-only fixture and legacy hosted contract in docker_fixture_contract, or reuse an existing gaston-docker-fixtures.json. No application file changes are required for an invocation contract. An explicit hosted_compatibility contract can translate one matching legacy host-mode request into the disposable private relay namespace with fixed loopback TCP ports; otherwise use scoped virtual ports/private managed-backend relay. Actual host networking is never exposed. Observed Docker contract denials are reported separately from test outcomes. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
+     {'name':'run_project_web_tests','description':'Execute existing Playwright tests using native webServer or an isolated project-owned backend launcher. Optional scoped Docker uses only the isolated cached-image gateway; it never exposes the host Docker socket or host network. For hosted launch scripts, inspect the existing launcher and pass its reviewed read-only fixture and legacy hosted contract in docker_fixture_contract, or reuse an existing gaston-docker-fixtures.json. No application file changes are required for an invocation contract. An explicit hosted_compatibility contract can translate one matching legacy host-mode request into the disposable private relay namespace with fixed or an unambiguously discovered private IPv4 web port; otherwise use scoped virtual ports/private managed-backend relay. Actual host networking is never exposed. Observed Docker contract denials are reported separately from test outcomes. timeout_seconds controls the overall Playwright run (default 600, maximum 3600). Never create or edit application tests.',
       'inputSchema':{'type':'object','properties':{'project':{'type':'string','description':'Web project relative path; required if multiple valid web apps exist'},'visible':{'type':'boolean','description':'Run actual project specs in a headed browser for visual review; default false'},'allow_docker':{'type':'boolean','description':'Use cached local images through Gaston’s scoped isolated Docker gateway'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'test_filter':{'type':'string','description':'Optional Playwright test filter'},'browser_project':{'type':'string','description':'Optional exact Playwright project name'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Overall Playwright timeout in seconds (default 600; maximum 3600)'}},'additionalProperties':False}},
     {'name':'start_existing_emulator','description':'Start an already installed Android AVD (not a physical device). Does not install system packages.',
      'inputSchema':{'type':'object','properties':{'name':{'type':'string','description':'Exact name returned by environment_status. Optional when just one AVD exists.'}},'additionalProperties':False}},
@@ -139,7 +139,7 @@ _schema('record_lead_inspection','Record independent Lead evidence (exact files,
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
 _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str,'variable':_str,'value':{'type':'string','description':'Only for local_configuration: exact single-token value already supplied by the developer; do not request or echo secrets.'}},'required':['path'],'additionalProperties':False}
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
-_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration accepts exactly one edit with path, variable and value already supplied by the developer in their latest genuine message. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
+_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration needs no implementation task and accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the current message does not authorize the exact entry, call once to register a scoped question without the value; present approval_prompt and accept any clear affirmative wording. Retry with explicit_developer_approval=true and approval_quote equal to the genuine reply, never a prescribed phrase. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: Lead attests the genuine reply clearly approves the displayed scope'},'approval_quote':{'type':'string','description':'Only for local_configuration: exact actual reply, not a required phrase; do not echo or persist it'}},['purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
@@ -160,7 +160,7 @@ _schema('record_quota_recovery_job','Legacy record lookup only; new recoveries a
 _schema('declare_review_only_documents','Before verification, declare exact scoped docs/*.md or .rst prose paths inspected as not read by application/build/tests or requirements. Only these paths may retain backend/source review evidence after an editorial change. Other docs and all API checks remain strict.',{'task_id':_str,'paths':_strings,'reason':_str},['task_id','paths','reason'])
 _schema('extend_task_scope','Extend an inactive task and its plan item with exact necessary local paths; journal reason and check conflicting task ownership. Does not approve edits or clear findings.',{'task_id':_str,'paths':_strings,'reason':_str},['task_id','paths','reason'])
 _schema('resolve_builder_questions','Respond to every recorded clarification with explicit inspected answers. If code was blocked only by unanswered intent but independently inspected implementation is already complete, provide implementation_complete and completion_evidence. Never waive scope, compilation, interruption or unfinished work. Review and tests remain required.',{'task_id':_str,'answers':{'type':'object','additionalProperties':_str},'implementation_complete':{'type':'boolean'},'completion_evidence':_str},['task_id','answers'])
-_schema('reconcile_builder_scope','Classify every pending observed/reported path after independent inspection. Builder changes need prior scope extension; external changes require factual provenance; no automatic attribution, rollback or acceptance.',{'task_id':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'attribution':{'type':'string','enum':['builder','external']},'evidence':_str},'required':['attribution','evidence'],'additionalProperties':False}}},['task_id','decisions'])
+_schema('reconcile_builder_scope','Classify every pending observed/reported path after independent inspection. Independently attributed Builder changes extend task scope in the same operation; external changes require factual provenance; no automatic attribution, rollback or acceptance.',{'task_id':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'attribution':{'type':'string','enum':['builder','external']},'evidence':_str},'required':['attribution','evidence'],'additionalProperties':False}}},['task_id','decisions'])
 _schema('abandon_empty_lead_task','Retire an unverified Lead implementation with no remaining scoped edits, including a cancelled and reverted task. Verify the rollback against Git and original edit evidence. For historical or legacy tasks, first obtain explicit developer confirmation of cancellation and rollback; never set developer_confirmed=true by inference. Preserve history and reopen the plan item, not acceptance. No files are removed.',{'task_id':_str,'reason':_str,'developer_confirmed':{'type':'boolean'}},['task_id','reason'])
 _schema('acceptance_evidence_detail','Retrieve exact saved acceptance evidence by task/check ID; detailed logs remain local and are returned only on explicit request, bounded.',{'task_id':_str,'check_id':_str,'include_logs':{'type':'boolean'}},['task_id','check_id'])
 _schema('project_roadmap_status','Read registered developer-owned project context sources, optional structured roadmap or discovery candidates. No fixed filename or workflow is assumed.',{},[])
@@ -199,7 +199,7 @@ for _tool in TOOLS:
             allow_docker={'type':'boolean','description':'Use isolated local Docker for this exact run; default false'},
             docker_approval_quote={'type':'string','description':'Legacy compatibility field; omit for ordinary isolated Docker runs by an enrolled Lead'})
     if _tool['name'] in ('run_project_web_tests','run_task_acceptance_check'):
-        _tool['inputSchema']['properties']['docker_fixture_contract']={'type':'object','description':'Optional reviewed fixture contract for this scoped browser invocation; same folders/files/hosted_compatibility structure as gaston-docker-fixtures.json. Inspect the existing launcher; do not guess values or expose secrets. No project file is created.'}
+        _tool['inputSchema']['properties']['docker_fixture_contract']={'type':'object','description':'Optional reviewed fixture contract for this scoped browser invocation; same folders/files/hosted_compatibility structure as gaston-docker-fixtures.json. Invocation-only fixture items can set source_root=workspace and snapshot_at=container_create for real generated assets. Hosted web_port can be auto for a single private listener. Inspect the existing launcher; do not guess values or expose secrets. No project file is created.'}
     if _tool['name']=='run_project_web_tests':
         _tool['inputSchema']['properties'].update(test_filter={'type':'string','description':'Optional Playwright spec/file regex for focused diagnostics; omit for the full suite.'},
             browser_project={'type':'string','description':'Optional configured Playwright project name'},timeout_seconds={'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS})
@@ -451,8 +451,12 @@ def _network_approval_prompt(operation, project, *, task_id=None, goal=None, tes
          'goal':goal,'test_filter':test_filter},sort_keys=True,separators=(',',':'),ensure_ascii=True)
 
 
-def _native_approval_context(provider,sid):
-    """Last two genuine user events and visible assistant text between them."""
+def _native_approval_context(provider,sid,*,supplied_value=None,value_events=None):
+    """Last two genuine user events and visible assistant text between them.
+
+    Optionally collect the event digest and exact span of a supplied value
+    in genuine user text. Never return earlier secret-bearing message text.
+    """
     import token_intelligence as ti
     last=None;previous=None;latest_text=None;between=[];shown=[]
     def digest(event):
@@ -484,6 +488,10 @@ def _native_approval_context(provider,sid):
                 assistant='\n'.join(x['text'] for x in content if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str))
         if user:
             previous=last;last=digest(event);latest_text=text if isinstance(text,str) else None
+            if (value_events is not None and isinstance(supplied_value,str) and supplied_value
+                    and isinstance(text,str) and supplied_value in text):
+                for match in re.finditer(re.escape(supplied_value),text):
+                    value_events.add((last,match.start(),match.end()))
             shown=between;between=[]
         elif isinstance(assistant,str) and last:
             between.append(assistant)
@@ -2242,14 +2250,68 @@ def take_over_builder_task(args):
     return response('ready',task_id=folder.name,next_step='Lead repairs with native edits or lead_edit_files, then completes and independently verifies.')
 
 
+def _local_configuration_consent(edit,args,task_id):
+    """Bind natural-language consent to a displayed, exact local entry.
+
+    The enrolled Lead interprets meaning; the engine verifies native event
+    provenance and scope. The registry contains event digests and metadata,
+    never the secret or raw developer text.
+    """
+    provider,sid=_approval_session()
+    value_events=set()
+    actual,event,previous,shown=_native_approval_context(
+        provider,sid,supplied_value=edit['value'],value_events=value_events)
+    denied=lambda:response('blocked',reason='Clear developer authorization for this exact local entry is required; do not request or repeat the secret')
+    if not event or not isinstance(actual,str):return denied()
+    normalized=actual.strip().casefold().rstrip('.!')
+    if (normalized in ('no','non','no thanks','not approved','decline','reject','cancel','stop')
+            or normalized.startswith(('no ','do not ',"don't ",'cancel ','stop ','never '))):
+        return denied()
+    # Preserve direct, explicit developer requests containing the whole entry.
+    if all(edit[k] in actual for k in ('path','variable','value')):
+        return None
+    if not value_events:return denied()
+    scope={'path':edit['path'],'variable':edit['variable'],'task_id':task_id}
+    prompt='Add the previously supplied value to '+edit['path']+' as '+edit['variable']+'?'
+    directory=_approval_directory('local-configuration-requests')
+    if args.get('explicit_developer_approval') is True:
+        if args.get('approval_quote')!=actual or not previous:return denied()
+        key=_batch_key(provider,sid,previous)
+        record=_read_approval(directory/(key+'.json'))
+        if (record.get('provider')!=provider or record.get('session')!=sid
+                or record.get('request_event')!=previous or record.get('scope')!=scope
+                or record.get('prompt')!=prompt or tuple(record.get('source',[])) not in value_events
+                or ' '.join(prompt.split()) not in ' '.join(' '.join(shown).split())):
+            return denied()
+        # Consume once, before the write. A failed write needs fresh consent.
+        receipt=directory/(key+'.approved.json')
+        try:
+            _write_exclusive_approval(receipt,{'scope':scope,'request_event':previous,
+                'approval_event':event,'source':record['source']})
+        except FileExistsError:return denied()
+        return None
+    # Bind the exact span, not just the event: one message can contain
+    # several different credentials. Store no credential bytes or hashes.
+    key=_batch_key(provider,sid,event)
+    record={'provider':provider,'session':sid,'request_event':event,
+            'scope':scope,'prompt':prompt,'source':list(sorted(value_events)[0])}
+    try:_write_exclusive_approval(directory/(key+'.json'),record)
+    except FileExistsError:
+        if _read_approval(directory/(key+'.json'))!=record:return denied()
+    return response('approval_required',approval_prompt=prompt,
+        instruction='Ask the displayed question without the secret. Accept any clear affirmative reply in ordinary language; pass that actual reply as approval_quote with explicit_developer_approval=true. Do not ask for an exact phrase or repeat the key.')
+
+
 def lead_edit_files(args):
-    folder=_task_folder(args.get('task_id'))
-    if not folder:raise ValueError('Unknown task')
     purpose=args.get('purpose')
+    tid=args.get('task_id')
+    folder=_task_folder(tid) if tid is not None else None
+    if not folder and (purpose!='local_configuration' or tid is not None):
+        raise ValueError('Unknown task')
     if purpose=='local_configuration':
         # The existing authenticated Lead workflow handles this non-source
         # operation, independently of application Git acceptance evidence.
-        # Require the actual latest developer message, not a claimed quote.
+        # Require genuine developer authorization, not a model-created quote.
         edits=args.get('edits')
         if not isinstance(edits,list) or len(edits)!=1 or not isinstance(edits[0],dict) or set(edits[0])!={'path','variable','value'}:
             return response('blocked',reason='Select exactly one local configuration path, variable and developer-supplied value')
@@ -2257,17 +2319,14 @@ def lead_edit_files(args):
         if not all(isinstance(edit[k],str) and edit[k] for k in ('path','variable','value')):
             return response('blocked',reason='Invalid local configuration request')
         try:
-            provider,sid=_approval_session()
-            actual,event,_,_=_native_approval_context(provider,sid)
-            # Bind to a genuine message containing the exact requested target,
-            # variable and value. Lead interprets authorization; do not write
-            # on refusal or ambiguity. No approval text/value persisted.
-            if not event or not isinstance(actual,str) or any(edit[k] not in actual for k in ('path','variable','value')):
-                return response('blocked',reason='The current developer message must explicitly authorize this exact local entry; do not request a secret in chat')
-            if actual.strip().casefold().startswith(('no ','do not ','don\'t ','cancel ','stop ','never ')):
-                return response('blocked',reason='Developer refusal or ambiguous configuration authorization')
             import local_env
-            return {**local_env.add(ROOT,edit['path'],edit['variable'],edit['value']),'task_id':folder.name}
+            # Validate the path and variable before including them in a question.
+            local_env._target(ROOT,edit['path'],edit['variable'])
+            if not local_env._VALUE.fullmatch(edit['value']):
+                return response('blocked',reason='Expected one valid single-token developer-supplied key')
+            pending=_local_configuration_consent(edit,args,folder.name if folder else None)
+            if pending is not None:return pending
+            return {**local_env.add(ROOT,edit['path'],edit['variable'],edit['value']),**({'task_id':folder.name} if folder else {})}
         except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError):
             return response('blocked',reason='Local configuration not written: require an authorized ignored untracked .env.local, valid new variable, and no active conflicting work')
     out=orch.apply_edits(ROOT,folder,args.get('edits'),purpose)
