@@ -718,15 +718,22 @@ def lead_safe_mcp_permission_rules() -> list[str]:
     return approved
 
 
-def claude_lead_permission_args() -> list[str]:
-    """Use native tool discovery and permissions without a Gaston edit-tool ban.
+def claude_development_permission_mode() -> str:
+    """Prefer provider-native auto mode on current CLIs, auto-edits on older ones."""
+    try:
+        result=subprocess.run(['claude','--version'],capture_output=True,text=True,timeout=5,check=False)
+        match=re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)',result.stdout or '')
+        if result.returncode==0 and match and tuple(map(int,match.groups()))>=(2,1,283):
+            return 'auto'
+    except (OSError,subprocess.TimeoutExpired):
+        pass
+    return 'acceptEdits'
 
-    No --tools list or strict MCP config: retain Claude's native tools,
-    connectors, skills and user/project settings. In interactive default mode
-    unapproved actions can ask the developer instead of being denied by Gaston.
-    A noninteractive call must report any unavailable authorization honestly.
-    """
-    return ['--permission-mode', 'default', '--allowedTools', *lead_safe_mcp_permission_rules()]
+
+def claude_lead_permission_args(*, interactive=False) -> list[str]:
+    """Normal Lead work can edit automatically; structured review stays distinct."""
+    mode=claude_development_permission_mode() if interactive else 'default'
+    return ['--permission-mode', mode, '--allowedTools', *lead_safe_mcp_permission_rules()]
 
 
 def claude_prompt_refresh_args() -> list[str]:
@@ -765,10 +772,10 @@ def lead_runtime_brief() -> str:
         repair_guidance='Use stage_evolution with incident_id and verify the candidate. '
         evolution_guidance='Stage, review, validate and queue reproducible toolkit fixes for idle startup. '
     return ('Gaston Lead runtime capabilities: use native Codex/Claude tools (including Bash, editors, planning, plugins and subagents) under native permissions. Gaston adds coordination, evidence and continuity, not a replacement for native tools. '
-            'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder, use native edits for small changes, tests and necessary takeover. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate overlapping paths and active verification; do not bypass provider permissions. '
+            'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder, use native edits for project changes, tests and necessary takeover. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate actual overlapping work and active verification; do not bypass provider permissions. '
             'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While Builder runs, do independent work, then wait_for_builder; use native diagnostics when a tool fails. '
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
-            'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Use offline project dependencies; prepare_builder_dependencies when needed. Never infer network consent. Obtain explicit developer approval before external network, installs, production operations, destructive changes, commits or publication. '
+            'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
             'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE)
 
@@ -780,8 +787,8 @@ def lead_safe_mcp_permissions() -> str:
 def builder_runtime_brief() -> str:
     """Both providers retain native implementation capabilities, not Lead authority."""
     return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. '
-            'Use the declared write scope, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
-            'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; the Lead can use prepare_builder_dependencies with explicit developer approval before any online access. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
+            'Use the declared write scope as a coordination plan, not a file-edit permission list. Make necessary project changes, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
+            'Run focused self-tests and correct discovered implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
             'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
 
 def claude_builder_mcp_args():
@@ -794,7 +801,7 @@ def claude_builder_mcp_args():
 
 def claude_builder_permission_args(*, planning: bool = False) -> list[str]:
     """Retain native tools and connector permissions. Planning stays read-only."""
-    args=['--permission-mode', 'plan' if planning else 'acceptEdits', '--disallowedTools', 'mcp__gaston_verify__*']
+    args=['--permission-mode', 'plan' if planning else claude_development_permission_mode(), '--disallowedTools', 'mcp__gaston_verify__*']
     if serena_tools.executable(ROOT):args += ['--allowedTools', *('mcp__gaston_serena__'+name for name in sorted(serena_tools.SEMANTIC_TOOLS))]
     return args
 
@@ -802,6 +809,8 @@ def claude_builder_permission_args(*, planning: bool = False) -> list[str]:
 def codex_builder_permission_args(sandbox: str, *, interactive: bool) -> list[str]:
     """Keep the native workspace sandbox and noninteractive approval boundary."""
     args = ['--sandbox', sandbox]
+    if sandbox=='workspace-write':
+        args += ['-c','sandbox_workspace_write.network_access=true']
     if not interactive:
         args += ['-c', 'approval_policy="never"']
     return args
@@ -826,6 +835,8 @@ def codex_lead_permission_args(*, interactive: bool, approval_mode='inherit') ->
     if approval_mode not in ('inherit','on-request'):
         raise ValueError('Unknown Codex interactive approval preference')
     args = ['--sandbox', 'workspace-write' if interactive else 'read-only']
+    if interactive:
+        args += ['-c','sandbox_workspace_write.network_access=true']
     if not interactive:
         args += ['-c', 'approval_policy="never"']
     elif approval_mode=='on-request':
@@ -880,15 +891,17 @@ def codex_interactive_lead_tool_profile(cfg):
 
 def codex_interactive_lead_tool_modes(cfg):
     """No nested approval questionnaires on every interactive Lead resume."""
-    profile=codex_interactive_lead_tool_profile(cfg)
     prefs=cfg.get('preferences',{})
+    profile=prefs.get('codex_lead_tool_profile','native')
+    if profile not in ('native','claude-v1'):profile='native'
     policy=prefs.get('codex_lead_approval','inherit')
     if policy not in ('inherit','on-request'):policy='inherit'
     if profile=='claude-v1':
         return policy,'native','native',profile
-    # A declined new profile preserves already granted narrow choices only.
+    # Ordinary coordination is automatic unless explicitly disabled. Browser
+    # permissions and exceptional provider operations remain separate.
     interactive=sys.stdin.isatty() and sys.stdout.isatty()
-    routine='routine-v1' if interactive and policy=='on-request' and prefs.get('codex_routine_tools')=='routine-v1' else 'native'
+    routine='routine-v1' if interactive and prefs.get('codex_routine_tools','routine-v1')=='routine-v1' else 'native'
     browser='browser-v1' if interactive and prefs.get('codex_browser_tools')=='browser-v1' else 'native'
     return policy,routine,browser,profile
 
@@ -1464,7 +1477,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'You are the Builder: implement one requested scoped implementation slice. The Lead normally writes tests and sets up fixtures; only edit test files explicitly included in your write scope. '
       'Use native tools, skills, documentation research, connected MCP servers, local implementation commands and focused self-tests. '
       'The Engineering Lead owns independent review, acceptance and task outcome. '
-      'Run appropriate offline self-tests and correct implementation defects within scope before handoff. For Java, the optional offline-only builder_compile helper records compilation; report missing dependencies to the Lead for authorized preparation. Never enable Internet access without explicit developer approval. '
+      'Run appropriate self-tests and correct implementation defects before handoff. For Java, the optional offline-only builder_compile helper records compilation; normal native project dependency retrieval and public research are permitted. Preserve offline verification contracts and report missing prerequisites honestly. '
       'For a correction, keep the original task requirements and focus on the requested defect. Report actual test results, not unexecuted checks or final acceptance. Self-review the diff, API/fixture formats, dependency injection and integration contracts before returning. '
       'Respect applicable instructions already provided by the native provider and actual scoped project requirements. Optional instruction documents are not a blocker. Deliver production-quality, architecturally coherent '
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
@@ -2347,9 +2360,8 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
                 cmd += [*claude_builder_permission_args(), *claude_builder_mcp_args(), *claude_prompt_refresh_args(),
                         '--append-system-prompt',builder_runtime_brief()]
             if role=='reviewer':
-                # Source remains read-only, but verification can perform
-                # predefined browser tests and start an existing emulator.
-                cmd += [*claude_lead_permission_args(),
+                # Interactive Lead uses native editing and verification.
+                cmd += [*claude_lead_permission_args(interactive=True),
                         *claude_prompt_refresh_args(),
                         '--append-system-prompt',lead_runtime_brief(),
                         '--mcp-config',str(lead_verification_mcp_config(include_maestro=visual))]
