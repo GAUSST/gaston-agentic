@@ -114,24 +114,17 @@ class RoutineCodexPermissionsTests(TestCase):
                 future=eng.codex_lead_mcp_args(interactive=True,profile='claude-v1')
                 self.assertFalse(any('future_unknown_tool' in a for a in future))
 
-    def test_claude_style_profile_one_prompt_and_persisted_resume(self):
-        from contextlib import nullcontext
-        with TemporaryDirectory() as tmp:
-            root=Path(tmp);config=root/'config.json'
-            config.write_text(json.dumps({'preferences':{'codex_lead_approval':'inherit','codex_routine_tools':'routine-v1'},'other':'retained'}),encoding='utf-8')
-            cfg=json.loads(config.read_text(encoding='utf-8'))
-            with patch.object(eng,'ROOT',root),patch.object(eng,'CFG_FILE',config),patch.object(eng.sys.stdin,'isatty',return_value=True),patch.object(eng.sys.stdout,'isatty',return_value=True),patch.object(wizard,'yesno',return_value=True) as ask,patch('orchestration.mutation_guard',return_value=nullcontext()):
-                self.assertEqual(eng.codex_interactive_lead_tool_modes(cfg),('inherit','native','native','claude-v1'))
-                saved=json.loads(config.read_text(encoding='utf-8'))
-                self.assertEqual(saved['preferences']['codex_lead_tool_profile'],'claude-v1')
-                self.assertEqual(saved['preferences']['codex_lead_approval'],'inherit')
-                self.assertEqual(saved['other'],'retained')
-                self.assertEqual(eng.codex_interactive_lead_tool_modes(saved),('inherit','native','native','claude-v1'))
-                ask.assert_called_once()
-                self.assertFalse(ask.call_args.kwargs['default'])
-            with patch.object(wizard,'yesno',return_value=False):
-                self.assertEqual(wizard.select_codex_lead_tool_profile(saved['preferences'],interactive=True,change=True),'native')
-            self.assertEqual(wizard.select_codex_lead_tool_profile(saved['preferences'],interactive=False),'native')
+    def test_routine_profile_defaults_without_question_and_preserves_opt_out(self):
+        with patch.object(eng.sys.stdin,'isatty',return_value=True),patch.object(eng.sys.stdout,'isatty',return_value=True),patch.object(wizard,'yesno') as ask:
+            self.assertEqual(eng.codex_interactive_lead_tool_modes({'preferences':{}}),('inherit','routine-v1','native','native'))
+            self.assertEqual(eng.codex_interactive_lead_tool_modes({'preferences':{'codex_routine_tools':'native'}}),('inherit','native','native','native'))
+            self.assertEqual(eng.codex_interactive_lead_tool_modes({'preferences':{'codex_lead_tool_profile':'claude-v1'}}),('inherit','native','native','claude-v1'))
+            self.assertEqual(wizard.select_codex_lead_tool_profile({},interactive=True),'native')
+            ask.assert_not_called()
+        with patch.object(wizard,'yesno',return_value=True):
+            self.assertEqual(wizard.select_codex_lead_tool_profile({},interactive=True,change=True),'claude-v1')
+        self.assertEqual(wizard.select_codex_lead_tool_profile({},interactive=False),'native')
+
 
     def test_claude_style_semantic_approvals_are_scoped_to_registered_proxy(self):
         with patch.object(eng.serena_tools,'codex_args',return_value=[]):
