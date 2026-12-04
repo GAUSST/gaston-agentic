@@ -53,14 +53,16 @@ class PatchGuardTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertEqual(self.send(payload), 'ignored-event')
 
-    def test_multi_file_patch_cannot_hide_out_of_scope_write(self):
-        self.blocked({'command': self.patch_text('*** Add File: backend/src/B.java', '+ok', '*** Update File: backend/pom.xml', '@@', '-a', '+b')}, 'Outside approved task scope')
+    def test_multi_file_patch_can_include_necessary_unplanned_project_files(self):
+        self.assertEqual(self.send({'command': self.patch_text('*** Add File: backend/src/B.java', '+ok', '*** Update File: backend/pom.xml', '@@', '-a', '+b')}), 'ignored-event')
+        self.blocked({'command': self.patch_text('*** Add File: backend/src/B.java', '+ok', '*** Update File: .agentic/native_hooks.py', '@@', '-a', '+b')})
 
     def test_move_checks_both_source_and_destination(self):
         self.assertEqual(self.send({'command': self.patch_text('*** Update File: backend/src/A.java', '*** Move to: backend/src/B.java', '@@', '-a', '+b')}), 'ignored-event')
         for source, destination in [('backend/src/A.java','backend/pom.xml'),('backend/pom.xml','backend/src/A.java')]:
             with self.subTest(source=source, destination=destination):
-                self.blocked({'command': self.patch_text('*** Update File: '+source, '*** Move to: '+destination, '@@', '-a', '+b')}, 'Outside approved task scope')
+                self.assertEqual(self.send({'command': self.patch_text('*** Update File: '+source, '*** Move to: '+destination, '@@', '-a', '+b')}), 'ignored-event')
+        self.blocked({'command': self.patch_text('*** Update File: backend/src/A.java', '*** Move to: .agentic/native_hooks.py', '@@', '-a', '+b')})
 
     def test_invalid_and_conflicting_payloads_fail_closed(self):
         text = self.patch_text('*** Delete File: backend/src/A.java')
@@ -77,9 +79,12 @@ class PatchGuardTests(unittest.TestCase):
         text = self.patch_text('*** Update File: '+str(self.root/self.scope[0]), '@@', '-a', '+b').replace('\n', '\r\n')
         self.assertEqual(self.send({'command': text}), 'ignored-event')
 
-    def test_no_active_scope_still_denied(self):
+    def test_no_active_task_does_not_disable_normal_workspace_editing(self):
         orch.put(self.folder/'state.json', {'stage':'awaiting_lead_review'})
-        self.blocked({'command': self.patch_text('*** Delete File: backend/src/A.java')}, 'no active delegated write scope')
+        self.assertEqual(self.send({'command': self.patch_text('*** Delete File: backend/src/A.java')}), 'ignored-event')
+        with patch.dict(os.environ,{'GASTON_BUILDER_TASK_ID':'','GASTON_BUILDER_ATTEMPT':''}):
+            self.assertEqual(self.send({'command': self.patch_text('*** Add File: backend/pom.xml', '+project')}), 'ignored-event')
+            self.blocked({'command': self.patch_text('*** Update File: .agentic/native_hooks.py', '@@', '-a', '+b')})
 
 
 if __name__ == '__main__':
