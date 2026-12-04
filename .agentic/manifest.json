@@ -82,7 +82,7 @@
     ".agentic/token_intelligence.py": "3b5720fa71e791c1bcbd99a32a85e5ca09686e03433300cc4fc0c0276cd6ca33",
     ".agentic/uninstall.py": "060c343c31af86feb5d452f71f8f67ad26ade28c4129eb4a186d4caafdd3c2cc",
     ".agentic/verification_brief.py": "b33c5e40745913127200e09fb69f104c763f93fcbe1fe6f28ebbdd492fe37089",
-    ".agentic/verification_mcp.py": "7577eaf00faf2ee2c27e54b144dc73aeadd7625111c40dee4cdfaf80cfe1ec5e",
+    ".agentic/verification_mcp.py": "d257fb01459e2b38d407de85fa5157c80289e2b0a68815d5a72dc28850afa5e3",
     ".agentic/verification_planner.py": "93978f5390b2381420b60cd969dd867714e3b76ee06bcdd3774456ede04b17e9",
     ".agentic/workspace_checks.py": "0b8f52b22dd3dd0442a6f05f6c547602afd83cc29427122e0905c5136d6d7666",
     ".agentic/workspace_git.py": "2cf8c7dbba977e2a112f35fd4f98c1f228174087c0c405df75467a7a29834bcf",
@@ -151,7 +151,7 @@
     ".agentic/mysql_diagnostics.py": "c95af827f9a9ecf3296fb43f7ff2d1c6e9be0952b70d12a0c336540927b308cd",
     ".agentic/test_central_codex_routine_permissions.py": "b45f67381ede78011228d81292516d402b671f7535c5e78890dc78f66a8123a6",
     ".agentic/local_env.py": "8ee33d090fae35ad11414c41403dd5c3d513aedb9232ed8182aca1ad7bb00d75",
-    ".agentic/test_central_local_env.py": "b07fe0a7a98a9aa1d2b9c45447a202c845abce240a1bf5c6ad6a349141cca5c4"
+    ".agentic/test_central_local_env.py": "3165875836ae25282760b77f7381d69d63f143163bba791480b804fa7dcf3c41"
   },
   "build": "2.2.7"
 }
