@@ -137,9 +137,9 @@ _schema('work_plan_status','Return compact plan state with dependency_ready, exe
 _schema('inspect_workspace_files','Batch concurrent read-only checks for explicit files; returns existence, SHA256, matching line numbers for optional literal contains; no model calls. Read relevant source using native tools before interpretation.',{'files':{'type':'array','items':{'type':'object','properties':{'path':_str,'contains':_str},'required':['path'],'additionalProperties':False}}},['files'])
 _schema('record_lead_inspection','Record independent Lead evidence (exact files, findings, decisions and gaps) for an inspection item; do not delegate inspection to Builder.',{'plan_id':_str,'item_id':_str,'evidence':_str,'followup_items':{'type':'array','items':_item_schema,'description':'Required for newly discovered implementation gaps not already planned; add specific remediation work now'}},['plan_id','item_id','evidence'])
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
-_edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str},'required':['path','before_sha256'],'additionalProperties':False}
+_edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str,'variable':_str,'value':{'type':'string','description':'Only for local_configuration: exact single-token value already supplied by the developer; do not request or echo secrets.'}},'required':['path'],'additionalProperties':False}
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
-_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production or secret writes. Changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
+_schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration accepts exactly one edit with path, variable and value already supplied by the developer in their latest genuine message. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema}},['task_id','purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
@@ -2245,7 +2245,32 @@ def take_over_builder_task(args):
 def lead_edit_files(args):
     folder=_task_folder(args.get('task_id'))
     if not folder:raise ValueError('Unknown task')
-    purpose=args.get('purpose');out=orch.apply_edits(ROOT,folder,args.get('edits'),purpose)
+    purpose=args.get('purpose')
+    if purpose=='local_configuration':
+        # The existing authenticated Lead workflow handles this non-source
+        # operation, independently of application Git acceptance evidence.
+        # Require the actual latest developer message, not a claimed quote.
+        edits=args.get('edits')
+        if not isinstance(edits,list) or len(edits)!=1 or not isinstance(edits[0],dict) or set(edits[0])!={'path','variable','value'}:
+            return response('blocked',reason='Select exactly one local configuration path, variable and developer-supplied value')
+        edit=edits[0]
+        if not all(isinstance(edit[k],str) and edit[k] for k in ('path','variable','value')):
+            return response('blocked',reason='Invalid local configuration request')
+        try:
+            provider,sid=_approval_session()
+            actual,event,_,_=_native_approval_context(provider,sid)
+            # Bind to a genuine message containing the exact requested target,
+            # variable and value. Lead interprets authorization; do not write
+            # on refusal or ambiguity. No approval text/value persisted.
+            if not event or not isinstance(actual,str) or any(edit[k] not in actual for k in ('path','variable','value')):
+                return response('blocked',reason='The current developer message must explicitly authorize this exact local entry; do not request a secret in chat')
+            if actual.strip().casefold().startswith(('no ','do not ','don\'t ','cancel ','stop ','never ')):
+                return response('blocked',reason='Developer refusal or ambiguous configuration authorization')
+            import local_env
+            return {**local_env.add(ROOT,edit['path'],edit['variable'],edit['value']),'task_id':folder.name}
+        except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError):
+            return response('blocked',reason='Local configuration not written: require an authorized ignored untracked .env.local, valid new variable, and no active conflicting work')
+    out=orch.apply_edits(ROOT,folder,args.get('edits'),purpose)
     task=orch.read_record(folder/'task.json');state=orch.read_record(folder/'state.json')
     # The worker merges the ledger at finish. Avoid overwriting its live result.
     if not any(x['task_id']==folder.name for x in orch.active_builders(ROOT)):
