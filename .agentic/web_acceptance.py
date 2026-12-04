@@ -211,6 +211,7 @@ def execute_with_diagnostics(argv, *, cwd, env, timeout, local):
         parent=local/'browser-traces'
         parent.mkdir(mode=0o700,exist_ok=True)
         if parent.is_symlink():raise OSError('Linked browser trace directory')
+        if os.name!='nt':parent.chmod(0o700)
         protect_private_path(parent)
         artifact_dir=Path(tempfile.mkdtemp(prefix='run-',dir=parent))
         protect_private_path(artifact_dir)
