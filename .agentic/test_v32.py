@@ -120,10 +120,10 @@ class NativeLeadPolicyTests(unittest.TestCase):
 
     def test_codex_policy_preserves_native_approvals_and_source_sandbox(self):
         import inspect
-        self.assertEqual(eng.codex_lead_permission_args(interactive=True),['--sandbox','workspace-write'])
+        self.assertEqual(eng.codex_lead_permission_args(interactive=True),['--sandbox','workspace-write','-c','sandbox_workspace_write.network_access=true'])
         self.assertEqual(eng.codex_lead_permission_args(interactive=False),['--sandbox','read-only','-c','approval_policy="never"'])
         self.assertEqual(eng.codex_lead_permission_args(interactive=True,approval_mode='on-request'),
-                         ['--sandbox','workspace-write','-c','approval_policy="on-request"'])
+                         ['--sandbox','workspace-write','-c','sandbox_workspace_write.network_access=true','-c','approval_policy="on-request"'])
         self.assertEqual(eng.codex_lead_permission_args(interactive=False,approval_mode='on-request'),
                          ['--sandbox','read-only','-c','approval_policy="never"'])
         self.assertIn('codex_lead_permission_args(interactive=True,approval_mode=approval_mode)',inspect.getsource(eng.chat_command))
@@ -134,7 +134,8 @@ class NativeLeadPolicyTests(unittest.TestCase):
         import inspect
         for function in [eng.claude_structured,eng.chat_command]:
             source=inspect.getsource(function)
-            self.assertIn('claude_lead_permission_args()',source)
+            expected='claude_lead_permission_args(interactive=True)' if function is eng.chat_command else 'claude_lead_permission_args()'
+            self.assertIn(expected,source)
             self.assertIn('lead_runtime_brief()',source)
             self.assertNotIn("'Read,Glob,Grep,Bash'",source)
 
