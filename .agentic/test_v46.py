@@ -169,8 +169,12 @@ class ScopeLifecycleTests(Fixture):
         orch.put(self.folder/'worker.json',{'attempt':ATTEMPT});orch.put(self.folder/'state.json',{'stage':'implementing'})
         with patch.object(hooks,'ROOT',self.root),patch.dict(os.environ,{'GASTON_BUILDER_TASK_ID':self.folder.name,'GASTON_BUILDER_ATTEMPT':ATTEMPT}),contextlib.redirect_stderr(io.StringIO()):
             hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':str(self.root/self.code)}})
-            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':'backend/pom.xml'}})
-            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: backend/pom.xml\n*** End Patch'}})
+            hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':'backend/pom.xml'}})
+            hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: backend/pom.xml\n*** End Patch'}})
+            for name in ('.agentic/native_hooks.py','.git/config','../outside.py'):
+                with self.subTest(name=name),self.assertRaises(SystemExit):
+                    hooks.block_native_builder_tool({'tool_name':'Write','tool_input':{'file_path':name}})
+            with self.assertRaises(SystemExit):hooks.block_native_builder_tool({'tool_name':'apply_patch','tool_input':{'patch':'*** Begin Patch\n*** Update File: .agentic/native_hooks.py\n*** End Patch'}})
             hooks.block_native_builder_tool({'tool_name':'Bash'}) # not falsely claimed path sandbox
 
 class CompileTests(Fixture):
