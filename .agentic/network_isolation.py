@@ -358,13 +358,15 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
                             for code in sorted(broker.contract_issues)]
                     hosted_used=broker.hosted_container is not None
                     hosted_port=next(iter(broker.hosted_ports.values()),None)
+                    hosted_backend_port=broker.hosted_backend_port
                     fixture_staged_count=len(broker.fixture_staged)
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete','docker_trace':trace_result(),
                     'docker_fixture_count':len(fixtures),'docker_fixture_staged_count':fixture_staged_count,
                     **({'docker_fixture_contract_source':'invocation'} if invocation is not None else {}),
                     **({'docker_hosted_compatibility_used':True,
-                        'docker_hosted_web_port':hosted_port} if hosted_used and hosted else {}),
+                        'docker_hosted_web_port':hosted_port,
+                        'docker_hosted_backend_port':hosted_backend_port} if hosted_used and hosted else {}),
                     **({'docker_contract_denials':issues,
                         'docker_contract_note':'Observed rejected container-create or hosted-start requests; not proof of the cause of every test failure.'}
                        if issues else {})}
@@ -556,7 +558,12 @@ def _execute_worker(operation, root, project, options, database_env, *, allow_do
         container_backend=None
         if allow_docker and docker_directory and docker_backend_host:
             import docker_gateway
-            container_backend=lambda url: docker_gateway.reverse_backend(docker_directory,docker_backend_host,url)
+            declaration=options.get('docker_fixture_contract')
+            hosted=docker_gateway.requested_hosted_compatibility(root,project,'web_browser',
+                **({'invocation':declaration} if declaration is not None else {}))
+            automatic=bool(hosted and hosted['backend_port']=='auto')
+            container_backend=lambda url: docker_gateway.reverse_backend(
+                docker_directory,docker_backend_host,url,hosted_backend_auto=automatic)
         result = web_acceptance.run_browser(root, project, execute=execute,
                                             managed_run=managed_run, allow_docker=allow_docker,
                                             **({'container_backend':container_backend} if container_backend else {}),
