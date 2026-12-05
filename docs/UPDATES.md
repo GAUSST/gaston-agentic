@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.2.11
+
+- Automatically bridge the ready managed backend's actual loopback port into the declared legacy hosted container namespace when `backend_port` is omitted or `"auto"`. Explicit integer aliases remain supported; explicit null disables the alias. Bind before Playwright, exclude the alias from web port discovery, report the resolved port and fail closed on conflicts. Real managed-backend hosted browser regression covers both fixed and dynamic aliases without actual host networking.
+
 ## v2.2.10
 
 - Support foreground noninteractive Docker runs through an owned, output-only HTTP upgrade for stdout/stderr; preserve multiplexed bytes, client half-close and foreground exit status. Keep daemon auto-removal under owned cleanup; never relay stdin or arbitrary upgraded requests. Report sanitized method, endpoint, action and status for gateway denials. Real Nginx hosted browser fixture now uses foreground `docker run --rm`; the real Docker CLI fixture verifies both stdout/stderr and a nonzero exit with and without `--rm`.
