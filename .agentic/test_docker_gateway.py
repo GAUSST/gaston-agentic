@@ -311,6 +311,42 @@ class GatewayPolicyTests(unittest.TestCase):
                 with self.assertRaises(dg.ContractDenied) as denied:broker._discover_hosted_port()
                 self.assertEqual(denied.exception.codes,('DOCKER_HOSTED_PORT_UNAVAILABLE',))
 
+    def test_managed_hosted_backend_port_defaults_to_auto_and_excludes_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);front=root/'web';front.mkdir()
+            backend=root/'backend';backend.mkdir()
+            (backend/'gaston-e2e.json').write_text('{}')
+            (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend"}')
+            hosted={'image':'cached','web_port':'auto'}
+            for value in (hosted,{**hosted,'backend_port':'auto'}):
+                spec=dg.requested_hosted_compatibility(root,'web','web_browser',
+                    invocation={'hosted_compatibility':value})
+                self.assertEqual(spec['backend_port'],'auto')
+            spec=dg.requested_hosted_compatibility(root,'web','web_browser',
+                    invocation={'hosted_compatibility':{**hosted,'backend_port':None}})
+            self.assertIsNone(spec['backend_port'])
+            spec=dg.requested_hosted_compatibility(root,'web','web_browser',
+                    invocation={'hosted_compatibility':hosted})
+            broker=dg.Broker('unused',tmp,hosted_compatibility=spec)
+            broker.hosted_backend_port=38209
+            with patch.object(broker,'_hosted_listener_ports',return_value={18080,38209,49152}):
+                self.assertEqual(broker._discover_hosted_port(),49152)
+
+    @unittest.skipUnless(sys.platform=='linux','Unix backend alias relay')
+    def test_auto_backend_alias_uses_ready_url_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'relay').mkdir()
+            with patch.object(dg,'_sidecar_command',return_value=38209) as command:
+                with dg.reverse_backend(tmp,'172.18.0.2','http://127.0.0.1:38209',hosted_backend_auto=True) as url:
+                    self.assertEqual(url,'http://172.18.0.2:18080')
+                    command.assert_called_once_with(tmp,b'BACKEND 38209\n')
+                    self.assertTrue((Path(tmp)/'relay/backend.sock').is_socket())
+            with patch.object(dg,'_sidecar_command',return_value=None):
+                with self.assertRaises(dg.GatewayError):
+                    with dg.reverse_backend(tmp,'172.18.0.2','http://127.0.0.1:49152',hosted_backend_auto=True):
+                        self.fail('Missing alias must not launch tests')
+            self.assertFalse((Path(tmp)/'relay/backend.sock').exists())
+
     def test_declared_single_file_mount_uses_owned_volume_subpath(self):
         src='/project/config.json';dest='/app/config.json'
         fixtures={(src,dest):('owned-file-volume',dg.FIXTURE_FILE_ENTRY)}
@@ -983,7 +1019,27 @@ test('database and SMTP backed page', async ({page}) => {
                 self.assertEqual(result['docker_hosted_web_port'],web_port)
                 self.assertEqual(result['docker_fixture_count'],2)
                 self.assertEqual(result['docker_fixture_contract_source'],'invocation')
+                self.assertEqual(result['docker_hosted_backend_port'],8080)
                 self.assertFalse((front/dg.FIXTURE_DESCRIPTOR).exists())
+                # No descriptor flag or fixed backend port: the existing
+                # host-mode launcher's upstream comes from the ready URL.
+                (front/'gaston-web-e2e.json').write_text('{"backend_project":"backend"}')
+                original=launch.read_text()
+                marker=repr(legacy_code)
+                self.assertIn(marker,original)
+                launch.write_text('import os\n'+original.replace(marker,
+                    '('+marker+').replace("http://127.0.0.1:8080",os.environ["AGENTIC_TEST_API_BASE_URL"])',1))
+                automatic={**contract,'hosted_compatibility':{'image':dg.RELAY_IMAGE,'web_port':'auto'}}
+                result=network_isolation.run_worker('web_browser',root,'admin',options={
+                    'visible':False,'docker_fixture_contract':automatic},timeout=240,allow_docker=True)
+                self.assertEqual(result['status'],'pass',result)
+                self.assertTrue(result['network_enforced']);self.assertFalse(result['network_allowed'])
+                self.assertEqual(result['docker_cleanup'],'complete')
+                self.assertEqual(result['docker_hosted_web_port'],web_port)
+                from urllib.parse import urlsplit
+                self.assertEqual(result['docker_hosted_backend_port'],
+                                 urlsplit(result['browser']['backend_url']).port)
+                self.assertTrue(result['docker_hosted_compatibility_used'])
             host.settimeout(.25)
             with self.assertRaises(socket.timeout):host.accept()
             host_web.settimeout(.25)
