@@ -350,16 +350,20 @@ def requested_hosted_compatibility(root, project, operation, *, invocation=None)
     value=cfg['hosted_compatibility']
     if (not isinstance(value,dict) or set(value)-{'image','web_port','backend_port'} or
             not {'image','web_port'}<=set(value)):
-        raise Denied('Hosted compatibility requires exact image and web_port, optional backend_port')
+        raise Denied('Hosted compatibility requires exact image and web_port, optional backend_port (integer or auto)')
     image=value['image'];web=value['web_port'];backend=value.get('backend_port')
     if (not isinstance(image,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,511}',image)
             or (web!='auto' and (type(web) is not int or not 1024<=web<=65535 or web==CONTAINER_BACKEND_PORT))
-            or backend is not None and (type(backend) is not int or not 1024<=backend<=65535 or backend==web)):
+            or backend not in (None,'auto') and (type(backend) is not int or not 1024<=backend<=65535 or backend==web)):
         raise Denied('Invalid hosted compatibility image or distinct unprivileged TCP ports (web_port may be auto)')
-    if backend is not None:
-        import web_acceptance
-        if web_acceptance._backend_for(root,folder) is None:
-            raise Denied('Hosted compatibility backend_port requires a selected managed backend')
+    import web_acceptance
+    selected=web_acceptance._backend_for(root,folder)
+    if 'backend_port' not in value and selected is not None:
+        # A legacy host-mode launcher can use the managed backend URL whose
+        # ephemeral port is allocated only after the broker has started.
+        backend='auto'
+    if backend is not None and selected is None:
+        raise Denied('Hosted compatibility backend_port requires a selected managed backend')
     return {'image':image,'web_port':web,'backend_port':backend}
 
 
@@ -550,7 +554,7 @@ def sanitized_exec(data,cid):
     return result
 
 SIDECAR=r'''
-import socket,socketserver,select,os,threading,json
+import socket,socketserver,select,os,threading,json,stat
 def listening_ipv4_ports():
     # /proc/net/tcp is scoped to this disposable network namespace, never
     # the real host. Only listeners reachable on its IPv4 loopback count.
@@ -573,6 +577,22 @@ class Handler(socketserver.BaseRequestHandler):
             line+=b
         if line==b'LISTEN\n':
             self.request.sendall((json.dumps(listening_ipv4_ports())+'\n').encode())
+            return
+        if line==b'BACKEND_PORT\n':
+            with alias_lock:
+                self.request.sendall((json.dumps(alias or None)+'\n').encode())
+            return
+        if line.startswith(b'BACKEND '):
+            with alias_lock:
+                try:
+                    port=int(line[8:].strip())
+                    if alias_mode!='auto' or not 1024<=port<=65535 or (alias and alias!=port) or not stat.S_ISSOCK(os.stat('/relay/backend.sock').st_mode):
+                        raise ValueError('invalid alias')
+                    bind_alias(port)
+                    result=alias
+                except (OSError,ValueError):
+                    result=None
+                self.request.sendall((json.dumps(result)+'\n').encode())
             return
         host,port=line.decode().strip().split()
         try:
@@ -607,14 +627,23 @@ class ReverseServer(socketserver.ThreadingTCPServer):
     daemon_threads=True
     allow_reuse_address=True
 from contextlib import ExitStack
+alias_mode=os.environ.get('GASTON_HOSTED_BACKEND_PORT','0')
+alias=0
+alias_lock=threading.Lock()
+def bind_alias(port):
+    global alias
+    if alias==port:return
+    if alias:raise ValueError('backend alias already registered')
+    if port!=18080:
+        # Never expose the alias on the actual host or any external interface.
+        legacy=stack.enter_context(ReverseServer(('127.0.0.1',port),ReverseHandler))
+        threading.Thread(target=legacy.serve_forever,daemon=True).start()
+    alias=port
 with ExitStack() as stack:
     reverse=stack.enter_context(ReverseServer(('0.0.0.0',18080),ReverseHandler))
     threading.Thread(target=reverse.serve_forever,daemon=True).start()
-    alias=int(os.environ.get('GASTON_HOSTED_BACKEND_PORT','0'))
-    if alias and alias!=18080:
-        # Only loopback in this disposable container namespace.
-        legacy=stack.enter_context(ReverseServer(('127.0.0.1',alias),ReverseHandler))
-        threading.Thread(target=legacy.serve_forever,daemon=True).start()
+    if alias_mode not in ('0','auto'):
+        bind_alias(int(alias_mode))
     with Server('/relay/sidecar.sock',Handler) as server:
         os.chmod('/relay/sidecar.sock',0o600)
         server.serve_forever()
@@ -628,6 +657,16 @@ def greeting(sock):
         if not data:raise GatewayError('Docker relay endpoint closed before greeting')
         received+=data
     if received!=GREETING:raise GatewayError('Unexpected Docker relay endpoint')
+
+
+def _sidecar_command(directory,command):
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
+        remote.settimeout(3)
+        remote.connect(str(Path(directory)/'relay/sidecar.sock'))
+        greeting(remote)
+        remote.sendall(command)
+        with remote.makefile('rb') as stream:
+            return parsed(stream.readline(65536))
 
 
 def pipe(a,b,*,idle_timeout=120,half_close=False):
@@ -695,6 +734,7 @@ class Broker:
         self.hosted_compatibility=hosted_compatibility
         self.hosted_container=None
         self.hosted_ports={}
+        self.hosted_backend_port=None
         self.network='gaston-offline-'+self.token;self.network_id=None
         self.containers={};self.port_map={};self.ready=set();self.sidecar=None;self.backend_host=None;self.execs={}
         self.lock=threading.RLock();self.servers=[]
@@ -844,8 +884,17 @@ class Broker:
                 or hc.get('PortBindings') or hc.get('PublishAllPorts')
                 or data.get('Hostname') or data.get('Domainname')):
             raise Denied('Legacy hosted compatibility requires an owned private relay and no custom host/port options')
-        if spec['backend_port'] is not None and not (self.directory/'relay/backend.sock').is_socket():
-            raise Denied('Legacy hosted backend requires a ready managed backend relay')
+        if spec['backend_port'] is not None:
+            if not (self.directory/'relay/backend.sock').is_socket():
+                raise Denied('Legacy hosted backend requires a ready managed backend relay')
+            alias=spec['backend_port']
+            if alias=='auto':
+                alias=_sidecar_command(self.directory,b'BACKEND_PORT\n')
+            if type(alias) is not int or not 1024<=alias<=65535 or alias==spec['web_port']:
+                self.trace.record('hosted_backend_alias_unavailable',failed=True)
+                raise Denied('Hosted backend loopback alias unavailable or conflicts with web port')
+            self.hosted_backend_port=alias
+            self.trace.record('hosted_backend_alias_ready',port=alias,automatic=spec['backend_port']=='auto')
         if not _default_networking(data.get('NetworkingConfig'),names=('default','bridge','host')):
             raise Denied('Custom legacy hosted network configuration is forbidden')
         return {**data,'NetworkingConfig':{},'HostConfig':{**hc,'NetworkMode':'bridge'}},True
@@ -907,21 +956,14 @@ class Broker:
         if assigned:self.trace.record('ports_registered',port_count=len(assigned))
 
     def _hosted_listener_ports(self):
-        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
-            remote.settimeout(3)
-            remote.connect(str(self.directory/'relay/sidecar.sock'))
-            greeting(remote)
-            remote.sendall(b'LISTEN\n')
-            with remote.makefile('rb') as stream:
-                raw=stream.readline(65536)
-        ports=parsed(raw)
+        ports=_sidecar_command(self.directory,b'LISTEN\n')
         if (not isinstance(ports,list) or
                 any(type(port) is not int or not 1<=port<=65535 for port in ports)):
             raise GatewayError('Invalid private listener response')
         return set(ports)
 
     def _discover_hosted_port(self):
-        excluded={CONTAINER_BACKEND_PORT,self.hosted_compatibility['backend_port']}
+        excluded={CONTAINER_BACKEND_PORT,self.hosted_backend_port,self.hosted_compatibility['backend_port']}
         candidates=set()
         deadline=time.monotonic()+10
         while time.monotonic()<deadline:
@@ -1260,7 +1302,7 @@ def _private_relay_address(host):
 
 
 @contextmanager
-def reverse_backend(directory, host, url):
+def reverse_backend(directory, host, url, *, hosted_backend_auto=False):
     """Bridge only the ready worker-loopback HTTP service to owned containers."""
     address=_private_relay_address(host)
     parsed_url=urlsplit(url)
@@ -1289,6 +1331,12 @@ def reverse_backend(directory, host, url):
         os.umask(previous_umask)
     try:
         background(server)
+        if hosted_backend_auto:
+            if not 1024<=target[1]<=65535:
+                raise GatewayError('Automatic hosted backend alias requires an unprivileged port')
+            alias=_sidecar_command(directory,('BACKEND '+str(target[1])+'\n').encode('ascii'))
+            if type(alias) is not int or alias!=target[1]:
+                raise GatewayError('Could not bind the ready managed backend loopback alias')
         yield f'http://{address}:{CONTAINER_BACKEND_PORT}'
     finally:
         server.shutdown();server.server_close()
