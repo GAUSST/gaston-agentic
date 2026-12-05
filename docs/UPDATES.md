@@ -1,6 +1,6 @@
 # Publishing and updating Gaston
 
-## v2.2.11
+## v2.3.0
 
 - Automatically bridge the ready managed backend's actual loopback port into the declared legacy hosted container namespace when `backend_port` is omitted or `"auto"`. Explicit integer aliases remain supported; explicit null disables the alias. Bind before Playwright, exclude the alias from web port discovery, report the resolved port and fail closed on conflicts. Real managed-backend hosted browser regression covers both fixed and dynamic aliases without actual host networking.
 
