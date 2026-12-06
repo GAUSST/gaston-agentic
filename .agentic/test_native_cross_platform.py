@@ -1400,6 +1400,32 @@ with c.reserve(root, 'flutter_analyze', '.', task_id='flutter-interrupted') as r
             self.assertIn('ARG3=model with spaces',result.stdout)
             self.assertIn('ARG4='+str(target),result.stdout)
 
+    def test_hook_parent_file_conflict_preserves_entry_and_preflights_both_providers(self):
+        import native_hooks as hooks
+        for provider in ('codex', 'claude'):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
+                root=Path(td).resolve()
+                script=root/'native_hooks.py'
+                obstructed=root/('.'+provider)
+                obstructed.write_bytes(b'')
+                other=root/('.claude' if provider=='codex' else '.codex')
+                with patch.object(hooks,'ROOT',root), \
+                     patch.object(hooks,'selected_providers',return_value={'codex','claude'}), \
+                     patch.object(hooks,'central_mode',return_value=True), \
+                     patch.object(hooks,'runtime_script',return_value=script):
+                    issues=hooks.hook_configuration_issues(root)
+                    self.assertTrue(any(f'{provider}: .{provider} exists but is not a directory' in issue
+                                        for issue in issues),issues)
+                    with self.assertRaisesRegex(ValueError,'exists but is not a directory'):
+                        hooks.install_native_hooks(root,approve=True)
+                    self.assertEqual(obstructed.read_bytes(),b'')
+                    self.assertFalse(other.exists())
+                    backup=root/('.'+provider+'.backup')
+                    obstructed.rename(backup)
+                    self.assertTrue(hooks.install_native_hooks(root,approve=True))
+                    self.assertTrue(hooks.installed(root))
+                    self.assertEqual(backup.read_bytes(),b'')
+
     def test_hook_readiness_identifies_provider_and_event_without_command_disclosure(self):
         import json
         import native_hooks as hooks
