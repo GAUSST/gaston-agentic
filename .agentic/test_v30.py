@@ -123,9 +123,11 @@ class SetupRecoveryTests(unittest.TestCase):
 
     def test_explicit_reconfigure_retries_architecture_and_picks_roles(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,_=self.setup_run(Path(td),self.saved('gpt-5.6-luna','low'),['bad','1','9','3','gpt-6-astra','','high','medium'],change=True)
+            cfg,_=self.setup_run(Path(td),self.saved('gpt-5.6-luna','low'),['bad','1','9','3','gpt-6-astra','high','','medium'],change=True)
             self.assertEqual(cfg['preferences']['provider_mode'],'both')
             self.assertEqual(cfg['models']['codex_builder'],'gpt-6-astra')
             self.assertEqual(cfg['reasoning']['codex_builder'],'high')
+            self.assertEqual(cfg['models']['claude_reviewer'],'claude-sonnet-5-5')
+            self.assertEqual(cfg['reasoning']['claude_reviewer'],'medium')
 
 if __name__=='__main__': unittest.main()

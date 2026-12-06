@@ -511,6 +511,18 @@ def hook_def(provider: str, event: str, script: str):
     return {'type':'command','command':cmd,'timeout': 2 if event == 'SessionEnd' else 10}
 
 
+def _hook_path_conflict(root: Path, target: Path) -> str | None:
+    """Recognize obstructing filesystem entries; never rename user-owned paths."""
+    parent = target.parent
+    if (parent.exists() or parent.is_symlink()) and not parent.is_dir():
+        return (f'{parent.relative_to(root)} exists but is not a directory; '
+                'preserve or relocate the conflicting entry before running dev init')
+    if (target.exists() or target.is_symlink()) and not target.is_file():
+        return (f'{target.relative_to(root)} exists but is not a regular file; '
+                'preserve or relocate the conflicting entry before running dev init')
+    return None
+
+
 def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
     """Merge *local* per-project files without clobbering existing user hooks.
 
@@ -523,11 +535,15 @@ def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
         return False
     script = str(runtime_script('native_hooks.py') if central_mode() else ROOT / '.agentic' / 'native_hooks.py')
     selected = selected_providers(root)
-    for provider, target in (
-        ('codex', ROOT / '.codex' / 'hooks.json'),
-        ('claude', ROOT / '.claude' / 'settings.local.json')):
-        if provider not in selected:
-            continue
+    targets = [(provider, root / relative) for provider, relative in
+               (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.local.json'))
+               if provider in selected]
+    # Check both selected providers before writing either configuration.
+    for provider, target in targets:
+        conflict = _hook_path_conflict(root, target)
+        if conflict:
+            raise ValueError(f'{provider}: {conflict}')
+    for provider, target in targets:
         if target.exists():
             obj = json.loads(target.read_text(encoding='utf-8'))
             if not isinstance(obj, dict) or not isinstance(obj.get('hooks', {}), dict):
@@ -664,30 +680,42 @@ def selected_providers(root: Path) -> set[str]:
         return {'codex', 'claude'}
 
 
-def installed(root: Path) -> bool:
-    script = str(runtime_script('native_hooks.py') if central_mode() else Path(root).resolve() / '.agentic' / 'native_hooks.py')
+def hook_configuration_issues(root: Path) -> list[str]:
+    """Report missing declarations without exposing unrelated hook commands or settings."""
+    script = runtime_script('native_hooks.py') if central_mode() else Path(root).resolve() / '.agentic' / 'native_hooks.py'
     selected = selected_providers(root)
+    issues = []
     for provider, name in (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.local.json')):
         if provider not in selected:
             continue
         p = Path(root) / name
-        if not p.is_file(): return False
+        conflict = _hook_path_conflict(Path(root), p)
+        if conflict:
+            issues.append(f'{provider}: {conflict}')
+            continue
+        if not p.is_file():
+            issues.append(f'{provider}: missing {name}')
+            continue
         try:
             hooks = json.loads(p.read_text(encoding='utf-8')).get('hooks', {})
-            needed = {'SessionStart', 'SessionEnd', 'Stop'}
-            needed.add('PreToolUse')
-            for event in needed:
+            missing = []
+            for event in ('SessionStart', 'SessionEnd', 'PreToolUse', 'Stop'):
                 if not any(
                     x.get('type') == 'command' and _managed_hook_command(
-                        str(x.get('command','')),
-                        'codex' if name == '.codex/hooks.json' else 'claude',
-                        Path(script))
+                        str(x.get('command','')), provider, Path(script))
                     for group in hooks.get(event, [])
                     for x in group.get('hooks', [])
                 ):
-                    return False
-        except (OSError, ValueError, TypeError, AttributeError): return False
-    return True
+                    missing.append(event)
+            if missing:
+                issues.append(f'{provider}: missing or mismatched Gaston declarations in {name}: ' + ', '.join(missing))
+        except (OSError, ValueError, TypeError, AttributeError):
+            issues.append(f'{provider}: unreadable or invalid hook configuration in {name}')
+    return issues
+
+
+def installed(root: Path) -> bool:
+    return not hook_configuration_issues(root)
 
 
 if __name__ == '__main__':

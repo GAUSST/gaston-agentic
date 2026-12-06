@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.3.1
+
+- Diagnose an existing file or broken link obstructing a selected provider's hook directory before writing either provider configuration. Preserve conflicting entries, give an actionable path-specific message, and verify successful hook installation after the obstruction is safely relocated.
+- Fix initialization checking a retired Claude Playwright MCP registration instead of the installed private Lead MCP. Use the same readiness checks before and after setup, remove the obsolete registration probe, and report the specific provider, configuration file and missing hook events for native hook readiness failures without disclosing hook commands. Preserve native trust and session boundaries.
+- Group each role's model and reasoning selection in setup before moving to the next role. Preserve per-choice resume checkpoints and avoid asking twice for directly checked Codex pairs. Distinguish saved AI architecture from an unselected first-run preview; use the existing terminal color layer for question headings and prompts without ANSI in redirected or NO_COLOR output. Remove the stale hardcoded README version heading.
+
 ## v2.3.0
 
 - Automatically bridge the ready managed backend's actual loopback port into the declared legacy hosted container namespace when `backend_port` is omitted or `"auto"`. Explicit integer aliases remain supported; explicit null disables the alias. Bind before Playwright, exclude the alias from web port discovery, report the resolved port and fail closed on conflicts. Real managed-backend hosted browser regression covers both fixed and dynamic aliases without actual host networking.
