@@ -146,12 +146,15 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
                        f'  Tests mobiles : Maestro ({"installé" if installed else "absent"})'))
     else:
         print(tr(lang, f'  Mobile testing: {selected_e2e}', f'  Tests mobiles : {selected_e2e}'))
-    current_mode = pref.get('provider_mode','both')
+    current_mode = pref.get('provider_mode')
     mode_labels={'codex':('Codex only','Codex seul'),
                  'claude':('Claude only','Claude seul'),
                  'both':('Both','Les deux')}
-    label=mode_labels.get(current_mode,mode_labels['both'])
-    print(tr(lang, f'  AI mode: {label[0]}',f'  Configuration IA : {label[1]}'))
+    if current_mode in mode_labels:
+        label=mode_labels[current_mode]
+        print(tr(lang, f'  AI mode: {label[0]} (saved)',f'  Configuration IA : {label[1]} (enregistrée)'))
+    else:
+        print(tr(lang, '  AI mode: not selected yet', '  Configuration IA : à choisir'))
     print(f'  Codex: {provider_status("codex")}')
     print(f'  Claude: {provider_status("claude")}')
     print()
@@ -633,8 +636,8 @@ def choose_stack_root(kind, choices, configured, root, *, interactive, lang='en'
         ui.result(tr(lang, f'{kind} project: {choices[0]}', f'Projet {kind} : {choices[0]}'), 'OK')
         return choices[0]
     if len(choices) > 1:
-        print(tr(lang,f'    Multiple {kind} projects detected:',
-                      f'    Plusieurs projets {kind} détectés :'))
+        ui.section(tr(lang,f'Multiple {kind} projects detected:',
+                      f'Plusieurs projets {kind} détectés :'), indent=4)
         for i, item in enumerate(choices, 1): print(f'      {i}. {item}')
         if interactive:
             while True:
@@ -831,8 +834,8 @@ def select_database_engine(preferences, *, interactive, lang='en', change=False)
     default = saved if saved in DATABASE_ENGINES else 'postgresql'
     if not interactive or (saved in DATABASE_ENGINES and not change):
         return default
-    print(tr(lang,'    Choose one database environment for this workspace:',
-                  '    Choisissez un seul environnement de base de données :'))
+    ui.section(tr(lang,'Choose one database environment for this workspace:',
+                  'Choisissez un seul environnement de base de données :'), indent=4)
     print('    1. PostgreSQL')
     print('    2. MySQL')
     print(tr(lang,'    3. No database','    3. Sans base de données'))
@@ -1220,7 +1223,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     mode=stored_mode
     options={'1':'codex','2':'claude','3':'both'}
     if interactive and (change_choices or not pref.get('provider_mode')):
-        print(tr(lang, '    Select AI setup:', '    Choisissez la configuration IA :'))
+        ui.section(tr(lang, 'Select AI setup:', 'Choisissez la configuration IA :'), indent=4)
         print(tr(lang, '      1. Codex only', '      1. Codex seul'))
         print(tr(lang, '      2. Claude only', '      2. Claude seul'))
         print(tr(lang, '      3. Both (recommended)', '      3. Les deux (recommandé)'))
@@ -1289,8 +1292,6 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     models=current.setdefault('models',{})
     reasoning=current.setdefault('reasoning',{})
     active_roles=(('builder',builder),('reviewer',reviewer))
-    changed=set()
-    direct_selected=set()
     def model_ready(agent,role):
         key=agent+'_'+role
         return not model_selection_error(agent,models.get(key),catalog=catalog,verified=current.get('codex_verified_pairs'))
@@ -1308,39 +1309,29 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         for role,agent in active_roles:
             key=agent+'_'+role
             previous=models.get(key,'')
-            if model_ready(agent,role) and not change_choices:
-                continue
-            role_label=tr(lang,'Builder' if role=='builder' else 'Engineering Lead',
-                          'Développement' if role=='builder' else 'Pilotage technique')
-            print(f'    {agent.capitalize()} — {role_label}:')
-            selected,direct_effort=pick_role_model(agent,role,previous,catalog=catalog,config=current,lang=lang)
-            models[key]=selected
-            if selected!=previous:
-                reasoning.pop(key,None)
-                changed.add(key)
-            if direct_effort is not None:
-                reasoning[key]=direct_effort
-                direct_selected.add(key)
-            pref['models_configured']=False
-            checkpoint(f'model_{key}')
-        effort_roles=[]
-        for role,agent in active_roles:
-            key=agent+'_'+role
+            model_changed=False
+            if change_choices or not model_ready(agent,role):
+                role_label=tr(lang,'Builder' if role=='builder' else 'Engineering Lead',
+                              'Développement' if role=='builder' else 'Pilotage technique')
+                ui.section(f'{agent.capitalize()} — {role_label}:', indent=4)
+                selected,direct_effort=pick_role_model(agent,role,previous,catalog=catalog,config=current,lang=lang)
+                models[key]=selected
+                model_changed=selected!=previous
+                if model_changed:
+                    reasoning.pop(key,None)
+                if direct_effort is not None:
+                    reasoning[key]=direct_effort
+                pref['models_configured']=False
+                checkpoint(f'model_{key}')
+                if direct_effort is not None:
+                    # Undocumented Codex pairs were already selected and checked.
+                    continue
             levels=effort_choices(agent,models.get(key),catalog=catalog,verified=current.get('codex_verified_pairs'))
-            if key in direct_selected:
-                continue
-            if change_choices or key in changed or reasoning.get(key) not in levels:
-                effort_roles.append((role,agent,levels))
-        if effort_roles:
-            print(tr(lang,'    Reasoning effort:', '    Niveau de raisonnement :'))
-        for role,agent,levels in effort_roles:
-            key=agent+'_'+role
-            label=tr(lang,'Engineering Lead' if role=='reviewer' else 'Builder',
-                        'Pilotage technique' if role=='reviewer' else 'Développement')
-            print('    '+label+' ('+agent+')')
-            reasoning[key]=pick_effort(agent,role,models[key],reasoning.get(key,''),
-                                       catalog=catalog,levels=levels,lang=lang)
-            checkpoint(f'reasoning_{key}')
+            if change_choices or model_changed or reasoning.get(key) not in levels:
+                pref['models_configured']=False
+                reasoning[key]=pick_effort(agent,role,models[key],reasoning.get(key,''),
+                                           catalog=catalog,levels=levels,lang=lang)
+                checkpoint(f'reasoning_{key}')
     pref['models_configured']=all(model_ready(agent,role) and
          reasoning.get(agent+'_'+role) in effort_choices(agent,models.get(agent+'_'+role),catalog=catalog,verified=current.get('codex_verified_pairs'))
          for role,agent in active_roles)

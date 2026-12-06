@@ -70,8 +70,8 @@ def prompt_label(question: str, *, default: str | None = None) -> str:
     if default:
         first, sep, tail = question.partition(default)
         if sep:
-            return paint(first, 'bold') + paint(sep + tail, 'muted')
-    return paint(question, 'bold')
+            return paint(first, 'blue') + paint(sep + tail, 'muted')
+    return paint(question, 'blue')
 
 
 def row(label: str, value: str, *, state: str = '', width: int = 11,
