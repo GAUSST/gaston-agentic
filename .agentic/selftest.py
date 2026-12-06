@@ -607,7 +607,7 @@ class SetupUxAndRolesTests(unittest.TestCase):
         self.assertEqual(len(commands),1)
         self.assertEqual(commands[0][:5],['claude','mcp','add','--scope','local'])
 
-    def test_playwright_mcp_registration_only_after_one_category_approval(self):
+    def test_playwright_private_mcp_only_after_one_category_approval(self):
         commands=[]
         def run(cmd,**kwargs):
             commands.append(cmd)
@@ -616,14 +616,17 @@ class SetupUxAndRolesTests(unittest.TestCase):
              patch.object(playwright_tools,'describe'), \
              patch.object(playwright_tools,'node_major',return_value=22), \
              patch.object(playwright_tools.shutil,'which',return_value='/fake'), \
-             patch.object(playwright_tools,'mcp_registered',return_value=False), \
-             patch.object(playwright_tools,'environment_ready',return_value=False), \
+             patch.object(playwright_tools,'local_mcp_command',return_value=None), \
+             patch.object(playwright_tools,'package_installed',return_value=True), \
+             patch.object(playwright_tools,'chromium_installed',return_value=True), \
              patch.object(setup_wizard,'visible_run',side_effect=run), \
              patch.object(setup_wizard,'yesno',side_effect=AssertionError('nested prompt forbidden')):
             playwright_tools.configure(Path(td),active_agents=('codex','claude'),
-                                       allow_test_setup=False,interactive=True,approved=True)
-        self.assertEqual(len(commands),1)
-        self.assertEqual(commands[0][:5],['claude','mcp','add','--scope','local'])
+                                       interactive=True,approved=False)
+            self.assertEqual(commands,[])
+            playwright_tools.configure(Path(td),active_agents=('codex','claude'),
+                                       interactive=True,approved=True)
+        self.assertEqual(commands,[['npm','install','--save-exact','--no-bin-links','--no-audit','--no-fund','@playwright/mcp']])
 
 
 class ResumableSetupTests(unittest.TestCase):
@@ -851,7 +854,7 @@ class TestingEssentialsTests(unittest.TestCase):
              patch.object(playwright_tools,'describe'), \
              patch.object(playwright_tools,'node_major',return_value=22), \
              patch.object(playwright_tools.shutil,'which',return_value='/fake'), \
-             patch.object(playwright_tools,'mcp_registered',return_value=True), \
+             patch.object(playwright_tools,'local_mcp_command',return_value=['node','private-mcp.js']), \
              patch.object(playwright_tools,'package_installed',return_value=True), \
              patch.object(playwright_tools,'chromium_installed',return_value=False), \
              patch.object(playwright_tools,'environment_ready',return_value=False), \

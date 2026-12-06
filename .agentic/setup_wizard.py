@@ -1465,14 +1465,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     # Web: one approval covers Playwright MCP, Test and Chromium. A previously
     # complete environment never triggers a prompt, even on repeated init.
-    from playwright_tools import environment_ready, mcp_registered, package_installed, chromium_installed, browser_gate, node_major
-    web_before={
-        'Node.js 20+':(node_major() or 0)>=20,
-        'npm':ok_bin('npm'), 'npx':ok_bin('npx'),
-        'Playwright Test':package_installed(root),
-        'Playwright Chromium':chromium_installed(root),
-        **{f'{agent} Playwright MCP':mcp_registered(agent,root=root) for agent in lead_agents},
-    }
+    from playwright_tools import setup_readiness
+    web_before=setup_readiness(root)
     checkpoint('mobile_testing')
     web_approved=testing_category_approval('Web E2E',web_before,
                                              interactive=interactive,lang=lang,
@@ -1484,13 +1478,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         if not web_before.get('npm',True) or not web_before.get('npx',True): missing_host.append('npm')
         host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
         playwright_setup(root,active_agents=lead_agents,interactive=True,approved=True)
-    web_after={
-        'Node.js 20+':(node_major() or 0)>=20,
-        'npm':ok_bin('npm'), 'npx':ok_bin('npx'),
-        'Playwright Test':package_installed(root),
-        'Playwright Chromium':chromium_installed(root),
-        **{f'{agent} Playwright MCP':mcp_registered(agent,root=root) for agent in lead_agents},
-    }
+    web_after=setup_readiness(root)
     for tool,ready in web_after.items():
         mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
     # Refresh after tooling installation. Do not replace real web-app gates
@@ -1499,19 +1487,23 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     checkpoint('web_testing')
     ui.section(tr(lang, 'Native chat integration', 'Intégration des chats natifs'))
-    from native_hooks import (installed as hooks_installed, install_native_hooks,
+    from native_hooks import (hook_configuration_issues, install_native_hooks,
                               codex_trust_status, refresh_central_provider_hooks)
     # Repair version-pinned hooks on every init/repair, even when the project
     # already has a registered hook configuration from an older engine.
     refresh_central_provider_hooks(root)
     # GO already authorizes local configuration. Hook installation is not
     # hook *trust*: the provider must record that separately.
-    if interactive and all(available.get(a,False) for a in required) and not hooks_installed(root):
+    hook_issues=hook_configuration_issues(root)
+    if interactive and all(available.get(a,False) for a in required) and hook_issues:
         try: install_native_hooks(root,approve=True)
         except (OSError,ValueError) as exc: print('    Hooks:',exc)
-    mark('Registered-session hooks',hooks_installed(root),
-         'Configure project hooks')
-    if 'codex' in required and hooks_installed(root):
+        hook_issues=hook_configuration_issues(root)
+    for issue in hook_issues:
+        ui.note(issue, indent=6, tone=None)
+    mark('Registered-session hooks',not hook_issues,
+         'Configure project hooks' + (': ' + '; '.join(hook_issues) if hook_issues else ''))
+    if 'codex' in required and not hook_issues:
         trust=codex_trust_status(root)
         if interactive and codex_review_needed(root,progress,trust):
             ui.section(tr(lang, 'Codex hook approval', 'Autorisation des hooks Codex'), indent=4)

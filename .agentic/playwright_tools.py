@@ -37,17 +37,6 @@ def node_major():
         return None
 
 
-def mcp_registered(provider: str, *, root: Path) -> bool:
-    if provider not in ('codex','claude') or not shutil.which(provider):
-        return False
-    try:
-        result=subprocess.run([provider,'mcp','get','playwright'], cwd=root,
-                              capture_output=True,text=True,timeout=20,check=False)
-        return result.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
 def test_workspace(root: Path) -> Path:
     """Reuse a configured existing web test workspace before creating a new one.
 
@@ -147,13 +136,21 @@ def local_mcp_command(root: Path):
     except (OSError,ValueError,TypeError,AttributeError):return None
 
 
+def setup_readiness(root: Path) -> dict[str, bool]:
+    """Check the same private MCP used by enrolled Leads, not provider registrations."""
+    return {
+        'Node.js 20+': (node_major() or 0) >= 20,
+        'npm': bool(shutil.which('npm')),
+        'npx': bool(shutil.which('npx')),
+        'Playwright Test': package_installed(root),
+        'Playwright Chromium': chromium_installed(root),
+        'Private Lead Playwright MCP': bool(local_mcp_command(root)),
+    }
+
+
 def environment_ready(root: Path, active_agents=()) -> bool:
     """Only skip when Test, Chromium, and Lead MCP are all ready."""
-    major = node_major()
-    return (major is not None and major >= 20 and
-            bool(shutil.which('npm')) and bool(shutil.which('npx')) and
-            package_installed(root) and chromium_installed(root) and
-            bool(local_mcp_command(root)))
+    return all(setup_readiness(root).values())
 
 
 def describe(root: Path, active_agents: tuple[str,...]):
@@ -194,7 +191,7 @@ def configure(root: Path, *, active_agents=(), interactive=True,
         result=visible_run(['npm','install','--save-exact','--no-bin-links','--no-audit','--no-fund','@playwright/mcp'],
                            label='Install private Playwright MCP',timeout=600,cwd=folder)
         if result.returncode or not local_mcp_command(root):
-            print(speak('  Private Playwright MCP unavailable; browser registration is incomplete.',
+            print(speak('  Private Playwright MCP unavailable; browser setup is incomplete.',
                         '  MCP Playwright privé indisponible ; configuration incomplète.'))
     if allow_test_setup and not package_installed(root):
         folder=root/HARNESS
