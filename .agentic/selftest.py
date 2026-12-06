@@ -712,20 +712,27 @@ class ResumableSetupTests(unittest.TestCase):
                     write_json=eng.write_json,config_file=config,local=local)
             with contextlib.ExitStack() as stack:
                 for item in common:stack.enter_context(item)
-                # Both model choices accepted; stop before the first effort answer.
-                with patch('builtins.input',side_effect=['claude-sonnet-5-5','2',KeyboardInterrupt()]):
+                # Stop at Builder effort before asking for a Lead model.
+                with patch('builtins.input',side_effect=['claude-sonnet-5-5',KeyboardInterrupt()]):
                     with self.assertRaises(KeyboardInterrupt):run(current)
                 saved=json.loads(config.read_text())
                 self.assertEqual(saved['models']['claude_builder'],'claude-sonnet-5-5')
-                self.assertEqual(saved['models']['claude_reviewer'],'claude-opus-5-5')
+                self.assertFalse(saved['models'].get('claude_reviewer'))
                 self.assertNotIn('claude_builder',saved['reasoning'])
-                # On resume, ask for the two missing efforts; do not repeat models.
+                # Resume at Builder effort, save it, then interrupt Lead selection.
+                with patch('builtins.input',side_effect=['1',KeyboardInterrupt()]):
+                    with self.assertRaises(KeyboardInterrupt):run(saved)
+                saved=json.loads(config.read_text())
+                self.assertEqual(saved['reasoning']['claude_builder'],'low')
+                self.assertFalse(saved['models'].get('claude_reviewer'))
+                # Only the missing Lead model and its effort are asked.
                 with patch.object(setup_wizard,'testing_category_approval',
                                   side_effect=KeyboardInterrupt()), \
-                     patch('builtins.input',side_effect=['1','2']) as answers:
+                     patch('builtins.input',side_effect=['2','2']) as answers:
                     with self.assertRaises(KeyboardInterrupt):run(saved)
                 self.assertEqual(answers.call_count,2)
                 saved=json.loads(config.read_text())
+                self.assertEqual(saved['models']['claude_reviewer'],'claude-opus-5-5')
                 self.assertEqual(saved['reasoning']['claude_builder'],'low')
                 self.assertEqual(saved['reasoning']['claude_reviewer'],'medium')
                 self.assertTrue(saved['preferences']['models_configured'])
@@ -1112,6 +1119,32 @@ class MinimalTerminalUiTests(unittest.TestCase):
         for extra in ({'NO_COLOR': ''}, {'CLICOLOR': '0'}, {'TERM': 'dumb'}):
             with patch.dict(os.environ, {'TERM': 'xterm-256color', **extra}, clear=True):
                 self.assertEqual(ui.paint('OK', 'green', stream=Tty()), 'OK')
+
+    def test_question_color_and_setup_preview_state(self):
+        import io
+        import terminal_ui as ui
+        class Tty(io.StringIO):
+            def isatty(self): return True
+        with patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True):
+            with contextlib.redirect_stdout(Tty()):
+                label=ui.prompt_label('Question [default: low]', default='[default')
+                self.assertIn('\\x1b[94mQuestion ', label)
+                self.assertIn('\\x1b[90m[default: low]', label)
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}), \
+             patch.object(setup_wizard,'ok_bin',return_value=False):
+            for lang,preferences,expected in (
+                ('fr',{},'Configuration IA : à choisir'),
+                ('fr',{'provider_mode':'both'},'Configuration IA : Les deux (enregistrée)'),
+                ('en',{},'AI mode: not selected yet'),
+                ('en',{'provider_mode':'claude'},'AI mode: Claude only (saved)'),
+            ):
+                with self.subTest(lang=lang,preferences=preferences):
+                    output=io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        self.assertTrue(setup_wizard.setup_preview(Path(td),{'preferences':preferences},lang,interactive=False))
+                    self.assertIn(expected,output.getvalue())
+                    self.assertNotIn('\\x1b[',output.getvalue())
 
     def test_summary_is_concise_and_report_path_hidden(self):
         import inspect
