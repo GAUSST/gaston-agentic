@@ -20,6 +20,26 @@ class SplitBrowserTests(unittest.TestCase):
         (self.front/'playwright.config.ts').write_text('export default { webServer: { command: "npm run dev", url: process.env.PLAYWRIGHT_BASE_URL } };')
         self.back=self.root/'backend';self.back.mkdir();(self.back/'gaston-e2e.json').write_text('{}')
         (self.front/'gaston-web-e2e.json').write_text(json.dumps({'backend_project':'backend','frontend':'playwright_webServer'}))
+    def test_setup_readiness_uses_private_mcp_not_claude_registration(self):
+        import playwright_tools as tools
+        package=self.root/tools.MCP_HARNESS/'node_modules/@playwright/mcp'
+        package.mkdir(parents=True)
+        (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'cli.js'}}),encoding='utf-8')
+        entry=package/'cli.js'
+        entry.write_text('// private executable fixture',encoding='utf-8')
+        with patch.object(tools,'node_major',return_value=22), \
+             patch.object(tools.shutil,'which',side_effect=lambda name: 'node' if name in ('node','npm','npx') else None), \
+             patch.object(tools,'package_installed',return_value=True), \
+             patch.object(tools,'chromium_installed',return_value=True), \
+             patch.object(tools.subprocess,'run',side_effect=AssertionError('no provider registration probe')):
+            state=tools.setup_readiness(self.root)
+            self.assertTrue(all(state.values()),state)
+            self.assertTrue(tools.environment_ready(self.root,('claude',)))
+            entry.unlink()
+            state=tools.setup_readiness(self.root)
+            self.assertEqual([name for name,ready in state.items() if not ready],['Private Lead Playwright MCP'])
+            self.assertFalse(tools.environment_ready(self.root,('claude',)))
+
     def test_scoped_docker_gateway_is_forwarded_only_when_requested(self):
         with patch.dict(os.environ, {'DOCKER_HOST':'unix:///var/run/docker.sock',
                                      'DOCKER_CONTEXT':'host-context'}, clear=False):

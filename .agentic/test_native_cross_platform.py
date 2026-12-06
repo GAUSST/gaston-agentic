@@ -1400,6 +1400,37 @@ with c.reserve(root, 'flutter_analyze', '.', task_id='flutter-interrupted') as r
             self.assertIn('ARG3=model with spaces',result.stdout)
             self.assertIn('ARG4='+str(target),result.stdout)
 
+    def test_hook_readiness_identifies_provider_and_event_without_command_disclosure(self):
+        import json
+        import native_hooks as hooks
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            script=root/'native_hooks.py'
+            path=root/'.claude/settings.local.json'
+            with patch.object(hooks,'selected_providers',return_value={'claude'}), \
+                 patch.object(hooks,'central_mode',return_value=True), \
+                 patch.object(hooks,'runtime_script',return_value=script):
+                self.assertEqual(hooks.hook_configuration_issues(root),
+                                 ['claude: missing .claude/settings.local.json'])
+                path.parent.mkdir()
+                path.write_text('invalid JSON',encoding='utf-8')
+                self.assertIn('unreadable or invalid',hooks.hook_configuration_issues(root)[0])
+                self.assertFalse(hooks.installed(root))
+                declared={event:[{'hooks':[hooks.hook_def('claude',event,str(script))]}]
+                          for event in ('SessionStart','SessionEnd','Stop')}
+                declared['PreToolUse']=[{'hooks':[{'type':'command','command':'unrelated-private-value'}]}]
+                path.write_text(json.dumps({'hooks':declared}),encoding='utf-8')
+                issues=hooks.hook_configuration_issues(root)
+                self.assertEqual(len(issues),1)
+                self.assertIn('claude:',issues[0])
+                self.assertIn('PreToolUse',issues[0])
+                self.assertNotIn('unrelated-private-value',issues[0])
+                self.assertFalse(hooks.installed(root))
+                declared['PreToolUse'][0]['hooks'].append(hooks.hook_def('claude','PreToolUse',str(script)))
+                path.write_text(json.dumps({'hooks':declared}),encoding='utf-8')
+                self.assertEqual(hooks.hook_configuration_issues(root),[])
+                self.assertTrue(hooks.installed(root))
+
     def test_central_hook_refresh_repairs_missing_old_version_paths(self):
         import json
         import native_hooks
