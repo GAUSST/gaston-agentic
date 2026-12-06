@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import terminal_ui as ui
 
 CLAUDE_MODELS = [(model, model) for model in (
     'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5')]
@@ -290,11 +291,11 @@ def pick_model(provider, role, previous='', *, catalog=None, lang='en', options=
     suffix=t(f'[default: {default}]',f'[défaut : {default}]') if default else t('[required]','[requis]')
     question=t(f'    Choose model (1–{manual} or exact ID) {suffix}: ',f'    Choisissez le modèle (1–{manual} ou identifiant exact) {suffix} : ')
     while True:
-        raw=input(question).strip()
+        raw=input(ui.prompt_label(question, default='[défaut' if lang=='fr' else '[default')).strip()
         if raw==manual:
             if provider=='codex':
                 print('    '+t('Available IDs: ','Identifiants disponibles : ')+', '.join(sorted(usable)))
-            raw=input(t('    Enter exact model ID [required]: ','    Saisissez l’identifiant exact [requis] : ')).strip()
+            raw=input(ui.prompt_label(t('    Enter exact model ID [required]: ','    Saisissez l’identifiant exact [requis] : '))).strip()
             # A blank custom ID is not consent to the default.
             candidate=raw
         else:
@@ -318,6 +319,10 @@ def pick_effort(provider, role, model, previous='', *, catalog=None, levels=None
     if not levels:
         raise ModelCatalogUnavailable(f'No verified reasoning levels for {model}.')
     target='low' if role=='builder' else 'medium'
+    role_label = ('Développement' if role=='builder' else 'Pilotage technique') if lang=='fr' else (
+        'Builder' if role=='builder' else 'Engineering Lead')
+    heading = 'Niveau de raisonnement :' if lang=='fr' else 'Reasoning effort:'
+    ui.section(f'{heading} {role_label} ({provider})', indent=4)
     default=previous if previous in levels else (target if target in levels else levels[0])
     if previous and previous not in levels:
         print(f'    Reasoning {previous!r} is not supported by {model}; choose a supported level.')
@@ -327,7 +332,7 @@ def pick_effort(provider, role, model, previous='', *, catalog=None, levels=None
     question=(f'    Choisissez le raisonnement (1–{len(levels)} ou niveau exact) [défaut : {default}] : ' if lang=='fr' else
               f'    Choose reasoning (1–{len(levels)} or exact level) [default: {default}]: ')
     while True:
-        raw=input(question).strip().lower()
+        raw=input(ui.prompt_label(question, default='[défaut' if lang=='fr' else '[default')).strip().lower()
         result=numbers.get(raw,raw) if raw else default
         if result in levels:
             return result
@@ -403,7 +408,7 @@ def pick_role_model(provider, role, previous='', *, catalog=None, config=None, l
     """Select a model, validating an undocumented pair before returning it.
 
     Returns (model, already-selected effort or None). Standard catalog choices
-    retain the wizard's usual separate reasoning step. Evidence is not saved
+    let the caller select reasoning immediately afterward. Evidence is not saved
     until the caller checkpoints its configuration.
     """
     config = config if config is not None else {}
