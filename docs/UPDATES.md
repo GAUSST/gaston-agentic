@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.3.2
+
+- Separate inferred client ripple checks from direct and explicit acceptance obligations. Allow the enrolled Lead to record a task-specific, inspected non-impact rationale for an untouched discovered client through the existing verification planning tool. Bind the review to current workspace and task fingerprints; never exclude direct, explicit, custom or always-run gates, or mark unrun tests passed. Show excluded checks and reasons in the acceptance report. Preserve conservative defaults and all backend/live authorization requirements.
+
 ## v2.3.1
 
 - Diagnose an existing file or broken link obstructing a selected provider's hook directory before writing either provider configuration. Preserve conflicting entries, give an actionable path-specific message, and verify successful hook installation after the obstruction is safely relocated.

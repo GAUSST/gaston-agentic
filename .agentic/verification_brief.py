@@ -7,7 +7,7 @@ import workspace_checks
 from documentation_review import required_paths
 
 
-def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=()) -> dict:
+def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=(), unaffected_clients=None) -> dict:
     root=Path(root).resolve()
     refreshed,_=workspace_checks.refresh(root,cfg)
     changes=build.get('changed_files',[])
@@ -37,6 +37,8 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     material_paths=runtime_paths or paths
     selected=verification_planner.select_checks(task,refreshed.get('checks',[]),material_paths,projects)
     checks=[];missing=set();advisory=set();managed=[];full_backend=[];areas=set(selected['areas'])
+    excluded=[]
+    unaffected_clients=unaffected_clients or {}
     def add(name,cwd,command=None):
         if not any(c['name']==name for c in checks):checks.append({'name':name,'cwd':cwd,'command':command or []})
     def in_project(path,rel):return rel=='.' or path==rel or path.startswith(rel.rstrip('/')+'/')
@@ -83,6 +85,20 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         name=step['name'];cwd=step.get('cwd','.')
         if name.startswith('backend_verify'):continue
         if name.startswith('api_integration') and managed:continue
+        # Only inferred ripple checks for a specific untouched client may be
+        # excluded by current, independently inspected Lead impact evidence.
+        # Never suppress direct, explicit, custom or always-run obligations.
+        base=name.split('__',1)[0]
+        client_area={'flutter_tests':'mobile','web_e2e':'web'}.get(base)
+        client_kind={'mobile':'flutter','web':'web'}.get(client_area)
+        reason=unaffected_clients.get(cwd)
+        if (reason and isinstance(reason,str) and reason.strip() and client_kind
+                and name in selected['cross_component_checks'] and client_area not in areas
+                and cwd in projects.get(client_kind,[]) and name not in explicit_checks
+                and step.get('managed_by')==workspace_checks.MANAGED and not step.get('always')
+                and paths and not any(in_project(path,cwd) or in_project(cwd,path) for path in paths)):
+            excluded.append({'name':name,'project':cwd,'reason':reason})
+            continue
         if name.startswith('web_e2e') and name not in browser_required:
             if slice_only or (direct_web and cwd not in direct_web and not affected_java):continue
         if name.startswith(('web_e2e','mobile_e2e','flutter_tests','flutter_analyze')):
@@ -121,7 +137,9 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     return {'status':'coverage_gap' if missing else 'ready','policy_version':35,
             'changed_paths':paths,'required_documentation_review':required_paths(paths),'areas':sorted(areas),'selected_checks':checks,
             'missing_gates':sorted(missing),'managed_api_gates':managed,'full_backend_gates':full_backend,'advisory_gaps':sorted(advisory),
-            'cross_component_checks':selected['cross_component_checks'],
+            'cross_component_checks':[name for name in selected['cross_component_checks']
+                                      if name not in {entry['name'] for entry in excluded}],
+            'excluded_client_checks':excluded,
             'notes':['Proposed verification only. No check executed or passed.',
                      'Every selected gate must pass on this Builder revision. Lead writes and reviews isolated test launcher and HTTP scenarios; delegate only complex implementation-dependent fixtures.',
                      'Review scenario adequacy, including negative paths. Specialist audits/performance checks are separate, never implicitly passed.',

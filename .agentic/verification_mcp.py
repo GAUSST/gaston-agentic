@@ -84,8 +84,8 @@ TOOLS = [
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real recorded backend/API/web/mobile checks against the task risk-based plan; expose missing checks and any untested cross-component paths.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-    {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files, discovered project test gates, and cross-component impacts. Reports missing coverage; does not run or pass tests.',
-     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
+    {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files and client impacts. Optional unaffected_clients records exact client project paths and factual Lead-inspected endpoint, consumer and shared-contract rationale only for genuinely unrelated clients. Never exclude a client just because its SDK is absent or its files are unchanged. Direct and explicit checks remain mandatory. Omit to reuse current review; empty object clears it. Reports missing coverage; does not run or pass tests.',
+     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'unaffected_clients':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact workspace-relative client project path -> concrete findings demonstrating no affected interface, shared auth, data or runtime behavior.'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'task_metrics','description':'Read actual worker duration, CLI-reported Codex token usage if exposed, and recorded verification evidence. Missing usage remains unknown.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'delegation_status','description':'Read task status as a diagnostic snapshot. Prefer wait_for_builder for waiting rather than repetitive model-driven polling.',
@@ -1822,7 +1822,7 @@ def get_task_metrics(task_id):
     return response('ready',**task_runtime.task_metrics(folder))
 
 
-def task_verification_plan(task_id):
+def task_verification_plan(task_id, unaffected_clients=None):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
@@ -1830,7 +1830,38 @@ def task_verification_plan(task_id):
     task=eng.load_json(folder/'task.json')
     build=_sync_lead_build(folder)
     if not build:return response('blocked',reason='No implementation file changes to plan from')
-    result=verification_brief.produce(ROOT,task,build,eng.load_config(),review_only_documents=acceptance_audit.declared_review_documents(folder))
+    cfg=eng.load_config()
+    def produce(clients):
+        return verification_brief.produce(ROOT,task,build,cfg,
+                review_only_documents=acceptance_audit.declared_review_documents(folder),
+                unaffected_clients=clients)
+    if unaffected_clients is None:
+        result=produce(acceptance_audit.current_unaffected_clients(folder,cfg))
+    else:
+        if (not isinstance(unaffected_clients,dict) or len(unaffected_clients)>32
+                or any(not isinstance(k,str) or not isinstance(v,str) or not v.strip()
+                       or len(v)>4000 for k,v in unaffected_clients.items())):
+            return response('blocked',reason='Provide exact client project paths with inspected impact findings')
+        try:
+            import verification_coordination as coordination
+            with orch.mutation_guard(ROOT):
+                _,task,_=orch._idle_task(ROOT,task_id)
+                if orch.active_builders(ROOT) or coordination.active(ROOT):
+                    raise ValueError('Complete active implementation or verification before recording impact review')
+                build=_sync_lead_build(folder)
+                if build.get('status')!='done' or build.get('questions') or build.get('scope_review_required'):
+                    raise ValueError('Complete and reconcile implementation before recording impact review')
+                signature=acceptance_audit.client_impact_signature(folder,cfg) if unaffected_clients else None
+                if unaffected_clients and not signature:
+                    raise ValueError('Cannot bind client impact review to current workspace and task revision')
+                result=produce(unaffected_clients)
+                eligible={entry['project'] for entry in result.get('excluded_client_checks',[])}
+                if set(unaffected_clients)!=eligible:
+                    raise ValueError('Only inferred, untouched client gates may be excluded; direct, explicit and custom checks remain required')
+                if signature and acceptance_audit.client_impact_signature(folder,cfg)!=signature:
+                    raise ValueError('Workspace changed during impact review; inspect the current revision')
+                orch.put(folder/'client-impact-review.json',{'clients':unaffected_clients,'signature':signature,'recorded_at':time.time()})
+        except (OSError,ValueError,RuntimeError) as exc:return response('blocked',reason=str(exc))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',result)
     return response(result['status'],**{k:v for k,v in result.items() if k!='status'})
 
@@ -2089,7 +2120,8 @@ def task_acceptance_report(task_id):
     try:cfg=eng.load_config()
     except SystemExit:
         return response('blocked',reason='Workspace configuration unavailable; cannot infer cross-component coverage')
-    plan=verification_brief.produce(ROOT,task,build,cfg,review_only_documents=acceptance_audit.declared_review_documents(folder))
+    plan=verification_brief.produce(ROOT,task,build,cfg,review_only_documents=acceptance_audit.declared_review_documents(folder),
+                                    unaffected_clients=acceptance_audit.current_unaffected_clients(folder,cfg))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',plan)
     results=acceptance_audit.current(folder)
     summary=acceptance_audit.summarize(plan,results)
@@ -2585,7 +2617,7 @@ CALLS={
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
-       'task_verification_plan':lambda args:task_verification_plan(args.get('task_id')),
+       'task_verification_plan':lambda args:task_verification_plan(args.get('task_id'),args.get('unaffected_clients')),
        'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
        'task_metrics':lambda args:get_task_metrics(args.get('task_id')),
        'delegate_to_builder':lambda args:_orchestrate('delegate',args),
