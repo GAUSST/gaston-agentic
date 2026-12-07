@@ -69,6 +69,41 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
     def finish(self,notes=None,gaps=None):
         return vm.finalize_delegated_task(self.folder.name,reviewed=True,review_notes='Reviewed implementation and current assertions',documentation_reviews=notes,documentation_gaps=gaps)
 
+    def test_unaffected_mobile_review_is_specific_and_expires_on_workspace_or_task_change(self):
+        mobile=self.root/'mobile';mobile.mkdir()
+        (mobile/'pubspec.yaml').write_text('name: mobile\ndependencies:\n  flutter:\n    sdk: flutter\n',encoding='utf-8')
+        path='backend/src/main/java/example/PermissionsController.java'
+        (self.root/path).write_text('class PermissionsController {}')
+        write_json(self.folder/'task.json',{'goal':'Dashboard permissions','work_plan_id':'plan-permissions','write_scope':[path]})
+        write_json(self.folder/'build.json',{'status':'done','changed_files':[path]})
+        findings={'mobile':'Inspected mobile API consumer and server routes: dashboard-only permission; no shared auth or response contract change.'}
+        with patch('workspace_git.fingerprint',return_value='workspace-one') as fingerprint:
+            before=vm.task_verification_plan(self.folder.name)
+            self.assertIn('flutter_tests',[c['name'] for c in before['selected_checks']])
+            after=vm.task_verification_plan(self.folder.name,findings)
+            self.assertNotEqual(after['status'],'blocked',after)
+            self.assertNotIn('flutter_tests',[c['name'] for c in after['selected_checks']])
+            self.assertEqual(after['excluded_client_checks'][0]['project'],'mobile')
+            self.assertIn('api_integration',after['managed_api_gates'])
+            self.assertIn('backend_verify',after['full_backend_gates'])
+            report=vm.task_acceptance_report(self.folder.name)['acceptance']
+            self.assertEqual(report['excluded_client_checks'],after['excluded_client_checks'])
+            self.assertNotIn('flutter_tests',report['planned_gates'])
+            self.assertNotEqual(report['status'],'pass')
+            fingerprint.return_value='workspace-two'
+            self.assertIn('flutter_tests',[c['name'] for c in vm.task_verification_plan(self.folder.name)['selected_checks']])
+            fingerprint.return_value='workspace-one'
+            (self.root/path).write_text('class PermissionsController { int changed; }')
+            self.assertIn('flutter_tests',[c['name'] for c in vm.task_verification_plan(self.folder.name)['selected_checks']])
+            write_json(self.folder/'task.json',{'goal':'Dashboard permissions','verification_areas':['mobile']})
+            self.assertEqual(vm.task_verification_plan(self.folder.name,findings)['status'],'blocked')
+            write_json(self.folder/'task.json',{'goal':'Dashboard permissions','required_checks':['flutter_tests']})
+            self.assertEqual(vm.task_verification_plan(self.folder.name,findings)['status'],'blocked')
+            write_json(self.folder/'task.json',{'goal':'Dashboard and mobile change'})
+            dart=mobile/'lib/main.dart';dart.parent.mkdir();dart.write_text('void main() {}')
+            write_json(self.folder/'build.json',{'status':'done','changed_files':[path,'mobile/lib/main.dart']})
+            self.assertEqual(vm.task_verification_plan(self.folder.name,findings)['status'],'blocked')
+
     def test_checkpoint_reuses_accepted_source_review_only_for_identical_content(self):
         import code_quality
         source_task={'goal':'Identity slice','code_review_policy':38,'work_plan_id':'plan-identity'}

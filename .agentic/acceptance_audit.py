@@ -115,6 +115,31 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
     return sha.hexdigest()
 
 
+def client_impact_signature(folder: Path, cfg: dict) -> dict | None:
+    """Bind a semantic non-impact review to the inspected workspace and task revision."""
+    import workspace_checks, workspace_git
+    root=folder.parent.parent.parent.resolve()
+    try:
+        current,_=workspace_checks.refresh(root,cfg)
+        revision=revision_fingerprint(folder)
+        workspace=workspace_git.fingerprint(root,current.get('project'))
+    except (OSError,ValueError,RuntimeError,TypeError):
+        return None
+    if not revision or not workspace:return None
+    return {'revision':revision,'workspace':workspace}
+
+
+def current_unaffected_clients(folder: Path, cfg: dict) -> dict:
+    from task_runtime import read_record
+    path=folder/'client-impact-review.json'
+    if path.is_symlink():return {}
+    record=read_record(path)
+    clients=record.get('clients')
+    if not isinstance(clients,dict) or not clients:return {}
+    signature=client_impact_signature(folder,cfg)
+    return clients if signature and signature==record.get('signature') else {}
+
+
 def record(folder: Path, kind: str, outcome: dict, *, parameters: dict | None=None, reused_from: dict | None=None) -> dict:
     if kind not in GATE_TYPES:raise ValueError('Unsupported acceptance type')
     if not isinstance(outcome,dict) or outcome.get('status') not in ('pass','fail','blocked'):
@@ -212,6 +237,7 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             'planned_gates':sorted(planned),'observed_gates':latest,
             'unverified_planned_gates':unexecuted,'missing_configured_gates':gaps,
             'failed_gates':failed,'blocked_gates':blocked,'advisory_unconfigured_gates':plan.get('advisory_gaps',[]),'full_backend_gates':plan.get('full_backend_gates',[]),
+            'excluded_client_checks':plan.get('excluded_client_checks',[]),
             'note':'Only real runner records count as passing checks. Other project components are not implicitly tested.'}
 
 

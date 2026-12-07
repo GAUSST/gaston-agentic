@@ -19,6 +19,7 @@ PROJECT_INSTRUCTION_GUIDANCE = (
 
 
 LEAD_TOOL_GUIDANCE = (
+    'Discovery is not development scope. For cross-client API or permission changes, inspect actual endpoint consumers and shared contracts. Use task_verification_plan unaffected_clients to record exact untouched client projects and concrete non-impact findings when a ripple gate is irrelevant. Do not install an unrelated SDK, waive a genuinely affected client, or declare an unrun check passed. Reassess after a revision or workspace change. '
     'Match tools to the actual task and application type. For a website, including a static HTML site, '
     'use Playwright on the actual application, not Maestro, an Android emulator or a synthetic counter as acceptance. '
     'If visible browser tests are required, request visible=true with inspect_web_application and run_project_web_tests; '
