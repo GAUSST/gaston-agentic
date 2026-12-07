@@ -71,7 +71,7 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
 
     def test_unaffected_mobile_review_is_specific_and_expires_on_workspace_or_task_change(self):
         mobile=self.root/'mobile';mobile.mkdir()
-        (mobile/'pubspec.yaml').write_text('name: mobile\\n')
+        (mobile/'pubspec.yaml').write_text('name: mobile\ndependencies:\n  flutter:\n    sdk: flutter\n',encoding='utf-8')
         path='backend/src/main/java/example/PermissionsController.java'
         (self.root/path).write_text('class PermissionsController {}')
         write_json(self.folder/'task.json',{'goal':'Dashboard permissions','work_plan_id':'plan-permissions','write_scope':[path]})
