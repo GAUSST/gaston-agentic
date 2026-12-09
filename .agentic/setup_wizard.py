@@ -1431,10 +1431,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 print(f"      Private developer credentials: {db['credentials_file']}")
                 print(tr(lang,'      Configure your application locally; automated tests remain isolated.',
                               '      Configurez votre application localement ; les tests restent isolés.'))
-        if interactive and yesno(tr(lang,'Show optional MySQL Workbench installation information?',
-                                        'Afficher les informations d’installation de MySQL Workbench ?'),
-                                 default=False,interactive=True,lang=lang):
-            print('      https://dev.mysql.com/downloads/workbench/')
+        gui=host_setup.offer_workbench(interactive=interactive,ask=yesno,lang=lang)
+        mark(tr(lang,'MySQL Workbench (optional desktop GUI)','MySQL Workbench (interface graphique facultative)'),
+             gui=='ready',gui,optional=True)
 
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
     mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)

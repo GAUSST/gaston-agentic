@@ -154,6 +154,35 @@ class NativePlatformTests(unittest.TestCase):
                     workspace_git.initialize_local_repository(root,redirected)
             self.assertFalse((redirected/'.git').exists())
 
+    def test_claude_attribution_settings_are_session_local_for_both_roles(self):
+        import eng,json
+        for args in (eng.claude_lead_permission_args(),eng.claude_lead_permission_args(interactive=True),
+                     eng.claude_builder_permission_args(),eng.claude_builder_permission_args(planning=True)):
+            self.assertEqual(args.count('--settings'),1)
+            policy=json.loads(args[args.index('--settings')+1])
+            self.assertEqual(policy,{'includeGitInstructions':False,
+                'attribution':{'commit':'','pr':'','sessionUrl':False}})
+            self.assertIn('--permission-mode',args)
+
+    def test_optional_workbench_detection_and_install_consent(self):
+        import host_setup as host
+        command=['apt-get','install','--no-remove','-y','mysql-workbench-community']
+        with patch.object(host,'workbench_ready',return_value=True),patch.object(host,'workbench_plan') as plan,patch.object(host.subprocess,'run') as install:
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kwargs: self.fail('Already installed')), 'ready')
+            plan.assert_not_called();install.assert_not_called()
+        with patch.object(host,'workbench_ready',return_value=False),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[command]),patch.object(host.subprocess,'run') as install:
+            from unittest.mock import Mock
+            ask=Mock(return_value=False)
+            self.assertEqual(host.offer_workbench(interactive=True,ask=ask,lang='fr'),'declined')
+            self.assertFalse(ask.call_args.kwargs['default']);install.assert_not_called()
+            self.assertEqual(host.offer_workbench(interactive=False,ask=ask),'skipped')
+            self.assertEqual(ask.call_count,1)
+        with patch.object(host,'workbench_ready',side_effect=[False,True]),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[command]),patch.object(host,'refresh_tool_path'),patch.object(host.subprocess,'run',return_value=subprocess.CompletedProcess(command,0)) as install:
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kw:True),'ready')
+            install.assert_called_once_with(command,check=False)
+        with patch.object(host,'workbench_ready',return_value=False),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[]):
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kw:self.fail('No install plan')),'manual_install_required')
+
     def test_codex_foreground_capability_keeps_role_and_resume_arguments(self):
         import model_menu
         command=['codex','-c','model_reasoning_effort="high"','resume','saved-session']

@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.3.3
+
+- Suppress native Claude commit/PR attribution and Git instructions in enrolled sessions using documented session-local settings, not edits to global or project settings. Preserve native permissions and author identity; the shared role contract rejects unsolicited provider trailers for either provider.
+- Detect existing MySQL Workbench installations before prompting. Offer consented package installation on supported hosts using existing repositories, verify actual readiness, and keep the optional GUI non-blocking. Remove the information-only prompt; never add MySQL package sources or alter the server configuration.
+- Continue a current, fully answered Builder clarification with the original task and correction count even after partial edits. Preserve unresolved scope, interruption and compilation blockers. Bind clarification answers to the current attempt and make the next action explicit. Do not ask for redundant authorization to continue ordinary authorized implementation.
+
 ## v2.3.2
 
 - Separate inferred client ripple checks from direct and explicit acceptance obligations. Allow the enrolled Lead to record a task-specific, inspected non-impact rationale for an untouched discovered client through the existing verification planning tool. Bind the review to current workspace and task fingerprints; never exclude direct, explicit, custom or always-run gates, or mark unrun tests passed. Show excluded checks and reasons in the acceptance report. Preserve conservative defaults and all backend/live authorization requirements.

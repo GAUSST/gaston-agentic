@@ -14,11 +14,13 @@ PROJECT_INSTRUCTION_GUIDANCE = (
     'provided through the native provider. Additional instruction documents are optional; their absence is not a blocker. '
     'Do not search for, request or create missing instruction documents merely for Gaston setup. '
     'This supersedes earlier Gaston guidance that asked for project instruction files. '
-    'Preserve existing developer-owned documents and ask only about actual missing project requirements.'
+    'Preserve existing developer-owned documents and ask only about actual missing project requirements. '
+    'For explicitly developer-authorized Git writes, use the developer’s commit conventions and existing author identity. Never add unsolicited AI co-author trailers, provider promotion or session links; preserve genuine requested attribution. Do not rewrite existing commits.'
 )
 
 
 LEAD_TOOL_GUIDANCE = (
+    'Do not ask the developer to reconfirm ordinary implementation already authorized. For a real Builder clarification, inspect and answer it with resolve_builder_questions, then resume_builder if unfinished. Clarification is not a failed correction. '
     'Discovery is not development scope. For cross-client API or permission changes, inspect actual endpoint consumers and shared contracts. Use task_verification_plan unaffected_clients to record exact untouched client projects and concrete non-impact findings when a ripple gate is irrelevant. Do not install an unrelated SDK, waive a genuinely affected client, or declare an unrun check passed. Reassess after a revision or workspace change. '
     'Match tools to the actual task and application type. For a website, including a static HTML site, '
     'use Playwright on the actual application, not Maestro, an Android emulator or a synthetic counter as acceptance. '
