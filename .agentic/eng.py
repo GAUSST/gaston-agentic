@@ -1505,7 +1505,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
 def review_prompt(task: dict, rundir: Path, verify: dict) -> str:
     return (
       'You are a skeptical independent staff-level reviewer. NEVER edit files. '
-      'Inspect the labeled per-repository Git diffs, changed source code, tests and relevant project requirements. For kind=policy or verification, also independently inspect the current runtime configuration and enabled custom policies; the shared workspace may not be a Git repository. '
+      'Inspect labeled Git diffs or filesystem hash-change manifests with current source, tests and relevant project requirements. Filesystem evidence does not retain original source bytes; do not claim a historical diff was inspected.  For kind=policy or verification, also independently inspect the current runtime configuration and enabled custom policies; the shared workspace may not be a Git repository. '
       'Do NOT trust implementer summary. Validate each acceptance criterion and flag unsupported claims. Assess architectural coherence, responsibility boundaries, coupling, data ownership, integration contracts, migration/compatibility and failure modes, not just local correctness or cosmetic readability. Challenge shortcuts that create long-term debt and abstractions without demonstrated value; request concrete design fixes. '
       'Review business invariants (amounts/precision, currency, idempotency, ledger invariants, concurrency), '
       'authz, API contracts, data migrations, privacy, failure handling, maintenance and performance regressions. '
@@ -2305,6 +2305,11 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         role='builder' if prefs.get('builder')==agent else 'reviewer'
     if role not in ('builder','reviewer') or prefs.get(role)!=agent:
         fail(f'{agent}/{role} is not an enrolled role in this project')
+    try:
+        cfg=refresh_workspace_checks(cfg,persist=True)
+        workspace_git.prepare_tracking(ROOT,cfg.get('project'))
+    except (OSError,ValueError,RuntimeError) as exc:
+        fail('Workspace change tracking: '+str(exc))
     ensure_local_context()
     # Refresh version-pinned project hooks before any provider process starts,
     # including the first Codex bootstrap session after an engine update.

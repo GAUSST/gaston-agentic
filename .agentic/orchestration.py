@@ -898,7 +898,9 @@ def _lead_rollback_evidence(root,folder,task,build):
     if isinstance(snapshot,dict) and snapshot.get('scope')==current['scope']:
         if current!=snapshot:
             raise ValueError('Lead scope differs from its original Git baseline; preserve remaining changes')
-        proof='scoped_git_baseline'
+        proof='scoped_filesystem_baseline' if 'filesystem' in current else 'scoped_git_baseline'
+    elif 'filesystem' in current:
+        raise ValueError('Original scoped filesystem snapshot required to prove rollback; preserve task history')
     elif isinstance(baseline.get('files'),dict):
         # Releases before complete snapshots stored only dirty-file hashes.
         # Never infer that a staged-only change or an unknown prior index is safe.
