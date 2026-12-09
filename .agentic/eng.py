@@ -730,10 +730,17 @@ def claude_development_permission_mode() -> str:
     return 'acceptEdits'
 
 
+def claude_commit_convention_args() -> list[str]:
+    """Session-local provider attribution policy; never modify user/project settings."""
+    return ['--settings', json.dumps({'includeGitInstructions':False,
+            'attribution':{'commit':'','pr':'','sessionUrl':False}},separators=(',',':'))]
+
+
 def claude_lead_permission_args(*, interactive=False) -> list[str]:
     """Normal Lead work can edit automatically; structured review stays distinct."""
     mode=claude_development_permission_mode() if interactive else 'default'
-    return ['--permission-mode', mode, '--allowedTools', *lead_safe_mcp_permission_rules()]
+    return ['--permission-mode', mode, '--allowedTools', *lead_safe_mcp_permission_rules(),
+            *claude_commit_convention_args()]
 
 
 def claude_prompt_refresh_args() -> list[str]:
@@ -801,7 +808,8 @@ def claude_builder_mcp_args():
 
 def claude_builder_permission_args(*, planning: bool = False) -> list[str]:
     """Retain native tools and connector permissions. Planning stays read-only."""
-    args=['--permission-mode', 'plan' if planning else claude_development_permission_mode(), '--disallowedTools', 'mcp__gaston_verify__*']
+    args=['--permission-mode', 'plan' if planning else claude_development_permission_mode(), '--disallowedTools', 'mcp__gaston_verify__*',
+          *claude_commit_convention_args()]
     if serena_tools.executable(ROOT):args += ['--allowedTools', *('mcp__gaston_serena__'+name for name in sorted(serena_tools.SEMANTIC_TOOLS))]
     return args
 
@@ -1487,7 +1495,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
       'Report only actual changed files and remaining implementation risks. '
-      'For ambiguous or high-risk requirements, return blocked and questions; do not guess. '
+      'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'Reply only with JSON conforming to the provided schema.\n\nTASK:\n'
       + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2)
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')

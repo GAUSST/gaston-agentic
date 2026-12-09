@@ -167,6 +167,20 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.call('complete_lead_implementation',task_id=tid,summary='Fixed branch directly')['status'],'ready');self.assertEqual(orch.read_record(f/'build.json')['implementation_owner'],'lead')
         self.assertEqual(self.launch.call_count,4)
 
+    def test_answered_clarification_continues_partial_work_without_correction(self):
+        tid=self.delegate()['task_id'];f=self.finish_worker(tid)
+        questions=['Confirm dashboard-only access?']
+        orch.put(f/'state.json',{'stage':'needs_lead_decision','questions':questions,'clarification_only':False})
+        orch.put(f/'build.json',{'status':'blocked','changed_files':[self.source],'questions':questions})
+        self.assertEqual(self.call('resume_builder',task_id=tid)['status'],'blocked')
+        result=self.call('resolve_builder_questions',task_id=tid,answers={questions[0]:'Yes, dashboard endpoint only'})
+        self.assertEqual(result['next_action'],'resume_builder',result)
+        result=self.call('resume_builder',task_id=tid)
+        self.assertEqual(result['status'],'queued',result)
+        self.assertEqual(result['correction_round'],0,result)
+        self.assertEqual(orch.read_record(f/'revision-request.json')['continuation'],'clarification')
+        self.assertEqual(self.launch.call_count,2)
+
     def test_quota_is_not_correction(self):
         tid=self.delegate()['task_id'];f=self.finish_worker(tid,stage='blocked',blocker='provider_quota')
         resume=self.call('request_builder_revision',task_id=tid,feedback='Resume partial work');self.assertEqual(resume['correction_round'],0,resume)

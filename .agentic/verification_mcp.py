@@ -154,7 +154,7 @@ _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['s
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
 _schema('runtime_recovery_status','Inspect native recovery and durable toolkit repair incidents. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
-_schema('resume_builder','Resume an existing interrupted Builder task with original specification, revision and correction count. Manual resume only by developer request; scheduled callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
+_schema('resume_builder','Resume an interrupted Builder task with original specification and correction count, or continue current fully answered Builder clarifications within the already authorized task. Interrupted manual resume requires developer request; scheduled quota callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
 _schema('quota_recovery_decision','ONLY after asking developer whether to schedule one-time recovery for the current quota interruption. Record explicit yes/no; if approved provide verified future timezone-aware ISO retry timestamp. On approval schedules exactly one local deterministic Builder-only wakeup; no provider-native cron or Lead fork.',{'task_id':_str,'approved':{'type':'boolean'},'user_request':_str,'retry_at':_str},['task_id','approved','user_request'])
 _schema('record_quota_recovery_job','Legacy record lookup only; new recoveries are scheduled directly by quota_recovery_decision. Never create a provider-native job.',{'task_id':_str,'recovery_token':_str,'job_id':_str},['task_id','recovery_token','job_id'])
 _schema('declare_review_only_documents','Before verification, declare exact scoped docs/*.md or .rst prose paths inspected as not read by application/build/tests or requirements. Only these paths may retain backend/source review evidence after an editorial change. Other docs and all API checks remain strict.',{'task_id':_str,'paths':_strings,'reason':_str},['task_id','paths','reason'])
@@ -1253,8 +1253,13 @@ def _resume_builder(args):
     if not folder:
         return response('blocked', reason='Unknown task')
     state = orch.read_record(folder/'state.json')
+    if state.get('stage')=='needs_lead_decision':
+        if 'recovery_token' in args or not orch.answered_builder_clarification(folder,state):
+            return response('blocked',reason='Resolve current Builder questions with factual answers and reconcile any real blockers before continuing',
+                            next_action='resolve_builder_questions')
+        return request_builder_revision(folder.name,'Continue the original authorized implementation using the recorded Lead clarification answers. Complete it without a redundant confirmation.',_clarification=True)
     if state.get('stage') != 'blocked' or not state.get('resumable') or state.get('blocker') not in ('provider_quota','worker_interrupted','worker_start_failed','session_start_blocked'):
-        return response('blocked', reason='Only a recorded interrupted/resumable task can resume')
+        return response('blocked', reason='Only a recorded interrupted/resumable task or current answered clarification can resume')
     if orch.active_builders(ROOT) or orch.read_record(folder/'takeover.json'):
         return response('blocked', reason='A Builder is active or Lead owns the repair')
     import recovery_consent
@@ -1388,7 +1393,7 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
                     toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step='Perform independent ready Lead inspections and disjoint test setup now; call wait_for_builder with this task ID exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice.',work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None)
 
 
-def request_builder_revision(task_id, feedback, specification_files=None, risk='normal', *, failure_kind=None, root_cause=None, reproduction=None):
+def request_builder_revision(task_id, feedback, specification_files=None, risk='normal', *, failure_kind=None, root_cause=None, reproduction=None, _clarification=False):
     """Only the enrolled Lead can request another local editing pass."""
     if not _authorized_delegate():
         return response('blocked',reason='Only enrolled Lead may request Builder corrections')
@@ -1431,10 +1436,13 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
     except ValueError as exc:return response('blocked',reason=str(exc))
     import eng
     number=int(previous.get('number',0))+1
-    correction=orch.correction_round(previous,state)
+    if _clarification and not orch.answered_builder_clarification(folder,state):
+        return response('blocked',reason='Current clarification is no longer valid')
+    correction=int(previous.get('correction_round',0)) if _clarification else orch.correction_round(previous,state)
     # Correction count is a signal for the Lead, not a forced ownership switch.
     # The Lead may choose takeover at any point after inspecting actual results.
     revision={'number':number,'feedback':feedback.strip(),'requested_at':time.time(),'correction_round':correction}
+    if _clarification:revision['continuation']='clarification'
     if failure_kind:revision.update(failure_kind=failure_kind,root_cause=root_cause,reproduction=reproduction)
 
     try:
