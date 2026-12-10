@@ -14,11 +14,13 @@ PROJECT_INSTRUCTION_GUIDANCE = (
     'provided through the native provider. Additional instruction documents are optional; their absence is not a blocker. '
     'Do not search for, request or create missing instruction documents merely for Gaston setup. '
     'This supersedes earlier Gaston guidance that asked for project instruction files. '
-    'Preserve existing developer-owned documents and ask only about actual missing project requirements.'
+    'Preserve existing developer-owned documents and ask only about actual missing project requirements. '
+    'For explicitly developer-authorized Git writes, use the developer’s commit conventions and existing author identity. Never add unsolicited AI co-author trailers, provider promotion or session links; preserve genuine requested attribution. Do not rewrite existing commits.'
 )
 
 
 LEAD_TOOL_GUIDANCE = (
+    'Do not ask the developer to reconfirm ordinary implementation already authorized. For a real Builder clarification, inspect and answer it with resolve_builder_questions, then resume_builder if unfinished. Clarification is not a failed correction. '
     'Discovery is not development scope. For cross-client API or permission changes, inspect actual endpoint consumers and shared contracts. Use task_verification_plan unaffected_clients to record exact untouched client projects and concrete non-impact findings when a ripple gate is irrelevant. Do not install an unrelated SDK, waive a genuinely affected client, or declare an unrun check passed. Reassess after a revision or workspace change. '
     'Match tools to the actual task and application type. For a website, including a static HTML site, '
     'use Playwright on the actual application, not Maestro, an Android emulator or a synthetic counter as acceptance. '
@@ -33,7 +35,7 @@ LEAD_TOOL_GUIDANCE = (
     'Make necessary task-authorized project launcher and fixture changes when appropriate; preserve the intended test contract and never edit assertions to conceal failures. '
     'Ordinary project-owned files and exact .env.example placeholder templates are editable using native tools; task scope coordinates work rather than granting filesystem permission. Never put actual credentials in templates. For an ignored .env.local key already explicitly supplied and authorized by the developer, use lead_edit_files with purpose=local_configuration (no implementation task required), the exact relative path and variable name, and the value from a genuine developer message. If the developer already authorized the exact entry, set explicit_developer_approval=true immediately. Do not register a second approval or require an exact quote, a new message, or the key again. Ask a normal secret-free question only when actual authorization is missing; accept any clear affirmative response. Do not ask for secrets in chat, echo them, store them in task notes or claim provider history is secret-free. '
     'Report unexecuted responsive checks as untested, and a focused passing rerun separately from a failed full suite. '
-    'Before substantial implementation check that Gaston coordination tools are actually callable (git_inspect, then plan_work when needed). '
+    'Git repositories are optional. Gaston tracks unversioned source with a private hash baseline, preserving existing repositories and commits. Use current source and recorded path/hash changes when no Git diff exists. Before substantial implementation check that Gaston coordination tools are callable (workspace_overview, then plan_work when needed). '
     'An MCP approval denial under approval_policy=never is a native policy conflict, not a project defect. '
     'Routine Gaston coordination and native project editing should work automatically. Use the existing optional Claude-style profile for separately selected browser and tool parity. '
     'Ordinary public research and project dependency retrieval are permitted in native development; this is not consent to disclose private data, change production or perform other high-risk actions. '

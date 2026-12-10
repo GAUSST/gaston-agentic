@@ -392,6 +392,78 @@ def mysql_smoke(prefix, *, poll_seconds=120):
 
 
 PGADMIN_URL = 'https://www.pgadmin.org/download/'
+WORKBENCH_PACKAGES = ('mysql-workbench-community','mysql-workbench')
+
+
+def workbench_ready():
+    system=platform.system()
+    if system=='Darwin':
+        return any((base/'MySQLWorkbench.app').is_dir() for base in (Path('/Applications'),Path.home()/'Applications'))
+    if system=='Windows':
+        for var in ('ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'):
+            if os.environ.get(var):
+                base=Path(os.environ[var])
+                for pattern in ('MySQL/MySQL Workbench*/MySQLWorkbench.exe','Programs/MySQL/MySQL Workbench*/MySQLWorkbench.exe','Programs/MySQL Workbench*/MySQLWorkbench.exe'):
+                    if any(base.glob(pattern)):return True
+        if shutil.which('winget'):
+            result=run(['winget','list','--id','Oracle.MySQLWorkbench','--exact','--source','winget','--disable-interactivity'],timeout=15)
+            return bool(result and result.returncode==0 and 'Oracle.MySQLWorkbench' in (result.stdout or ''))
+        return False
+    if shutil.which('mysql-workbench'):return True
+    if shutil.which('dpkg-query'):
+        for package in WORKBENCH_PACKAGES:
+            result=run(['dpkg-query','-W','-f=${Status}',package],timeout=5)
+            if result and result.returncode==0 and (result.stdout or '').strip()=='install ok installed':return True
+    if shutil.which('rpm'):
+        result=run(['rpm','-q','mysql-workbench-community'],timeout=5)
+        if result and result.returncode==0:return True
+    if shutil.which('snap'):
+        result=run(['snap','list','mysql-workbench-community'],timeout=5)
+        if result and result.returncode==0:return True
+    return False
+
+
+def workbench_plan():
+    pm=manager()
+    if pm=='brew':
+        if hasattr(os,'geteuid') and os.geteuid()==0:return []
+        return [['brew','install','--cask','mysqlworkbench']]
+    if pm=='winget':
+        return [['winget','install','--source','winget','--exact','--id','Oracle.MySQLWorkbench']]
+    if pm not in ('apt','dnf') or is_wsl():return []
+    prefix=[] if hasattr(os,'geteuid') and os.geteuid()==0 else ['sudo']
+    if prefix and not shutil.which('sudo'):return []
+    # Use existing configured repositories only. Adding Oracle's repository
+    # may change the host's MySQL server package choices, so never do it here.
+    if pm=='apt':
+        for package in WORKBENCH_PACKAGES:
+            candidate=run(['apt-cache','policy',package],timeout=5)
+            if candidate and candidate.returncode==0 and re.search(r'^\s*Candidate:\s+(?!\(none\))\S+',candidate.stdout or '',re.M):
+                return [prefix+['apt-get','install','--no-remove','-y',package]]
+    elif pm=='dnf':
+        candidate=run(['dnf','-q','list','--available','mysql-workbench-community'],timeout=15)
+        if candidate and candidate.returncode==0:
+            return [prefix+['dnf','install','-y','mysql-workbench-community']]
+    return []
+
+
+def offer_workbench(*,interactive,ask,lang='en'):
+    """Optional GUI: detect first; execute only a consented package plan."""
+    if workbench_ready():return 'ready'
+    if not interactive or not sys.stdin.isatty():return 'skipped'
+    commands=workbench_plan()
+    if not commands:
+        return 'manual_install_required'
+    for command in commands:print('      '+shlex.join(command))
+    if not ask('Installer MySQL Workbench (facultatif) ?' if lang=='fr' else 'Install MySQL Workbench (optional)?',default=False,interactive=True,lang=lang):
+        return 'declined'
+    for command in commands:
+        try:
+            if subprocess.run(command,check=False).returncode:return 'failed'
+        except OSError:return 'failed'
+    refresh_tool_path()
+    return 'ready' if workbench_ready() else 'unverified'
+
 
 
 def refresh_windows_path():

@@ -850,16 +850,39 @@ def resolve_questions(root,tid,answers,implementation_complete=False,completion_
     if type(implementation_complete) is not bool:raise ValueError('implementation_complete must be boolean')
     if implementation_complete and (not isinstance(completion_evidence,str) or not completion_evidence.strip()):raise ValueError('Describe independently inspected, already-complete implementation; never waive unfinished work')
     # A clarification may be answered without pretending unfinished work is done.
-    put(folder/'clarifications.json',{'questions':questions,'answers':answers,'implementation_complete':implementation_complete,'completion_evidence':completion_evidence,'prior_status':build.get('status'),'recorded_at':time.time()})
+    put(folder/'clarifications.json',{'questions':questions,'answers':answers,'implementation_complete':implementation_complete,'completion_evidence':completion_evidence,'prior_status':build.get('status'),'attempt':read_record(folder/'worker.json').get('attempt'),'recorded_at':time.time()})
     # Do not erase interrupted work, scope or compilation findings. Revision must use recorded answers.
     import builder_compile
     compile_blockers=builder_compile.blocking_receipts(build.get('compile_preflight',[]))
     hard_block=build.get('interrupted') or build.get('out_of_scope_reported') or build.get('scope_review_required') or bool(compile_blockers)
     if hard_block or not build.get('changed_files') or (build.get('status')!='done' and not implementation_complete):
-        return {'status':'ready','task_id':tid,'requires_revision':True,'note':'Answers recorded; unfinished or blocked implementation must be corrected, not accepted.'}
+        return {'status':'ready','task_id':tid,'requires_revision':True,
+                'next_action':'request_builder_revision' if hard_block else 'resume_builder',
+                'note':'Answers recorded. Resolve actual blockers or continue the unfinished authorized task; no acceptance inferred.'}
     build.update(status='done',questions=[]);put(folder/'build.json',build)
     put(folder/'state.json',{**state,'stage':'awaiting_lead_review','questions':[],'clarification_only':False})
     return {'status':'ready','task_id':tid,'requires_revision':False,'note':'Questions resolved; independent review and tests still required.'}
+
+
+def answered_builder_clarification(folder, state):
+    """Only current, fully answered intent questions may continue without a correction."""
+    if state.get('stage')!='needs_lead_decision':return False
+    build=read_record(folder/'build.json')
+    questions=build.get('questions') or []
+    if (not questions or build.get('interrupted') or build.get('scope_review_required')
+            or build.get('out_of_scope_reported')):return False
+    import builder_compile
+    if builder_compile.blocking_receipts(build.get('compile_preflight',[])):return False
+    record=read_record(folder/'clarifications.json')
+    answers=record.get('answers')
+    attempt=read_record(folder/'worker.json').get('attempt')
+    finished=read_record(folder/'worker-finished.json').get('finished_at')
+    return (record.get('questions')==questions and isinstance(answers,dict)
+            and set(answers)==set(questions) and all(isinstance(a,str) and a.strip() for a in answers.values())
+            and isinstance(attempt,str) and record.get('attempt')==attempt
+            and isinstance(finished,(int,float))
+            and isinstance(record.get('recorded_at'),(int,float))
+            and record['recorded_at']>=finished)
 
 
 def _lead_rollback_evidence(root,folder,task,build):
@@ -875,7 +898,9 @@ def _lead_rollback_evidence(root,folder,task,build):
     if isinstance(snapshot,dict) and snapshot.get('scope')==current['scope']:
         if current!=snapshot:
             raise ValueError('Lead scope differs from its original Git baseline; preserve remaining changes')
-        proof='scoped_git_baseline'
+        proof='scoped_filesystem_baseline' if 'filesystem' in current else 'scoped_git_baseline'
+    elif 'filesystem' in current:
+        raise ValueError('Original scoped filesystem snapshot required to prove rollback; preserve task history')
     elif isinstance(baseline.get('files'),dict):
         # Releases before complete snapshots stored only dirty-file hashes.
         # Never infer that a staged-only change or an unknown prior index is safe.

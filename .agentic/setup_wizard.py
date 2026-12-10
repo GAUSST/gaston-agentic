@@ -1142,9 +1142,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     ui.note(tr(lang, 'Host: ', 'Système : ')+host_setup.host_description(),indent=4)
     if host_setup.is_wsl() and str(root).startswith('/mnt/'):
         ui.note(tr(lang, 'WSL: prefer a workspace under your Linux home directory for private credentials and POSIX locks.', 'WSL : préférez un espace de travail dans votre dossier personnel Linux pour les identifiants et verrous POSIX.'),indent=4)
-    if not ok_bin('git'):
-        host_setup.install(['git'],interactive=interactive,ask=yesno,lang=lang)
-    mark('Git installed', ok_bin('git'), 'Install Git')
+    mark('Git installed', ok_bin('git'), tr(lang,'Optional for filesystem-tracked projects','Facultatif pour les projets suivis par empreintes locales'),optional=True)
     mark('Python >= 3.10',sys.version_info >= (3,10),'Install Python 3.10+')
     candidates=discover_stacks(root)
     pref=current.setdefault('preferences',{})
@@ -1161,8 +1159,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # Include web and nested roots before checking the Git baseline.
     import workspace_checks
     current,_=workspace_checks.refresh(root,current)
-    from workspace_git import baseline_ready
-    repos, missing_roots = prepare_local_git(root,current['project'],interactive=interactive,lang=lang)
+    from workspace_git import tracked_roots,prepare_tracking
+    repos, missing_roots = tracked_roots(root,current['project'])
     if repos:
         print(tr(lang,'    Detected application Git repositories:',
                       '    Dépôts Git applicatifs détectés :'))
@@ -1170,11 +1168,14 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     else:
         print(tr(lang,'    No Git repositories found inside this workspace.',
                       '    Aucun dépôt Git trouvé dans cet espace de travail.'))
-    mark('Selected code roots tracked by Git', bool(repos) and not missing_roots,
-         tr(lang,'Track the selected application directories with Git.','Suivre les dossiers applicatifs sélectionnés avec Git.')
-         + (tr(lang,' Untracked code roots: ',' Dossiers non suivis : ') + ', '.join(missing_roots) if missing_roots else ''))
-    mark('Git baseline commits', baseline_ready(repos),
-         'Create an initial commit inside each application Git repository; required for reliable diff review')
+    try:
+        tracking=prepare_tracking(root,current['project'])
+        mark(tr(lang,'Workspace change tracking','Suivi des modifications du projet'),True,'')
+        if tracking!='git':
+            ui.note(tr(lang,'Private filesystem hash baseline enabled; no Git repository or commit created.',
+                       'Empreintes locales privées activées ; aucun dépôt Git ni commit créé.'),indent=4)
+    except (OSError,ValueError,RuntimeError) as exc:
+        mark(tr(lang,'Workspace change tracking','Suivi des modifications du projet'),False,str(exc))
     for kind, value, filename in [('Java',java,'pom.xml'),('Flutter',flutter,'pubspec.yaml')]:
         if value is not None:
             path=(root/value).resolve()
@@ -1431,10 +1432,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                 print(f"      Private developer credentials: {db['credentials_file']}")
                 print(tr(lang,'      Configure your application locally; automated tests remain isolated.',
                               '      Configurez votre application localement ; les tests restent isolés.'))
-        if interactive and yesno(tr(lang,'Show optional MySQL Workbench installation information?',
-                                        'Afficher les informations d’installation de MySQL Workbench ?'),
-                                 default=False,interactive=True,lang=lang):
-            print('      https://dev.mysql.com/downloads/workbench/')
+        gui=host_setup.offer_workbench(interactive=interactive,ask=yesno,lang=lang)
+        mark(tr(lang,'MySQL Workbench (optional desktop GUI)','MySQL Workbench (interface graphique facultative)'),
+             gui=='ready',gui,optional=True)
 
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
     mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)

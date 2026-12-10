@@ -154,6 +154,87 @@ class NativePlatformTests(unittest.TestCase):
                     workspace_git.initialize_local_repository(root,redirected)
             self.assertFalse((redirected/'.git').exists())
 
+    def test_filesystem_tracking_without_git_and_in_mixed_workspace(self):
+        import workspace_snapshot as snapshot
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            app=root/'prototype';app.mkdir()
+            source=app/'main.dart';source.write_text('old source',encoding='utf-8')
+            secret=app/'.env.local';secret.write_text('private fixture',encoding='utf-8')
+            repo=root/'backend';repo.mkdir()
+            def git(*args):
+                return subprocess.check_output(['git','-C',str(repo),*args],stderr=subprocess.STDOUT)
+            git('init','--template=','.')
+            tracked=repo/'main.txt';tracked.write_text('original',encoding='utf-8')
+            git('add','main.txt')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','initial')
+            head=git('rev-parse','HEAD')
+            project={'discovered_roots':{'java':['backend'],'flutter':['prototype']}}
+            self.assertEqual(workspace_git.prepare_tracking(root,project),'mixed')
+            self.assertFalse((app/'.git').exists())
+            self.assertEqual(git('rev-parse','HEAD'),head)
+            self.assertTrue(workspace_git.clean(root,project))
+            baseline=snapshot.path_for(root).read_bytes()
+            self.assertNotIn(b'private fixture',baseline)
+            self.assertNotIn(b'old source',baseline)
+            self.assertNotIn(b'.env.local',baseline)
+            fingerprint=workspace_git.fingerprint(root,project)
+            scoped=workspace_git.lead_rollback_snapshot(root,['prototype'])
+            source.write_text('new source',encoding='utf-8')
+            (app/'added.dart').write_text('added',encoding='utf-8')
+            tracked.write_text('changed tracked',encoding='utf-8')
+            self.assertEqual(workspace_git.changed_paths(root,project),['backend/main.txt','prototype/added.dart','prototype/main.dart'])
+            self.assertFalse(workspace_git.clean(root,project))
+            self.assertNotEqual(workspace_git.fingerprint(root,project),fingerprint)
+            patch,manifest=workspace_git.review_evidence(root,project)
+            self.assertIn('new source',patch);self.assertIn('changed tracked',patch)
+            self.assertIn('hash-only',manifest)
+            self.assertNotIn('private fixture',patch+manifest)
+            self.assertNotEqual(workspace_git.lead_rollback_snapshot(root,['prototype']),scoped)
+            self.assertEqual(workspace_git.prepare_tracking(root,project),'mixed')
+            self.assertEqual(snapshot.path_for(root).read_bytes(),baseline)
+            source.write_text('old source',encoding='utf-8');(app/'added.dart').unlink()
+            self.assertEqual(workspace_git.lead_rollback_snapshot(root,['prototype']),scoped)
+            source.unlink()
+            self.assertEqual(workspace_git.existing_changes(root,project)['prototype/main.dart'],'deleted')
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();source=root/'index.html';source.write_text('initial',encoding='utf-8')
+            self.assertEqual(workspace_git.prepare_tracking(root),'filesystem')
+            self.assertFalse((root/'.git').exists())
+            self.assertEqual(workspace_git.changed_paths(root),[])
+            source.write_text('edited',encoding='utf-8')
+            self.assertEqual(workspace_git.changed_paths(root),['index.html'])
+            self.assertFalse(workspace_git.clean(root))
+
+    def test_claude_attribution_settings_are_session_local_for_both_roles(self):
+        import eng,json
+        for args in (eng.claude_lead_permission_args(),eng.claude_lead_permission_args(interactive=True),
+                     eng.claude_builder_permission_args(),eng.claude_builder_permission_args(planning=True)):
+            self.assertEqual(args.count('--settings'),1)
+            policy=json.loads(args[args.index('--settings')+1])
+            self.assertEqual(policy,{'includeGitInstructions':False,
+                'attribution':{'commit':'','pr':'','sessionUrl':False}})
+            self.assertIn('--permission-mode',args)
+
+    def test_optional_workbench_detection_and_install_consent(self):
+        import host_setup as host
+        command=['apt-get','install','--no-remove','-y','mysql-workbench-community']
+        with patch.object(host,'workbench_ready',return_value=True),patch.object(host,'workbench_plan') as plan,patch.object(host.subprocess,'run') as install:
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kwargs: self.fail('Already installed')), 'ready')
+            plan.assert_not_called();install.assert_not_called()
+        with patch.object(host,'workbench_ready',return_value=False),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[command]),patch.object(host.subprocess,'run') as install:
+            from unittest.mock import Mock
+            ask=Mock(return_value=False)
+            self.assertEqual(host.offer_workbench(interactive=True,ask=ask,lang='fr'),'declined')
+            self.assertFalse(ask.call_args.kwargs['default']);install.assert_not_called()
+            self.assertEqual(host.offer_workbench(interactive=False,ask=ask),'skipped')
+            self.assertEqual(ask.call_count,1)
+        with patch.object(host,'workbench_ready',side_effect=[False,True]),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[command]),patch.object(host,'refresh_tool_path'),patch.object(host.subprocess,'run',return_value=subprocess.CompletedProcess(command,0)) as install:
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kw:True),'ready')
+            install.assert_called_once_with(command,check=False)
+        with patch.object(host,'workbench_ready',return_value=False),patch.object(host.sys.stdin,'isatty',return_value=True),patch.object(host,'workbench_plan',return_value=[]):
+            self.assertEqual(host.offer_workbench(interactive=True,ask=lambda *a,**kw:self.fail('No install plan')),'manual_install_required')
+
     def test_codex_foreground_capability_keeps_role_and_resume_arguments(self):
         import model_menu
         command=['codex','-c','model_reasoning_effort="high"','resume','saved-session']
