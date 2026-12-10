@@ -7,7 +7,34 @@ import workspace_checks
 from documentation_review import required_paths
 
 
-def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=(), unaffected_clients=None) -> dict:
+def valid_focused_checks(value):
+    """Exact gate/project and one or more real runner selections; no waiver."""
+    if not isinstance(value,dict) or len(value)>32:return False
+    for name,scope in value.items():
+        if not isinstance(name,str) or name.split('__',1)[0] not in ('backend_verify','web_e2e'):return False
+        if not isinstance(scope,dict) or set(scope)!={'project','reason','selections'}:return False
+        if not isinstance(scope['project'],str) or not scope['project']:return False
+        if not isinstance(scope['reason'],str) or not scope['reason'].strip() or len(scope['reason'])>4000:return False
+        selections=scope['selections']
+        if not isinstance(selections,list) or not 1<=len(selections)<=16:return False
+        seen=set()
+        for item in selections:
+            if not isinstance(item,dict) or set(item)-{'test_filter','browser_project'}:return False
+            selector=item.get('test_filter');browser=item.get('browser_project')
+            if selector is None and browser is None:return False
+            for part in (selector,browser):
+                if part is not None and (not isinstance(part,str) or not part.strip() or len(part)>1000
+                        or part.startswith('-') or any(ord(c)<32 for c in part)):return False
+            if name.split('__',1)[0]=='backend_verify':
+                from backend_runner import SAFE_TEST
+                if browser is not None or selector is None or not SAFE_TEST.fullmatch(selector):return False
+            key=(selector,browser)
+            if key in seen:return False
+            seen.add(key)
+    return True
+
+
+def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=(), unaffected_clients=None, focused_checks=None) -> dict:
     root=Path(root).resolve()
     refreshed,_=workspace_checks.refresh(root,cfg)
     changes=build.get('changed_files',[])
@@ -39,6 +66,8 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     checks=[];missing=set();advisory=set();managed=[];full_backend=[];areas=set(selected['areas'])
     excluded=[]
     unaffected_clients=unaffected_clients or {}
+    focused_checks=focused_checks if valid_focused_checks(focused_checks) else {}
+    narrowable_backend=set()
     def add(name,cwd,command=None):
         if not any(c['name']==name for c in checks):checks.append({'name':name,'cwd':cwd,'command':command or []})
     def in_project(path,rel):return rel=='.' or path==rel or path.startswith(rel.rstrip('/')+'/')
@@ -60,8 +89,12 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         api=bool(explicit&{'api','database','security'} or inferred&{'api','database','security'} or
                  ('api_integration'+suffix) in explicit_checks or
                  (main and not pure) or any(p in ('pom.xml','build.gradle','build.gradle.kts','gaston-e2e.json') for p in local))
-        if 'checkpoint' in str(task.get('goal','')).lower() or inferred&{'database','security'} or len(main)>10:
+        broad=bool(inferred&{'database','security'} or areas&{'database','security'}
+                   or task.get('risk','normal')!='normal' or len(main)>10
+                   or any(p in ('pom.xml','build.gradle','build.gradle.kts','gaston-e2e.json') for p in local))
+        if broad or 'checkpoint' in str(task.get('goal','')).lower():
             full_backend.append(name)
+        if not broad:narrowable_backend.add(name)
         if api:
             areas.add('api');gate='api_integration'+suffix;managed.append(gate)
             add(gate,rel,['managed_backend','curl'])
@@ -100,7 +133,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
             excluded.append({'name':name,'project':cwd,'reason':reason})
             continue
         if name.startswith('web_e2e') and name not in browser_required:
-            if slice_only or (direct_web and cwd not in direct_web and not affected_java):continue
+            if (slice_only and name not in focused_checks) or (direct_web and cwd not in direct_web and not affected_java):continue
         if name.startswith(('web_e2e','mobile_e2e','flutter_tests','flutter_analyze')):
             if (cwd.startswith('.agentic/') or cwd.startswith('.gaston/')):continue # a harness smoke is not an app
             add(name,cwd,step.get('command'))
@@ -134,12 +167,23 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         elif gate=='web_e2e' and direct_web and gate not in explicit_checks:continue # exact project coverage checked above
         elif gate in ('backend_verify','web_e2e','flutter_tests') and any(c['name'].startswith(gate) for c in checks):continue
         else:missing.add(gate)
+    applied={}
+    for check in checks:
+        name=check['name'];scope=focused_checks.get(name)
+        if not scope or scope['project']!=check['cwd'] or name in explicit_checks:continue
+        gate=next((s for s in refreshed.get('checks',[]) if s.get('name')==name and s.get('cwd','.')==check['cwd']),{})
+        if gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always'):continue
+        if name.split('__',1)[0]=='backend_verify' and name not in narrowable_backend:continue
+        check['test_selections']=scope['selections']
+        check['selection_reason']=scope['reason']
+        if name in full_backend:full_backend.remove(name)
+        applied[name]=scope
     return {'status':'coverage_gap' if missing else 'ready','policy_version':35,
             'changed_paths':paths,'required_documentation_review':required_paths(paths),'areas':sorted(areas),'selected_checks':checks,
             'missing_gates':sorted(missing),'managed_api_gates':managed,'full_backend_gates':full_backend,'advisory_gaps':sorted(advisory),
             'cross_component_checks':[name for name in selected['cross_component_checks']
                                       if name not in {entry['name'] for entry in excluded}],
-            'excluded_client_checks':excluded,
+            'excluded_client_checks':excluded,'focused_checks':applied,
             'notes':['Proposed verification only. No check executed or passed.',
                      'Every selected gate must pass on this Builder revision. Lead writes and reviews isolated test launcher and HTTP scenarios; delegate only complex implementation-dependent fixtures.',
                      'Review scenario adequacy, including negative paths. Specialist audits/performance checks are separate, never implicitly passed.',

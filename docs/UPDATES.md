@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.3.4
+
+- Accept reviewed, revision-bound focused test selections for affected managed backend and Playwright gates, including exact Playwright project names in task-linked execution. Require every planned selection or actual full coverage, retain unresolved failures, disclose unverified selections, and never count a filtered browser project as a full suite. Do not expand a narrow low-risk checkpoint merely because it is a checkpoint; preserve full high-risk backend, explicit and custom obligations and all live API requirements. Avoid accidental full runs when a focused selection is recorded.
+
 ## v2.3.3
 
 - Remove mandatory Git initialization and initial commits. Use existing Git evidence where available and a private, bounded hash-only filesystem baseline for unversioned or mixed workspaces. Detect additions, modifications and deletions; bind current verification and scoped rollback proof to actual bytes without retaining original plaintext source or creating a hidden repository. Existing Git operations remain explicit and require actual Git repositories. Unsupported/unreadable or over-budget scans fail visibly; non-Git verification retains conservative workspace-exclusive coordination.

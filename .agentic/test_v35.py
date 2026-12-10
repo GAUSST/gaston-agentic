@@ -104,6 +104,68 @@ class ReviewAndAcceptanceTests(unittest.TestCase):
             write_json(self.folder/'build.json',{'status':'done','changed_files':[path,'mobile/lib/main.dart']})
             self.assertEqual(vm.task_verification_plan(self.folder.name,findings)['status'],'blocked')
 
+    def test_focused_web_acceptance_requires_each_reviewed_selection_not_entire_suite(self):
+        web=self.root/'dashboard'
+        (web/'src').mkdir(parents=True)
+        (web/'e2e').mkdir()
+        write_json(web/'package.json',{'devDependencies':{'@playwright/test':'1.0.0'}})
+        (web/'playwright.config.ts').write_text('export default {}')
+        (web/'e2e/session.spec.ts').write_text('// test fixture')
+        (web/'e2e/visual.spec.ts').write_text('// unrelated fixture')
+        (web/'src/session.ts').write_text('export const session = true')
+        write_json(self.folder/'task.json',{'goal':'Checkpoint acceptance: session','checkpoint_acceptance':True})
+        write_json(self.folder/'build.json',{'status':'done','changed_files':['dashboard/src/session.ts']})
+        scopes={'web_e2e':{'project':'dashboard','reason':'Reviewed login and restore consumers; unrelated visual layout unchanged; session flows require dev and hosted environments.',
+                    'selections':[{'test_filter':'session.spec.ts','browser_project':'dev'},
+                                  {'test_filter':'session.spec.ts','browser_project':'hosted'}]}}
+        with patch('workspace_git.fingerprint',return_value='workspace-one') as fingerprint:
+            initial=vm.task_verification_plan(self.folder.name)
+            self.assertIn('web_e2e',[c['name'] for c in initial['selected_checks']])
+            focused=vm.task_verification_plan(self.folder.name,focused_checks=scopes)
+            self.assertEqual(focused.get('focused_checks'),scopes,focused)
+            self.assertEqual(vm.run_task_acceptance_check(self.folder.name,'web','dashboard')['status'],'blocked')
+            with patch.object(vm,'run_project_web_tests',return_value={'status':'pass','project':'dashboard','exit_code':0}) as runner:
+                for browser in ('responsive','dev','hosted'):
+                    result=vm.run_task_acceptance_check(self.folder.name,'web','dashboard','session.spec.ts',browser_project=browser)
+                    self.assertEqual(result['status'],'pass',result)
+                    self.assertEqual(runner.call_args.kwargs['browser_project'],browser)
+                    report=audit.summarize(vm.task_verification_plan(self.folder.name),audit.current(self.folder))
+                    self.assertEqual(report['status'],'pass' if browser=='hosted' else 'incomplete',report)
+            self.assertEqual(report['focused_checks'],scopes)
+            fingerprint.return_value='workspace-two'
+            stale=vm.task_verification_plan(self.folder.name)
+            self.assertEqual(stale.get('focused_checks'),{})
+            self.assertEqual(audit.summarize(stale,audit.current(self.folder))['status'],'incomplete')
+            fingerprint.return_value='workspace-one'
+            write_json(self.folder/'task.json',{'goal':'Explicit full browser suite','required_checks':['web_e2e']})
+            self.assertEqual(vm.task_verification_plan(self.folder.name,focused_checks=scopes)['status'],'blocked')
+
+    def test_scoped_checks_do_not_hide_failed_full_or_other_selected_tests(self):
+        plan={'selected_checks':[{'name':'web_e2e','cwd':'dashboard','test_selections':[
+            {'test_filter':'session.spec.ts','browser_project':'dev'},
+            {'test_filter':'session.spec.ts','browser_project':'hosted'}]}]}
+        def row(status,selector=None,browser=None):
+            return {'gate':'web_e2e','result':status,'parameters':{'project':'dashboard','test_filter':selector,'browser_project':browser}}
+        dev=row('pass','session.spec.ts','dev');hosted=row('pass','session.spec.ts','hosted')
+        self.assertEqual(audit.summarize(plan,[dev,hosted])['status'],'pass')
+        self.assertEqual(audit.summarize(plan,[row('fail'),dev,hosted])['status'],'fail')
+        self.assertEqual(audit.summarize(plan,[row('fail'),dev,hosted,row('pass')])['status'],'pass')
+        self.assertEqual(audit.summarize(plan,[dev,hosted,row('fail','session.spec.ts','dev')])['status'],'fail')
+        self.assertEqual(audit.summarize(plan,[dev,hosted,row('fail','session.spec.ts','dev'),dev])['status'],'pass')
+
+    def test_narrow_backend_checkpoint_can_use_reviewed_selector_but_security_cannot(self):
+        helper='backend/src/main/java/example/util/SlugHelper.java'
+        path=self.root/helper;path.parent.mkdir(parents=True);path.write_text('class SlugHelper {}')
+        task={'goal':'Checkpoint acceptance: slug','checkpoint_acceptance':True}
+        scopes={'backend_verify':{'project':'backend','reason':'Reviewed pure helper callers and existing slug boundary tests.',
+                                   'selections':[{'test_filter':'SlugHelperTest'}]}}
+        plan=verification_brief.produce(self.root,task,{'changed_files':[helper]},{'checks':[]},focused_checks=scopes)
+        self.assertEqual(plan['focused_checks'],scopes,plan)
+        self.assertNotIn('backend_verify',plan['full_backend_gates'])
+        restricted=verification_brief.produce(self.root,{**task,'verification_areas':['security']},{'changed_files':[helper]},{'checks':[]},focused_checks=scopes)
+        self.assertEqual(restricted['focused_checks'],{})
+        self.assertIn('backend_verify',restricted['full_backend_gates'])
+
     def test_checkpoint_reuses_accepted_source_review_only_for_identical_content(self):
         import code_quality
         source_task={'goal':'Identity slice','code_review_policy':38,'work_plan_id':'plan-identity'}
