@@ -730,10 +730,17 @@ def claude_development_permission_mode() -> str:
     return 'acceptEdits'
 
 
+def claude_commit_convention_args() -> list[str]:
+    """Session-local provider attribution policy; never modify user/project settings."""
+    return ['--settings', json.dumps({'includeGitInstructions':False,
+            'attribution':{'commit':'','pr':'','sessionUrl':False}},separators=(',',':'))]
+
+
 def claude_lead_permission_args(*, interactive=False) -> list[str]:
     """Normal Lead work can edit automatically; structured review stays distinct."""
     mode=claude_development_permission_mode() if interactive else 'default'
-    return ['--permission-mode', mode, '--allowedTools', *lead_safe_mcp_permission_rules()]
+    return ['--permission-mode', mode, '--allowedTools', *lead_safe_mcp_permission_rules(),
+            *claude_commit_convention_args()]
 
 
 def claude_prompt_refresh_args() -> list[str]:
@@ -801,7 +808,8 @@ def claude_builder_mcp_args():
 
 def claude_builder_permission_args(*, planning: bool = False) -> list[str]:
     """Retain native tools and connector permissions. Planning stays read-only."""
-    args=['--permission-mode', 'plan' if planning else claude_development_permission_mode(), '--disallowedTools', 'mcp__gaston_verify__*']
+    args=['--permission-mode', 'plan' if planning else claude_development_permission_mode(), '--disallowedTools', 'mcp__gaston_verify__*',
+          *claude_commit_convention_args()]
     if serena_tools.executable(ROOT):args += ['--allowedTools', *('mcp__gaston_serena__'+name for name in sorted(serena_tools.SEMANTIC_TOOLS))]
     return args
 
@@ -1487,7 +1495,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
       'Report only actual changed files and remaining implementation risks. '
-      'For ambiguous or high-risk requirements, return blocked and questions; do not guess. '
+      'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'Reply only with JSON conforming to the provided schema.\n\nTASK:\n'
       + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2)
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')
@@ -1497,7 +1505,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
 def review_prompt(task: dict, rundir: Path, verify: dict) -> str:
     return (
       'You are a skeptical independent staff-level reviewer. NEVER edit files. '
-      'Inspect the labeled per-repository Git diffs, changed source code, tests and relevant project requirements. For kind=policy or verification, also independently inspect the current runtime configuration and enabled custom policies; the shared workspace may not be a Git repository. '
+      'Inspect labeled Git diffs or filesystem hash-change manifests with current source, tests and relevant project requirements. Filesystem evidence does not retain original source bytes; do not claim a historical diff was inspected.  For kind=policy or verification, also independently inspect the current runtime configuration and enabled custom policies; the shared workspace may not be a Git repository. '
       'Do NOT trust implementer summary. Validate each acceptance criterion and flag unsupported claims. Assess architectural coherence, responsibility boundaries, coupling, data ownership, integration contracts, migration/compatibility and failure modes, not just local correctness or cosmetic readability. Challenge shortcuts that create long-term debt and abstractions without demonstrated value; request concrete design fixes. '
       'Review business invariants (amounts/precision, currency, idempotency, ledger invariants, concurrency), '
       'authz, API contracts, data migrations, privacy, failure handling, maintenance and performance regressions. '
@@ -2297,6 +2305,11 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         role='builder' if prefs.get('builder')==agent else 'reviewer'
     if role not in ('builder','reviewer') or prefs.get(role)!=agent:
         fail(f'{agent}/{role} is not an enrolled role in this project')
+    try:
+        cfg=refresh_workspace_checks(cfg,persist=True)
+        workspace_git.prepare_tracking(ROOT,cfg.get('project'))
+    except (OSError,ValueError,RuntimeError) as exc:
+        fail('Workspace change tracking: '+str(exc))
     ensure_local_context()
     # Refresh version-pinned project hooks before any provider process starts,
     # including the first Codex bootstrap session after an engine update.

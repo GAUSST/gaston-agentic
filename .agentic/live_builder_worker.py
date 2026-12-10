@@ -118,7 +118,7 @@ def process(task_id):
         # Session may be fresh at a context boundary; reference complete immutable original task and
         # specs on disk. No second copy of original goal/criteria or old logs.
         prior_paths=previous.get('changed_files',[])
-        task_prompt=('ENGINEERING LEAD REQUESTED A TARGETED CORRECTION IN THE SAME TASK.\n'
+        task_prompt=(('ENGINEERING LEAD ANSWERED YOUR CLARIFICATION. CONTINUE THE SAME AUTHORIZED TASK.\n' if revision.get('continuation')=='clarification' else 'ENGINEERING LEAD REQUESTED A TARGETED CORRECTION IN THE SAME TASK.\n')
                      + 'Task ID: '+task_id+'\nOriginal complete task: '+str((rd/'task.json').relative_to(eng.ROOT))
                      + '\nPrior structured implementation result: '+str((rd/'build.json').relative_to(eng.ROOT))
                      + '\nRead the task/specification snapshots when needed to preserve all original requirements. '
@@ -126,7 +126,7 @@ def process(task_id):
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
                      + '\nPreviously changed paths: '+json.dumps(prior_paths,ensure_ascii=False)
-                     + '\nCurrent correction and observed failure: '+revision['feedback'])
+                     + ('\nContinuation: ' if revision.get('continuation')=='clarification' else '\nCurrent correction and observed failure: ')+revision['feedback'])
         clarifications=orch.read_record(rd/'clarifications.json')
         if clarifications:task_prompt+='\nRecorded Lead clarification answers: '+json.dumps(clarifications.get('answers',{}),ensure_ascii=False)
         if revision.get('root_cause'):task_prompt+='\nRoot cause: '+revision['root_cause']

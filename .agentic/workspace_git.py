@@ -211,10 +211,56 @@ def baseline_ready(repos: list[Path]) -> bool:
         and p.returncode == 0 for repo in repos)
 
 
+def _coverage(root,project=None):
+    """Separate usable Git HEADs from genuine unborn repositories."""
+    repos,missing=tracked_roots(root,project)
+    ready=[];unborn={}
+    for repo in repos:
+        if baseline_ready([repo]):
+            ready.append(repo);continue
+        branch=_run(['symbolic-ref','--quiet','HEAD'],cwd=repo,timeout=10)
+        status=_run(['status','--porcelain=v1','-z','--untracked-files=no'],cwd=repo)
+        index=_run(['ls-files','--stage','-z'],cwd=repo)
+        if any(x is None or x.returncode for x in (branch,status,index)):
+            raise ValueError('Cannot inspect existing Git repository: '+repo.relative_to(root).as_posix())
+        unborn[repo]=hashlib.sha256(index.stdout).hexdigest()
+    for name in missing:
+        target=(root/name).resolve()
+        if not target.is_relative_to(root) or not target.is_dir():
+            raise ValueError('Selected source root is not a directory inside workspace: '+name)
+    return ready,unborn,missing
+
+
+def prepare_tracking(root,project=None):
+    """Establish a private initial baseline only where Git cannot provide one."""
+    import workspace_snapshot as snapshot
+    root=Path(root).resolve()
+    repos,unborn,missing=_coverage(root,project)
+    if not repos or unborn or missing or snapshot.enrolled(root):
+        snapshot.initialize(root,repos,unborn)
+        return 'filesystem' if not repos else 'mixed'
+    return 'git'
+
+
+def _tracking(root,project=None):
+    import workspace_snapshot as snapshot
+    root=Path(root).resolve()
+    repos,unborn,missing=_coverage(root,project)
+    if not repos or unborn or missing or snapshot.enrolled(root):
+        before=snapshot.load(root)
+        after=snapshot.scan(root,repos,unborn)
+        return repos,(before,after,{repo.relative_to(root).as_posix():value for repo,value in unborn.items()})
+    return repos,None
+
+
 def clean(root: Path, project: dict | None = None) -> bool:
-    repos, missing = tracked_roots(root, project)
-    if not repos or missing or not baseline_ready(repos):
-        raise ValueError('No usable Git baseline for every configured application root; run ./dev init')
+    import workspace_snapshot as snapshot
+    root=Path(root).resolve()
+    repos,local=_tracking(root,project)
+    if local:
+        before,after,indices=local
+        if snapshot.delta(root,before,after,repos) or any(value!=hashlib.sha256(b'').hexdigest() for value in indices.values()):
+            return False
     excludes = git_exclusion_pathspecs()
     for repo in repos:
         state = _run(['status', '--porcelain', '--untracked-files=normal',
@@ -244,10 +290,13 @@ def _untracked(repo: Path) -> list[tuple[bytes, Path]] | None:
 def fingerprint(root: Path, project: dict | None = None, *, review_documents=()) -> str | None:
     """Hash application changes only; private Gaston/runtime state is never evidence."""
     root = Path(root).resolve()
-    repos, missing = tracked_roots(root, project)
-    if not repos or missing or not baseline_ready(repos):
-        return None
+    try:repos,local=_tracking(root,project)
+    except (OSError,ValueError):return None
     digest = hashlib.sha256(b'agentic-git-workspace-v3\0')
+    if local:
+        import workspace_snapshot as snapshot
+        _,after,indices=local
+        digest.update(b'\0filesystem-v1\0'+snapshot.fingerprint(after,review_documents=review_documents,indices=indices).encode('ascii'))
     excludes = git_exclusion_pathspecs()
     for repo in repos:
         digest.update(str(repo.relative_to(root)).encode() + b'\0')
@@ -280,10 +329,12 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
 def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
     """Snapshot application edits only, excluding Gaston and generated private state."""
     root = Path(root).resolve()
-    repos, missing = tracked_roots(root, project)
-    if not repos or missing or not baseline_ready(repos):
-        raise ValueError('Cannot safely inspect selected Git repositories')
+    repos,local=_tracking(root,project)
     baseline: dict[str, str] = {}
+    if local:
+        import workspace_snapshot as snapshot
+        before,after,_=local
+        baseline.update(snapshot.delta(root,before,after,repos))
     excludes = git_exclusion_pathspecs()
     for repo in repos:
         changed = _run(['diff', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
@@ -320,10 +371,10 @@ def lead_rollback_snapshot(root: Path, scope: list[str]) -> dict:
     """
     root = Path(root).resolve()
     paths = [root / name for name in scope]
-    repos, missing = tracked_roots(root)
-    if (not paths or missing or not repos or not baseline_ready(repos)
-            or any(not any(path.is_relative_to(repo) for repo in repos) for path in paths)):
-        raise ValueError('Cannot prove rollback without a Git baseline covering the full Lead scope')
+    repos,local=_tracking(root)
+    if (not paths or any(not path.resolve().is_relative_to(root) for path in paths)
+            or (local is None and any(not any(path.is_relative_to(repo) for repo in repos) for path in paths))):
+        raise ValueError('Cannot prove rollback without a baseline covering the full Lead scope')
     changes = existing_changes(root)
     files = {name: value for name, value in changes.items()
              if any((root / name).is_relative_to(path) for path in paths)}
@@ -355,8 +406,18 @@ def lead_rollback_snapshot(root: Path, scope: list[str]) -> dict:
         }
         index_clean = index_clean and not index.stdout
         clean = clean and not index.stdout and not worktree.stdout
-    return {'scope': sorted(scope), 'repositories': records, 'files': files,
+    result={'scope': sorted(scope), 'repositories': records, 'files': files,
             'clean': clean, 'index_clean': index_clean}
+    if local:
+        import workspace_snapshot as snapshot
+        _,after,indices=local
+        if any(snapshot.excluded(name) for name in scope):
+            raise ValueError('Excluded path prevents filesystem rollback proof')
+        relevant={name:value for name,value in indices.items() if any((root/name).is_relative_to(path) or path.is_relative_to(root/name) for path in paths)}
+        result['filesystem']=snapshot.fingerprint(after,indices=relevant,scope=paths,root=root)
+        result['index_clean']=index_clean and all(value==hashlib.sha256(b'').hexdigest() for value in relevant.values())
+        result['clean']=clean and result['index_clean']
+    return result
 
 
 def changed_existing_files(root: Path, baseline: dict[str, str]) -> list[str]:
@@ -429,10 +490,13 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
                     max_manifest=50000) -> tuple[str, str]:
     """Collect application changes only; private Gaston state is not review material."""
     root = Path(root).resolve()
-    repos, missing = tracked_roots(root, project)
-    if not repos or missing or not baseline_ready(repos):
-        raise ValueError('Cannot collect review evidence: selected code roots need a Git baseline')
+    repos,local=_tracking(root,project)
     patches, manifests = [], []
+    if local:
+        import workspace_snapshot as snapshot
+        before,after,_=local
+        patch,manifest=snapshot.review(root,before,after,snapshot.delta(root,before,after,repos))
+        patches.append(patch);manifests.append(manifest)
     excludes=git_exclusion_pathspecs()
     for repo in repos:
         label = repo.relative_to(root).as_posix()
@@ -461,10 +525,12 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
 def changed_paths(root: Path, project: dict | None = None) -> list[str]:
     """List application source changes only, excluding private/runtime state."""
     root = Path(root).resolve()
-    repos, missing = tracked_roots(root, project)
-    if not repos or missing or not baseline_ready(repos):
-        raise ValueError('Cannot select risk-based tests without usable Git baseline')
+    repos,local=_tracking(root,project)
     changes = set()
+    if local:
+        import workspace_snapshot as snapshot
+        before,after,_=local
+        changes.update(snapshot.delta(root,before,after,repos))
     excludes=git_exclusion_pathspecs()
     for repo in repos:
         diff = _run(['diff', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
