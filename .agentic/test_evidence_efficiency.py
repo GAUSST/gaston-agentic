@@ -151,6 +151,19 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         self.assertEqual(len(self.calls),2)
         self.assertNotIn('reused',result)
 
+    def test_checkpoint_reuses_actual_same_plan_backend_receipt_on_identical_inputs(self):
+        import orchestration
+        first=self.folders['task-one-0001'];target=self.folders['checkpoint-0003']
+        task=json.loads((target/'task.json').read_text());task['source_tasks']=[first.name]
+        (target/'task.json').write_text(json.dumps(task))
+        plan={'checkpoint_task_id':target.name,'previous_checkpoint_tasks':[]}
+        vm.run_task_acceptance_check(first.name,'backend','backend')
+        with patch.object(orchestration,'get_plan',return_value=plan):
+            result=vm.run_task_acceptance_check(target.name,'backend','backend')
+        self.assertEqual(len(self.calls),1)
+        self.assertTrue(result['reused'],result)
+        self.assertEqual(audit.read(target)[-1]['reused_from']['task_id'],first.name)
+
     def test_force_bypasses_caching(self):
         vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
         vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest',force=True)

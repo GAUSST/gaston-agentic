@@ -150,6 +150,25 @@ class RoutineCodexPermissionsTests(TestCase):
                 self.assertTrue(vm.handle(request)['isError'])
         self.assertTrue(vm.handle({'method':'tools/call','params':{'name':'run_task_acceptance_check_offline','arguments':{'kind':'mobile'}}})['isError'])
 
+    def test_pending_calls_use_correct_runner_and_omit_completed_checks(self):
+        import acceptance_audit as audit
+        plan={'selected_checks':[{'name':'backend_verify','cwd':'backend'},
+            {'name':'api_integration','cwd':'backend'},
+            {'name':'web_e2e','cwd':'dashboard','test_selections':[
+                {'test_filter':'session.spec.ts','browser_project':'dev'},
+                {'test_filter':'session.spec.ts','browser_project':'hosted'}]}]}
+        evidence=[{'gate':'backend_verify','result':'pass','parameters':{'project':'backend'}},
+                  {'gate':'web_e2e','result':'pass','parameters':{'project':'dashboard','test_filter':'session.spec.ts','browser_project':'dev'}}]
+        calls=audit.pending_calls('task-one',plan,audit.summarize(plan,evidence))
+        self.assertEqual([c['tool'] for c in calls],['run_task_acceptance_check_offline','run_task_acceptance_check'])
+        self.assertEqual(calls[0]['arguments']['kind'],'api')
+        self.assertEqual(calls[1]['arguments'],{'task_id':'task-one','kind':'web','project':'dashboard','test_filter':'session.spec.ts','browser_project':'hosted'})
+        tools={t['name']:t for t in vm.TOOLS}
+        for call in calls:
+            props=tools[call['tool']]['inputSchema']['properties']
+            self.assertTrue(set(call['arguments'])<=set(props))
+            self.assertIn(call['arguments']['kind'],props['kind']['enum'])
+
     def test_offline_dispatch_is_same_original_handler(self):
         with patch.dict(vm.CALLS,{'run_backend_tests':lambda args: {'status':'ready','received':args}}):
             result=vm.CALLS['run_backend_tests_offline']({'project':'backend'})
