@@ -176,7 +176,9 @@ def expired_checks(folder, current_rows):
     latest={}
     for row in read(folder):
         if isinstance(row,dict) and row.get('kind') in GATE_TYPES:
-            latest[(row['kind'],str((row.get('parameters') or {}).get('project')))]=row
+            params=row.get('parameters') or {}
+            latest[(row['kind'],str(params.get('project')),str(params.get('test_filter')),
+                    str(params.get('browser_project')),str(params.get('local_check')))]=row
     stale=[row for row in latest.values() if row.get('id') not in current_ids]
     if not stale:return []
     from task_runtime import read_record
@@ -187,7 +189,9 @@ def expired_checks(folder, current_rows):
     fingerprint=revision_fingerprint(folder,input_hashes=inputs)
     out=[]
     for row in stale:
-        detail={'kind':row['kind'],'check_id':row.get('id'),'project':(row.get('parameters') or {}).get('project')}
+        params=row.get('parameters') or {}
+        detail={'kind':row['kind'],'check_id':row.get('id'),'project':params.get('project'),
+                **{k:params[k] for k in ('test_filter','browser_project','local_check') if params.get(k) is not None}}
         stamp=row.get('recorded_at')
         if isinstance(stamp,(int,float)) and stamp<boundary:
             detail['reason']='newer_builder_attempt'
@@ -208,21 +212,21 @@ def scoped_test_result(check, evidence):
     A failed full suite is not repaired by a passing subset.
     """
     selections=check.get('test_selections') or [{}]
-    required={(s.get('test_filter'),s.get('browser_project')):None for s in selections}
+    required={(s.get('test_filter'),s.get('browser_project'),s.get('local_check')):None for s in selections}
     outstanding={}
     for entry in evidence:
         params=entry.get('parameters') or {}
-        key=(params.get('test_filter'),params.get('browser_project'))
+        key=(params.get('test_filter'),params.get('browser_project'),params.get('local_check'))
         status=entry.get('result')
         if status not in ('pass','fail','blocked'):continue
-        if key==(None,None):
+        if key==(None,None,None):
             outstanding.clear()
             for selection in required:required[selection]=status
         elif key in required:
             required[key]=status
         if status=='pass':outstanding.pop(key,None)
         else:outstanding[key]=status
-    missing=[{'test_filter':k[0],'browser_project':k[1],'status':v or 'missing'}
+    missing=[{'test_filter':k[0],'browser_project':k[1],**({'local_check':k[2]} if k[2] is not None else {}),'status':v or 'missing'}
              for k,v in required.items() if v!='pass']
     if 'fail' in outstanding.values():status='fail'
     elif 'blocked' in required.values():status='blocked'
@@ -256,7 +260,7 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
         if gate.startswith('api_integration') and plan.get('managed_api_gates') and gate in plan['managed_api_gates'] and e.get('result')=='pass' and not (e.get('evidence') or {}).get('managed_application'):
             continue
         check=next((c for c in checked if c.get('name')==gate),{})
-        if gate.startswith('web_e2e') or check.get('test_selections'):
+        if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):
             scoped_evidence.setdefault(gate,[]).append(e)
             continue
         if gate in plan.get('full_backend_gates',[]) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
@@ -264,7 +268,7 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
         latest[gate]=e.get('result')
     for check in checked:
         gate=check.get('name','')
-        if gate.startswith('web_e2e') or check.get('test_selections'):
+        if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):
             status,unverified=scoped_test_result(check,scoped_evidence.get(gate,[]))
             if scoped_evidence.get(gate):latest[gate]=status
             if unverified:unverified_selections[gate]=unverified
@@ -284,6 +288,37 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             'note':'Only real runner records count as passing checks. Other project components are not implicitly tested.'}
 
 
+def scoped_task_context(folder):
+    """Do not carry evidence across changes to the actual task or recovery generation."""
+    task=folder/'task.json';recovery=folder/'recovery-generation.json'
+    if task.is_symlink() or recovery.exists() or recovery.is_symlink():return None
+    try:return hashlib.sha256(task.read_bytes()).hexdigest()
+    except OSError:return None
+
+
+def unrelated_component_change(folder, entry, inputs, scopes):
+    """Only known standalone component changes can preserve a scoped receipt.
+
+    This is not semantic dependency analysis within a project. Root/shared
+    changes, recovery, missing proof and all changes in a read scope expire it.
+    """
+    from verification_coordination import scope_for,overlaps
+    import workspace_git
+    params=entry.get('parameters') or {}
+    context=scoped_task_context(folder)
+    if not context or context!=params.get('scoped_task_context'):return False
+    old=entry.get('revision_inputs')
+    if not isinstance(old,dict) or len(old)>512 or len(inputs)>512:return False
+    changed={p for p in set(old)|set(inputs) if old.get(p)!=inputs.get(p)}
+    if not changed or overlaps(list(changed),list(scopes)):return False
+    root=folder.parent.parent.parent.resolve()
+    if set(scope_for(root,entry.get('kind'),params.get('project')))!=set(scopes):return False
+    try:other=[repo for repo in workspace_git.repositories(root)
+               if repo!=root and not any(repo==(root/s).resolve() for s in scopes)]
+    except (OSError,ValueError,RuntimeError):return False
+    return all(any((root/name).resolve().is_relative_to(repo) for repo in other) for name in changed)
+
+
 def current(folder: Path) -> list[dict]:
     """Ignore all evidence from earlier Builder attempts, even successful ones."""
     import task_runtime
@@ -291,7 +326,8 @@ def current(folder: Path) -> list[dict]:
     finished=task_runtime.read_record(folder/'worker-finished.json').get('finished_at')
     started=worker.get('started_at')
     boundary=max((float(x) for x in (started,finished) if isinstance(x,(int,float))),default=0)
-    expected=revision_fingerprint(folder)
+    inputs={}
+    expected=revision_fingerprint(folder,input_hashes=inputs)
     if expected is None:return []
     runtime=revision_fingerprint(folder,review_only=True)
     rows=[];workspace=None;checked=False
@@ -302,6 +338,8 @@ def current(folder: Path) -> list[dict]:
             from verification_coordination import fingerprints
             if not isinstance(scoped,dict) or fingerprints(folder.parent.parent.parent, list(scoped))!=scoped:continue
         if e.get('revision_fingerprint')==expected:rows.append(e);continue
+        if scoped and unrelated_component_change(folder,e,inputs,scoped):
+            rows.append(e);continue
         # Relaxed backend reuse only with a matching full non-document Git fingerprint.
         # No Git baseline, stale configuration or unclassified documents means rerun.
         if e.get('kind')!='backend' or runtime is None or e.get('runtime_revision_fingerprint')!=runtime or not e.get('parameters',{}).get('workspace_fingerprint'):continue

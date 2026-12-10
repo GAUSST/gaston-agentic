@@ -56,6 +56,28 @@ class WebAcceptanceTests(unittest.TestCase):
         self.assertEqual(set(result['checks']),{'typecheck','lint','build','test'})
         self.assertTrue(all(k['cwd']==self.admin for _,k in self.calls))
 
+    def test_reviewed_local_checks_run_only_selected_scripts(self):
+        import acceptance_audit as audit
+        task={'goal':'Button cursor','work_plan_id':'plan-1'}
+        build={'changed_files':['kapitale-admin/src/Button.tsx']}
+        initial=brief.produce(self.root,task,build,{})
+        gate=next(c['name'] for c in initial['selected_checks'] if c['name'].startswith('web_verify'))
+        scope={gate:{'project':'kapitale-admin','reason':'Inspected cursor-only change; typecheck and lint are the relevant local checks.',
+                     'selections':[{'local_check':'typecheck'},{'local_check':'lint'}]}}
+        plan=brief.produce(self.root,task,build,{},focused_checks=scope)
+        self.assertEqual(plan['focused_checks'],scope,plan)
+        with patch.object(web.shutil,'which',return_value='npm'):
+            result=web.run_local(self.root,'kapitale-admin',execute=self.execute,local_check='lint')
+            self.assertEqual(set(result['checks']),{'lint'})
+            self.assertEqual(len(self.calls),1)
+            self.assertEqual(web.run_local(self.root,'kapitale-admin',execute=self.execute,local_check='unknown')['status'],'blocked')
+        row=lambda name:{'gate':'web_verify','result':'pass','parameters':{'project':'kapitale-admin','local_check':name}}
+        self.assertEqual(audit.summarize(plan,[row('lint')])['status'],'incomplete')
+        self.assertEqual(audit.summarize(plan,[row('lint'),row('typecheck')])['status'],'pass')
+        self.assertEqual(audit.summarize(initial,[row('lint'),row('typecheck')])['status'],'incomplete')
+        explicit=brief.produce(self.root,{**task,'required_checks':[gate]},build,{},focused_checks=scope)
+        self.assertFalse(explicit['focused_checks'])
+
     def test_local_failure_never_passes(self):
         with patch.object(web.shutil,'which',return_value='npm'):
             result=web.run_local(self.root,'kapitale-admin',execute=lambda *a,**k:{'exit_code':1})

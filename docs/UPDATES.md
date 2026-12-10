@@ -2,6 +2,8 @@
 
 ## v2.3.4
 
+- Select and record exact existing project-local web scripts individually; every reviewed selection needs real passing evidence and a subset never counts as a full collection. Retain scoped receipts across changes limited to another proven standalone repository, with unchanged dependency fingerprints and task context; keep integrated execution reservations exclusive. Shared/root changes, changes within a read scope, missing proof and recovery remain conservative. Show expiration separately for each selected test or script. Reuse current scoped web-local receipts instead of executing identical checks again; force remains available.
+
 - Accept reviewed, revision-bound focused test selections for affected managed backend and Playwright gates, including exact Playwright project names in task-linked execution. Require every planned selection or actual full coverage, retain unresolved failures, disclose unverified selections, and never count a filtered browser project as a full suite. Do not expand a narrow low-risk checkpoint merely because it is a checkpoint; preserve full high-risk backend, explicit and custom obligations and all live API requirements. Avoid accidental full runs when a focused selection is recorded.
 
 ## v2.3.3

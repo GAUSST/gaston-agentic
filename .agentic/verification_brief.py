@@ -11,7 +11,7 @@ def valid_focused_checks(value):
     """Exact gate/project and one or more real runner selections; no waiver."""
     if not isinstance(value,dict) or len(value)>32:return False
     for name,scope in value.items():
-        if not isinstance(name,str) or name.split('__',1)[0] not in ('backend_verify','web_e2e'):return False
+        if not isinstance(name,str) or name.split('__',1)[0] not in ('backend_verify','web_e2e','web_verify'):return False
         if not isinstance(scope,dict) or set(scope)!={'project','reason','selections'}:return False
         if not isinstance(scope['project'],str) or not scope['project']:return False
         if not isinstance(scope['reason'],str) or not scope['reason'].strip() or len(scope['reason'])>4000:return False
@@ -19,16 +19,18 @@ def valid_focused_checks(value):
         if not isinstance(selections,list) or not 1<=len(selections)<=16:return False
         seen=set()
         for item in selections:
-            if not isinstance(item,dict) or set(item)-{'test_filter','browser_project'}:return False
-            selector=item.get('test_filter');browser=item.get('browser_project')
-            if selector is None and browser is None:return False
-            for part in (selector,browser):
+            if not isinstance(item,dict) or set(item)-{'test_filter','browser_project','local_check'}:return False
+            selector=item.get('test_filter');browser=item.get('browser_project');local=item.get('local_check')
+            if name.split('__',1)[0]=='web_verify':
+                if not isinstance(local,str) or selector is not None or browser is not None:return False
+            elif local is not None or (selector is None and browser is None):return False
+            for part in (selector,browser,local):
                 if part is not None and (not isinstance(part,str) or not part.strip() or len(part)>1000
                         or part.startswith('-') or any(ord(c)<32 for c in part)):return False
             if name.split('__',1)[0]=='backend_verify':
                 from backend_runner import SAFE_TEST
                 if browser is not None or selector is None or not SAFE_TEST.fullmatch(selector):return False
-            key=(selector,browser)
+            key=(selector,browser,local)
             if key in seen:return False
             seen.add(key)
     return True
@@ -172,7 +174,15 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         name=check['name'];scope=focused_checks.get(name)
         if not scope or scope['project']!=check['cwd'] or name in explicit_checks:continue
         gate=next((s for s in refreshed.get('checks',[]) if s.get('name')==name and s.get('cwd','.')==check['cwd']),{})
-        if gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always'):continue
+        if name.split('__',1)[0]=='web_verify':
+            if not slice_only or check['cwd'] not in direct_web:continue
+            if gate and (gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always')):continue
+            try:
+                from web_acceptance import local_scripts
+                available=local_scripts(root/check['cwd'])
+            except (OSError,ValueError,TypeError,AttributeError):continue
+            if any(item.get('local_check') not in available for item in scope['selections']):continue
+        elif gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always'):continue
         if name.split('__',1)[0]=='backend_verify' and name not in narrowable_backend:continue
         check['test_selections']=scope['selections']
         check['selection_reason']=scope['reason']
