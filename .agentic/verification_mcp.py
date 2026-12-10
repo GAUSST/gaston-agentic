@@ -82,7 +82,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
-    {'name':'task_acceptance_report','description':'Compare real recorded backend/API/web/mobile checks against the task risk-based plan; expose missing checks and any untested cross-component paths.',
+    {'name':'task_acceptance_report','description':'Compare real current evidence against the relevant plan. pending_calls contains exact tool names and arguments for missing/failed checks; use those, do not restart passing checks.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files and client impacts. Optional unaffected_clients records exact client project paths and factual Lead-inspected endpoint, consumer and shared-contract rationale only for genuinely unrelated clients. Never exclude a client just because its SDK is absent or its files are unchanged. Direct and explicit checks remain mandatory. Optional focused_checks maps selected managed backend/web gate names (including individual web_verify scripts) to exact project, selections and factual impact rationale. Include every affected flow and dependency; do not select unrelated suites. Explicit full/custom and broad high-risk backend gates remain mandatory. Omit either field to reuse its current review; empty object clears it. Reports missing coverage; does not run or pass tests.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'unaffected_clients':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact workspace-relative client project path -> concrete findings demonstrating no affected interface, shared auth, data or runtime behavior.'},'focused_checks':{'type':'object','additionalProperties':{'type':'object','properties':{'project':{'type':'string'},'reason':{'type':'string','description':'Inspected changed behavior, affected flows, selected cases and why remaining suites are unrelated'},'selections':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','properties':{'test_filter':{'type':'string'},'browser_project':{'type':'string'},'local_check':{'type':'string'}},'additionalProperties':False}}},'required':['project','reason','selections'],'additionalProperties':False}}},'required':['task_id'],'additionalProperties':False}},
@@ -141,8 +141,8 @@ _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
 _schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration needs no implementation task and accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the developer already authorized this exact entry, set explicit_developer_approval=true immediately, including earlier authorization; no extra question, quote, task or transcript replay is required. If authorization is actually missing, ask a normal secret-free question and accept any clear affirmative reply. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: enrolled Lead attests actual developer authorization for this exact entry, including prior consent'},'approval_quote':{'type':'string','description':'Deprecated optional compatibility field for local_configuration; no exact phrase or quote is required'}},['purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
-_schema('review_work_slice','Record provisional slice review based on real current targeted verification evidence and document review; allows dependent slices to proceed. Unchanged document reviews are reused by content hash; include __integration__ for current cross-file impact review. Not complete checkpoint acceptance. All combined final gates still required.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
-_schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, create one integrated verification task from actual changed paths. Use existing required verification and finalization gates; no extra Builder invocation.',{'plan_id':_str},['plan_id'])
+_schema('review_work_slice','Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures. No test or release pass is inferred. Verify the relevant combined work once implementation is complete.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
+_schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
 # Evidence-backed local learning and isolated toolkit evolution.
 _schema('learning_report','Refresh local evidence signals and observed token usage from executed tasks. No extra model calls, no speculative savings. Inspect causes before proposing corrections.',{},[])
 _schema('record_engineering_lesson','Record deduplicated evidence-backed prevention after a finalized project task or a validated toolkit candidate. Keep project facts local; never record secrets. Not a permission or policy override.',{'trigger':_str,'cause':_str,'prevention':_str,'evidence':_str,'scope':{'type':'string','enum':['project','toolkit']},'candidate_id':_str},['trigger','cause','prevention','evidence'])
@@ -245,6 +245,7 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
     for _key in ('allow_network','explicit_developer_approval','approval_quote','offline'):
         _props.pop(_key,None)
     if _alias=='run_task_acceptance_check_offline':
+        _entry['description']='JAVA BACKEND AND MANAGED API ONLY. For web/browser/web_verify or mobile use run_task_acceptance_check. '+_entry['description']
         _props['kind']['enum']=['backend','api']
         _props.pop('docker_fixture_contract',None)
     _entry['inputSchema']['additionalProperties']=False
@@ -256,7 +257,7 @@ def _offline_mcp_args(name,args):
     if not isinstance(args,dict) or set(args)-set(schema['properties']):
         raise ValueError('Offline tool accepts only its declared local verification arguments')
     if name=='run_task_acceptance_check_offline' and args.get('kind') not in ('backend','api'):
-        raise ValueError('Offline task alias supports only isolated backend and API checks')
+        raise ValueError('Use run_task_acceptance_check for web, web_verify and mobile; this offline alias is limited to backend and API')
     args={**args,'allow_network':False,'explicit_developer_approval':False,'approval_quote':''}
     if name=='run_backend_tests_offline':args['offline']=True
     return args
@@ -1595,7 +1596,7 @@ def verify_delegated_backend_task(task_id, project, test_filter, reviewed=False,
     if state.get('stage') in ('queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or orch.active_builders(ROOT):
         return response('blocked',reason='Implementation is not finished')
     if not _checkpoint_current(folder):return response('blocked',reason='Checkpoint has new or unfinished items; prepare the current integrated acceptance task')
-    if _requires_integrated_checkpoint(folder):return response('blocked',reason='Use run_task_acceptance_check and review_work_slice for focused slice checks, then prepare_checkpoint_acceptance for integrated finalization')
+    if _requires_integrated_checkpoint(folder):return response('blocked',reason='Use review_work_slice for implementation review without mandatory interim acceptance, then prepare_checkpoint_acceptance for combined verification')
     # A recovered old blocked implementation must supply actual paths for risk planning.
     if reviewed_files and not build.get('changed_files'):
         build={**build,'changed_files':reviewed_files}
@@ -1878,6 +1879,8 @@ def task_verification_plan(task_id, unaffected_clients=None, focused_checks=None
                     raise ValueError('Workspace changed during impact review; inspect the current revision')
                 orch.put(folder/'client-impact-review.json',{'clients':clients,'focused_checks':focus,'signature':signature,'recorded_at':time.time()})
         except (OSError,ValueError,RuntimeError) as exc:return response('blocked',reason=str(exc))
+    summary=acceptance_audit.summarize(result,acceptance_audit.current(folder))
+    result['pending_calls']=acceptance_audit.pending_calls(task_id,result,summary)
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',result)
     return response(result['status'],**{k:v for k,v in result.items() if k!='status'})
 
@@ -2033,7 +2036,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
                 if (_reusable_offline_backend(last) and last.get('result')=='pass' and last.get('parameters',{}).get('workspace_fingerprint')==workspace_before
                         and (not env_digest or last.get('parameters',{}).get('environment_fingerprint')==env_digest)):
                     return response('pass',task_id=task_id,check_id=last['id'],kind=kind,evidence=last['evidence'],reused=True,note='Reused actual passing check on unchanged Git workspace and environment.')
-            if env_digest and not current_task.get('checkpoint_acceptance'):
+            if env_digest:
                 previous=evidence_efficiency.matching_backend_evidence(ROOT,folder,project,test_filter,workspace_before,env_digest)
                 if previous and _reusable_offline_backend(previous[1]) and not previous[1].get('evidence',{}).get('docker_allowed'):
                     source,prior=previous
@@ -2053,7 +2056,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
                         reused_from={'task_id':source.name,'check_id':prior['id']})
                     return response('pass',task_id=task_id,check_id=entry['id'],kind=kind,
                                     evidence=prior['evidence'],reused=True,reused_from=entry['reused_from'],
-                                    note='Identical real backend check reused; final integrated acceptance remains fresh.')
+                                    note='Identical real backend check reused on unchanged inputs; remaining integration checks are independent.')
     if kind=='backend':result=_executed_backend(run_backend_tests(project=project,goal='test',test_filter=test_filter,
         allow_network=allow_network,explicit_developer_approval=explicit_developer_approval,approval_quote=approval_quote,
         **({'_grant':_TASK_NETWORK_GRANT} if allow_network else {}),
@@ -2179,6 +2182,7 @@ def task_acceptance_report(task_id):
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',plan)
     results=acceptance_audit.current(folder)
     summary=acceptance_audit.summarize(plan,results)
+    summary['pending_calls']=acceptance_audit.pending_calls(task_id,plan,summary)
     expired=acceptance_audit.expired_checks(folder,results)
     if expired:summary['expired_checks']=expired
     docs=documentation_review.report(folder)
@@ -2415,11 +2419,11 @@ def complete_lead_implementation(args):
     built=orch.merge_lead_paths(folder,{**prior,'status':'done','questions':[],'interrupted':False,'implementation_owner':'lead','summary':args['summary'],'takeover':bool(state.get('takeover') or state.get('stage')=='lead_takeover_required')})
     orch.put(folder/'build.json',built)
     with redirect_stdout(sys.stderr):eng.save_state(folder,'awaiting_lead_review',verification_owner='reviewer',revision=state.get('revision',0),takeover=bool(built.get('takeover')))
-    return response('ready',task_id=folder.name,next_step='Review actual changes, run required current task checks, reconcile documents and finalize; no acceptance inferred from edits')
+    return response('ready',task_id=folder.name,next_step='Review actual changes and documents. For planned slices use review_work_slice; verify the combined implementation when all work is complete. No acceptance inferred from edits.')
 
 
 def review_work_slice(args):
-    """Provisional slice closure: real targeted evidence, never release approval."""
+    """Implementation review only; no mandatory interim acceptance campaign."""
     import eng,acceptance_audit
     f=_task_folder(args.get('task_id'))
     if not f:raise ValueError('Unknown task')
@@ -2435,25 +2439,17 @@ def review_work_slice(args):
     quality=code_quality.report(f)
     if quality['status']=='incomplete':return response('blocked',reason='Review current source clarity, difficult logic, maintainability and correctness; resolve findings',code_review=quality)
     evidence=acceptance_audit.current(f)
-    plan=task_verification_plan(f.name)
-    if plan.get('status') not in ('ready','coverage_gap'):return response('blocked',reason='No risk-based test plan')
-    # Require real relevant tool evidence for each touched component. For a backend
-    # slice the targeted JUnit check may precede later full HTTP checkpoint checks.
-    checks=plan.get('selected_checks',[])
-    needed={(c.get('cwd','.'),str(c.get('name','')).split('__')[0]) for c in checks if str(c.get('name','')).split('__')[0] in ('backend_verify','flutter_tests','flutter_analyze','web_e2e','web_verify','mobile_e2e')}
-    latest={}
-    for e in evidence:
-        target=(e.get('parameters') or {}).get('project') or (e.get('evidence') or {}).get('project') or '.'
-        latest[(target,e.get('gate'))]=e.get('result')
-    document_only=plan.get('document_review_only') is True and not checks and not plan.get('missing_gates') and doc['status']=='pass'
-    scoped=[c for c in checks if c.get('test_selections') or c['name'].startswith(('web_e2e','web_verify'))]
-    if scoped:
-        scope_report=acceptance_audit.summarize({**plan,'selected_checks':scoped,'missing_gates':[]},evidence)
-        if scope_report['status']!='pass':return response('blocked',reason='Run the exact current reviewed test selections',acceptance=scope_report)
-    if (not needed and not document_only) or not needed<= {k for k,v in latest.items() if v=='pass'} or any(v=='fail' or (document_only and v=='blocked') for v in latest.values()):return response('blocked',reason='Run relevant current targeted checks; resolve recorded failures before slice review',needed_checks=sorted(needed),observed=[{'project':k[0],'gate':k[1],'status':v} for k,v in latest.items()])
-    orch.put(f/'slice-review.json',{'reviewed_at':time.time(),'review_notes':args['review_notes'],'evidence_ids':[e['id'] for e in evidence],'revision_fingerprint':acceptance_audit.revision_fingerprint(f),'release_verified':False})
+    failures=acceptance_audit.unresolved_failures(evidence)
+    if failures:return response('blocked',reason='Resolve known current test failures; do not start another full suite',failed_checks=failures)
+    revision=acceptance_audit.revision_fingerprint(f)
+    if not revision:return response('blocked',reason='Cannot bind implementation review to current changed inputs')
+    orch.put(f/'slice-review.json',{'reviewed_at':time.time(),'review_notes':args['review_notes'],
+                                   'evidence_ids':[e['id'] for e in evidence],'revision_fingerprint':revision,
+                                   'release_verified':False,'verification_deferred':True})
     with redirect_stdout(sys.stderr):eng.save_state(f,'slice_reviewed',lead_verified=False,revision=state.get('revision',0))
-    return response('pass',task_id=f.name,slice_only=True,release_verified=False,work_plan=orch.plan_status(ROOT,task['work_plan_id']),note='Provisional slice checked. Combined checkpoint acceptance must pass after all slices.')
+    return response('pass',task_id=f.name,slice_only=True,release_verified=False,verification_deferred=True,
+                    work_plan=orch.plan_status(ROOT,task['work_plan_id']),
+                    note='Implementation review complete. Continue remaining work; verify the combined changes once at final acceptance.')
 
 
 def prepare_checkpoint_acceptance(args):
@@ -2461,7 +2457,8 @@ def prepare_checkpoint_acceptance(args):
     pid=args.get('plan_id');plan=orch.get_plan(ROOT,pid);report=orch.plan_status(ROOT,pid)
     if not report.get('all_items_resolved',report['all_items_done']):return response('blocked',reason='Complete every replacement Lead investigation and implementation slice first',work_plan=report)
     if orch.active_builders(ROOT):raise ValueError('No integrated acceptance while a Builder is active')
-    if plan.get('checkpoint_task_id'):return response('ready',task_id=plan['checkpoint_task_id'],work_plan=report)
+    if plan.get('checkpoint_task_id'):return response('ready',task_id=plan['checkpoint_task_id'],work_plan=report,
+            next_step='Inspect task_acceptance_report pending_calls; run only missing, failed or affected checks')
     ids=[x['task_id'] for x in report['items'] if x.get('task_id')]
     if not ids:return response('ready',work_plan=report,note='Inspection-only plan; no implementation or acceptance claim')
     if len(ids)==1 and len(report['items'])==1 and delegation_status(ids[0]).get('all_passed'):
@@ -2471,19 +2468,24 @@ def prepare_checkpoint_acceptance(args):
     for tid in ids:paths.update(orch.read_record(project_state(ROOT)/'runs'/tid/'build.json').get('changed_files',[]))
     for item in report['items']:paths.update(item.get('retired_changed_paths',[]))
     if not paths:raise ValueError('No recorded changed files for integrated verification')
-    reviewed_docs=set()
+    reviewed_docs=set();required_checks=set();verification_areas=set();risk='normal'
     for source_id in ids:
         source_folder=project_state(ROOT)/'runs'/source_id
         reviewed_docs.update(orch.read_record(source_folder/'lead-documentation-review.json').get('documents',{}))
-        reviewed_docs.update(x['original_path'] for x in orch.read_record(source_folder/'task.json').get('specifications',[]) if isinstance(x,dict) and isinstance(x.get('original_path'),str))
+        source_task=orch.read_record(source_folder/'task.json')
+        reviewed_docs.update(x['original_path'] for x in source_task.get('specifications',[]) if isinstance(x,dict) and isinstance(x.get('original_path'),str))
+        required_checks.update(source_task.get('required_checks',[]))
+        verification_areas.update(source_task.get('verification_areas',[]))
+        verification_areas.update(source_task.get('scope',[]))
+        if source_task.get('risk') in ('high','critical') and risk!='critical':risk=source_task['risk']
     reviewed_docs=set(documentation_review.required_paths(reviewed_docs))
     with redirect_stdout(sys.stderr):
-        tid=eng.new_task('Checkpoint acceptance: '+plan['goal'],accept=[c for x in report['items'] for c in x.get('acceptance_criteria',[])])
-        f=eng.run_dir(tid);task=eng.load_json(f/'task.json');task.update(owner='lead',work_plan_id=pid,checkpoint_acceptance=True,source_tasks=ids,write_scope=sorted(paths),required_documentation_paths=sorted(reviewed_docs));eng.write_json(f/'task.json',task)
+        tid=eng.new_task('Checkpoint acceptance: '+plan['goal'],risk=risk,accept=[c for x in report['items'] for c in x.get('acceptance_criteria',[])])
+        f=eng.run_dir(tid);task=eng.load_json(f/'task.json');task.update(owner='lead',work_plan_id=pid,checkpoint_acceptance=True,source_tasks=ids,write_scope=sorted(paths),required_documentation_paths=sorted(reviewed_docs),required_checks=sorted(required_checks),verification_areas=sorted(verification_areas));eng.write_json(f/'task.json',task)
         orch.put(f/'build.json',{'status':'done','changed_files':sorted(paths),'questions':[],'summary':'Integrated checkpoint acceptance across recorded slices; not a new Builder execution'})
         eng.save_state(f,'awaiting_lead_review',verification_owner='reviewer')
         plan['checkpoint_task_id']=tid;orch.put(orch.plan_file(ROOT,pid),plan)
-    return response('ready',task_id=tid,work_plan=orch.plan_status(ROOT,pid),next_step='Run all current risk-based checkpoint gates, including live HTTP for service changes; review final code and documents; finalize only on complete evidence')
+    return response('ready',task_id=tid,work_plan=orch.plan_status(ROOT,pid),next_step='Review the combined changes; select relevant acceptance once. Use task_acceptance_report pending_calls and execute only missing, failed or affected checks.')
 
 
 

@@ -288,6 +288,41 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             'note':'Only real runner records count as passing checks. Other project components are not implicitly tested.'}
 
 
+def unresolved_failures(evidence):
+    """A passing subset cannot conceal a current failed full suite or another subset."""
+    failures={}
+    for row in evidence:
+        params=row.get('parameters') or {}
+        group=(row.get('kind'),params.get('project') or (row.get('evidence') or {}).get('project'))
+        selection=tuple(params.get(k) for k in ('test_filter','browser_project','local_check','relative_path'))
+        key=group+selection
+        if row.get('result')=='pass':
+            if not any(selection):
+                failures={k:v for k,v in failures.items() if k[:2]!=group}
+            else:failures.pop(key,None)
+        elif row.get('result')=='fail':
+            failures[key]={'kind':group[0],'project':group[1],'check_id':row.get('id'),
+                           **{k:params[k] for k in ('test_filter','browser_project','local_check','relative_path') if params.get(k) is not None}}
+    return list(failures.values())
+
+
+def pending_calls(task_id,plan,summary):
+    """Return executable argument suggestions, never execute or grant permission."""
+    kinds={gate:kind for kind,gate in GATE_TYPES.items()}
+    missing=set(summary.get('unverified_planned_gates',[]))
+    calls=[]
+    for check in plan.get('selected_checks',[]):
+        name=check.get('name','');kind=kinds.get(name.split('__',1)[0])
+        if name not in missing or not kind:continue
+        selections=summary.get('unverified_test_selections',{}).get(name) or check.get('test_selections') or [{}]
+        for selection in selections:
+            args={'task_id':task_id,'kind':kind,'project':check.get('cwd','.')}
+            args.update({k:v for k,v in selection.items() if k in ('test_filter','browser_project','local_check') and v is not None})
+            tool='run_task_acceptance_check_offline' if kind in ('backend','api') else 'run_task_acceptance_check'
+            calls.append({'gate':name,'tool':tool,'arguments':args})
+    return calls
+
+
 def scoped_task_context(folder):
     """Do not carry evidence across changes to the actual task or recovery generation."""
     task=folder/'task.json';recovery=folder/'recovery-generation.json'

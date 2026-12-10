@@ -189,14 +189,20 @@ class CoordinationTests(unittest.TestCase):
 
     def test_checkpoint_aggregate_requires_all_items_and_final_evidence(self):
         pid=self.plan(self.item('admin','builder',self.source),self.item('keys','lead',self.source2),self.item('inspect','lead'))
-        tid=self.delegate(pid)['task_id'];f=self.finish_worker(tid);self.record_backend(f)
+        tid=self.delegate(pid)['task_id'];f=self.finish_worker(tid)
+        self.assertEqual(audit.current(f),[])
         self.assertEqual(vm.finalize_delegated_task(tid,True,'reviewed')['status'],'blocked')
         self.review_source(tid)
-        self.assertEqual(self.call('review_work_slice',task_id=tid,review_notes='reviewed',documentation_reviews={},documentation_gaps=[])['status'],'pass')
+        review=self.call('review_work_slice',task_id=tid,review_notes='reviewed',documentation_reviews={},documentation_gaps=[])
+        self.assertEqual(review['status'],'pass',review)
+        self.assertTrue(review['verification_deferred'])
+        self.assertFalse(review['release_verified'])
+        self.assertEqual(audit.current(f),[])
         self.assertEqual(self.call('prepare_checkpoint_acceptance',plan_id=pid)['status'],'blocked')
         lead=self.call('start_lead_implementation',plan_id=pid,item_id='keys')['task_id'];p=self.root/self.source2
         self.assertEqual(self.call('lead_edit_files',task_id=lead,purpose='implementation',edits=[{'path':self.source2,'before_sha256':orch.digest(p),'content':'class OtherService { int k=1; }'}])['status'],'pass')
-        self.call('complete_lead_implementation',task_id=lead,summary='reviewed');self.record_backend(self.runs/lead)
+        self.call('complete_lead_implementation',task_id=lead,summary='reviewed')
+        self.assertEqual(audit.current(self.runs/lead),[])
         self.review_source(lead)
         self.assertEqual(self.call('review_work_slice',task_id=lead,review_notes='reviewed',documentation_reviews={},documentation_gaps=[])['status'],'pass')
         self.call('record_lead_inspection',plan_id=pid,item_id='inspect',evidence='verified code')
@@ -204,6 +210,20 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(set(orch.read_record(cf/'build.json')['changed_files']),{self.source,self.source2});self.assertFalse(vm.delegation_status(cid)['all_passed']);self.assertEqual(audit.current(cf),[])
         plan=vm.task_verification_plan(cid);self.assertIn('backend_verify',plan['full_backend_gates']);self.assertIn('api_integration',plan['managed_api_gates'])
         self.record_backend(cf);self.assertEqual(vm.finalize_delegated_task(cid,True,'reviewed')['status'],'blocked')
+
+    def test_slice_review_does_not_hide_known_current_test_failure(self):
+        pid=self.plan(self.item('admin','builder',self.source),self.item('later','builder',self.source2,['admin']))
+        tid=self.delegate(pid)['task_id'];f=self.finish_worker(tid)
+        self.review_source(tid)
+        audit.record(f,'backend',{'status':'fail','project':'backend'},parameters={'project':'backend','test_filter':'IdentityTest'})
+        self.record_backend(f,'OtherTest')
+        result=self.call('review_work_slice',task_id=tid,review_notes='reviewed',documentation_reviews={},documentation_gaps=[])
+        self.assertEqual(result['status'],'blocked',result)
+        self.assertEqual(result['failed_checks'][0]['test_filter'],'IdentityTest')
+        self.record_backend(f,'IdentityTest')
+        result=self.call('review_work_slice',task_id=tid,review_notes='reviewed',documentation_reviews={},documentation_gaps=[])
+        self.assertEqual(result['status'],'pass',result)
+        self.assertTrue(result['verification_deferred'])
 
     def test_reject_unsafe_inputs_and_overlapping_builder(self):
         self.assertEqual(self.call('delegate_to_builder',goal='Unscoped checkpoint')['status'],'blocked')
