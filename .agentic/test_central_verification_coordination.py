@@ -42,6 +42,30 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(c.fingerprints(self.root,['backend']),before)
         (self.root/'backend/service.java').write_text('class Service { int x; }')
         self.assertNotEqual(c.fingerprints(self.root,['backend']),before)
+    def test_scoped_receipt_survives_unrelated_component_edit_not_shared_or_own_inputs(self):
+        import acceptance_audit as audit
+        folder=orch.project_state(self.root)/'runs'/'scoped-evidence-01'
+        orch.put(folder/'task.json',{'goal':'Review two components'})
+        paths=['backend/service.java','admin/app.ts']
+        orch.put(folder/'build.json',{'changed_files':paths})
+        fingerprints=c.fingerprints(self.root,['backend'])
+        self.assertIsNotNone(fingerprints)
+        row=audit.record(folder,'api',{'status':'pass','project':'backend','managed_application':True},
+                         parameters={'project':'backend','verification_scope_fingerprints':fingerprints,
+                                     'scoped_task_context':audit.scoped_task_context(folder)})
+        admin=self.root/'admin/app.ts'
+        admin.write_text('export const x=1')
+        self.assertEqual([e['id'] for e in audit.current(folder)],[row['id']])
+        shared=self.root/'shared.json';shared.write_text('{}')
+        orch.put(folder/'build.json',{'changed_files':paths+['shared.json']})
+        self.assertEqual(audit.current(folder),[])
+        orch.put(folder/'build.json',{'changed_files':paths})
+        orch.put(folder/'task.json',{'goal':'Different task contract'})
+        self.assertEqual(audit.current(folder),[])
+        orch.put(folder/'task.json',{'goal':'Review two components'})
+        (self.root/'backend/service.java').write_text('class Service { int x; }')
+        self.assertEqual(audit.current(folder),[])
+
     def test_declared_cross_repo_dependency_blocks_parallel(self):
         (self.root/'backend/gaston-e2e.json').write_text(json.dumps({'read_projects':['admin']}))
         with patch.object(orch,'active_builders',return_value=[{'task_id':'worker','scope':['admin/app.ts']}]):

@@ -81,11 +81,11 @@ TOOLS = [
     {'name':'wait_for_builder','description':'Register one completion wait after delegation or revision; default waits for the actual Builder outcome (up to one hour, covering the normal provider execution deadline). Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
-      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
+      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real recorded backend/API/web/mobile checks against the task risk-based plan; expose missing checks and any untested cross-component paths.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-    {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files and client impacts. Optional unaffected_clients records exact client project paths and factual Lead-inspected endpoint, consumer and shared-contract rationale only for genuinely unrelated clients. Never exclude a client just because its SDK is absent or its files are unchanged. Direct and explicit checks remain mandatory. Optional focused_checks maps selected managed backend/web gate names to exact project, selections and factual impact rationale. Include every affected flow and dependency; do not select unrelated suites. Explicit full/custom and broad high-risk backend gates remain mandatory. Omit either field to reuse its current review; empty object clears it. Reports missing coverage; does not run or pass tests.',
-     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'unaffected_clients':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact workspace-relative client project path -> concrete findings demonstrating no affected interface, shared auth, data or runtime behavior.'},'focused_checks':{'type':'object','additionalProperties':{'type':'object','properties':{'project':{'type':'string'},'reason':{'type':'string','description':'Inspected changed behavior, affected flows, selected cases and why remaining suites are unrelated'},'selections':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','properties':{'test_filter':{'type':'string'},'browser_project':{'type':'string'}},'additionalProperties':False}}},'required':['project','reason','selections'],'additionalProperties':False}}},'required':['task_id'],'additionalProperties':False}},
+    {'name':'task_verification_plan','description':'Prepare a risk-based test plan from actual Builder changed files and client impacts. Optional unaffected_clients records exact client project paths and factual Lead-inspected endpoint, consumer and shared-contract rationale only for genuinely unrelated clients. Never exclude a client just because its SDK is absent or its files are unchanged. Direct and explicit checks remain mandatory. Optional focused_checks maps selected managed backend/web gate names (including individual web_verify scripts) to exact project, selections and factual impact rationale. Include every affected flow and dependency; do not select unrelated suites. Explicit full/custom and broad high-risk backend gates remain mandatory. Omit either field to reuse its current review; empty object clears it. Reports missing coverage; does not run or pass tests.',
+     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'unaffected_clients':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact workspace-relative client project path -> concrete findings demonstrating no affected interface, shared auth, data or runtime behavior.'},'focused_checks':{'type':'object','additionalProperties':{'type':'object','properties':{'project':{'type':'string'},'reason':{'type':'string','description':'Inspected changed behavior, affected flows, selected cases and why remaining suites are unrelated'},'selections':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'object','properties':{'test_filter':{'type':'string'},'browser_project':{'type':'string'},'local_check':{'type':'string'}},'additionalProperties':False}}},'required':['project','reason','selections'],'additionalProperties':False}}},'required':['task_id'],'additionalProperties':False}},
     {'name':'task_metrics','description':'Read actual worker duration, CLI-reported Codex token usage if exposed, and recorded verification evidence. Missing usage remains unknown.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
     {'name':'delegation_status','description':'Read task status as a diagnostic snapshot. Prefer wait_for_builder for waiting rather than repetitive model-driven polling.',
@@ -1882,13 +1882,15 @@ def task_verification_plan(task_id, unaffected_clients=None, focused_checks=None
     return response(result['status'],**{k:v for k,v in result.items() if k!='status'})
 
 def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relative_path=None,force=False,
-                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None,browser_project=None):
+                              allow_network=False,explicit_developer_approval=False,approval_quote='',*,cancel_event=None,allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None,browser_project=None,local_check=None):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
     import acceptance_audit,evidence_efficiency,task_runtime
     if kind not in acceptance_audit.GATE_TYPES:return response('blocked',reason='Unsupported acceptance check')
     if browser_project is not None and kind!='web':return response('blocked',reason='Playwright project applies only to web checks')
+    if local_check is not None and kind!='web_verify':return response('blocked',reason='Local npm check applies only to web_verify')
+    if kind=='web_verify' and test_filter is not None:return response('blocked',reason='Select a local_check script; web_verify does not accept a browser or Java test filter')
     limit=MAX_BROWSER_TIMEOUT_SECONDS if kind=='web' else 1200
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=limit:
         return response('blocked',reason=f'Acceptance timeout must be between 1 and {limit} seconds for {kind}')
@@ -1914,7 +1916,7 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
         options=backend_runner.discover(ROOT)
         if len(options)==1:project=options[0]['path']
     # Avoid accidentally expanding a reviewed focused plan when the selector is omitted.
-    if kind in ('backend','web') and test_filter is None and browser_project is None and not force:
+    if kind in ('backend','web','web_verify') and test_filter is None and browser_project is None and local_check is None and not force:
         impact=task_runtime.read_record(folder/'client-impact-review.json')
         if impact.get('focused_checks'):
             plan=task_verification_plan(task_id)
@@ -1924,7 +1926,7 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
             if len(matches)==1 and matches[0].get('test_selections'):
                 selections=matches[0]['test_selections']
                 if len(selections)!=1:return response('blocked',reason='Run each reviewed selection, not the unrelated full suite',planned_test_selections=selections,project=matches[0]['cwd'])
-                project=matches[0]['cwd'];test_filter=selections[0].get('test_filter');browser_project=selections[0].get('browser_project')
+                project=matches[0]['cwd'];test_filter=selections[0].get('test_filter');browser_project=selections[0].get('browser_project');local_check=selections[0].get('local_check')
     import verification_coordination as coordination
     if cancel_event is not None and cancel_event.is_set():return response('blocked',reason='Verification cancelled before execution')
     try:
@@ -1938,7 +1940,8 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
                                                 **({'allow_docker':True,'docker_approval_quote':docker_approval_quote} if allow_docker else {}),
                                                 **({'timeout_seconds':timeout_seconds} if timeout_seconds!=600 else {}),
                                                 **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}),
-                                                **({'browser_project':browser_project} if browser_project is not None else {}))
+                                                **({'browser_project':browser_project} if browser_project is not None else {}),
+                                                **({'local_check':local_check} if local_check is not None else {}))
             finally:
                 _VERIFICATION_JOB.reset(job_token)
                 _VERIFICATION_CANCEL.reset(token)
@@ -1963,7 +1966,7 @@ def _reusable_offline_backend(entry):
 
 
 def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,force,folder,current_task,reservation,cancel_event,
-                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None,browser_project=None):
+                             *,allow_network=False,explicit_developer_approval=False,approval_quote='',allow_docker=False,docker_approval_quote='',timeout_seconds=600,docker_fixture_contract=None,browser_project=None,local_check=None):
     import acceptance_audit,evidence_efficiency,task_runtime
     # Slice checks select concrete changed JUnit test classes automatically;
     # integrated acceptance retains full-suite verification.
@@ -1994,6 +1997,24 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         if denied is not None:return denied
     before_inputs={}
     before=acceptance_audit.revision_fingerprint(folder,input_hashes=before_inputs)
+    # Keep the scheduling reservation exclusive when required, but bind evidence
+    # to proven read dependencies rather than every unrelated project.
+    import verification_coordination as coordination
+    evidence_scope=coordination.scope_for(ROOT,kind,project)
+    evidence_fingerprints=reservation['fingerprints'] or coordination.fingerprints(ROOT,evidence_scope)
+    evidence_context=acceptance_audit.scoped_task_context(folder)
+    if kind=='web_verify' and evidence_fingerprints and evidence_context and not force and before:
+        candidates=[e for e in acceptance_audit.current(folder) if e.get('kind')=='web_verify'
+                    and (e.get('parameters') or {}).get('project')==project]
+        exact=[e for e in candidates if (e.get('parameters') or {}).get('local_check')==local_check]
+        status,_=acceptance_audit.scoped_test_result(
+            {'test_selections':[{'local_check':local_check}] if local_check is not None else []},candidates)
+        if exact and status=='pass':
+            last=exact[-1];params=last.get('parameters') or {}
+            if (last.get('result')=='pass' and params.get('verification_scope_fingerprints')==evidence_fingerprints
+                    and params.get('scoped_task_context')==evidence_context):
+                return response('pass',task_id=task_id,check_id=last['id'],kind=kind,evidence=last['evidence'],
+                                reused=True,note='Reused current project-local check on unchanged verified component inputs; use force for a fresh run.')
     # Reuse only a current actual backend pass, same selector and explicit project,
     # with a verifiable unchanged Git workspace fingerprint. External/runtime
     # checks deliberately run fresh; never infer them from a previous smoke test.
@@ -2054,7 +2075,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
     elif kind=='web_verify':
         import web_acceptance
-        result=web_acceptance.run_local(ROOT,project,execute=execute)
+        result=web_acceptance.run_local(ROOT,project,execute=execute,**({'local_check':local_check} if local_check is not None else {}))
     elif kind in ('flutter_tests','flutter_analyze'):
         import workspace_checks
         _,discovered=workspace_checks.discover(ROOT,{})
@@ -2068,6 +2089,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         result=run_project_mobile_tests(project, relative_path)
     params={'project':project or result.get('project'),'test_filter':test_filter,'relative_path':relative_path}
     if kind=='web':params['browser_project']=browser_project
+    if kind=='web_verify':params['local_check']=local_check
     if kind in ('backend','api','web'):
         params.update(network_allowed=result.get('network_allowed',False),
                       network_enforced=result.get('network_enforced'),
@@ -2084,11 +2106,12 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         try:
             if workspace_git.fingerprint(ROOT,eng.load_config().get('project'),review_documents=acceptance_audit.declared_review_documents(folder))==workspace_before:params['workspace_fingerprint']=workspace_before
         except (OSError,ValueError,SystemExit):pass
-    if reservation['fingerprints'] is not None:
-        import verification_coordination as coordination
-        params['verification_scope_fingerprints']=reservation['fingerprints']
-        if coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
-            result={**result,'status':'blocked','reason':'Verification source changed during execution; rerun on stable inputs'}
+    if evidence_fingerprints is not None:
+        params['verification_scope_fingerprints']=evidence_fingerprints
+        if evidence_context:params['scoped_task_context']=evidence_context
+        if (coordination.fingerprints(ROOT,list(evidence_fingerprints))!=evidence_fingerprints
+                or (evidence_context and acceptance_audit.scoped_task_context(folder)!=evidence_context)):
+            result={**result,'status':'blocked','reason':'Verification source or task context changed during execution; rerun on stable inputs'}
     if cancel_event is not None and cancel_event.is_set():result={**result,'status':'blocked','reason':'Client cancelled the verification subscription; no acceptance claim'}
     after_inputs={}
     after=acceptance_audit.revision_fingerprint(folder,input_hashes=after_inputs)
@@ -2423,7 +2446,7 @@ def review_work_slice(args):
         target=(e.get('parameters') or {}).get('project') or (e.get('evidence') or {}).get('project') or '.'
         latest[(target,e.get('gate'))]=e.get('result')
     document_only=plan.get('document_review_only') is True and not checks and not plan.get('missing_gates') and doc['status']=='pass'
-    scoped=[c for c in checks if c.get('test_selections') or c['name'].startswith('web_e2e')]
+    scoped=[c for c in checks if c.get('test_selections') or c['name'].startswith(('web_e2e','web_verify'))]
     if scoped:
         scope_report=acceptance_audit.summarize({**plan,'selected_checks':scoped,'missing_gates':[]},evidence)
         if scope_report['status']!='pass':return response('blocked',reason='Run the exact current reviewed test selections',acceptance=scope_report)
@@ -2650,7 +2673,7 @@ CALLS={
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
-       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project')),
+       'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'),local_check=args.get('local_check')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id'),args.get('unaffected_clients'),args.get('focused_checks')),
        'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
@@ -2746,7 +2769,7 @@ def handle(request, *, cancel_event=None, progress=None):
             elif name=='run_native_project_tests' and cancel_event is not None:
                 out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_task_acceptance_check' and cancel_event is not None:
-                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'))
+                out=run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),cancel_event=cancel_event,allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'),local_check=args.get('local_check'))
             elif name in ('prepare_builder_dependencies','verify_delegated_backend_task','finalize_delegated_task','prepare_checkpoint_acceptance','review_work_slice','validate_evolution') and __import__('verification_coordination').active(ROOT):
                 out=response('blocked',blocker='verification_active',reason='Collect active verification before starting another gate or integrated review')
             elif name=='validate_evolution' and cancel_event is not None:

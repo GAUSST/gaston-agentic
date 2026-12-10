@@ -56,7 +56,7 @@ def local_scripts(folder):
     return [*checks[:3], test, *[name for name in checks[3:] if name != test]] if len(checks)>3 else checks+[test]
 
 
-def run_local(root, project, *, execute):
+def run_local(root, project, *, execute, local_check=None):
     try:
         folder = _project(root, project)
         names = local_scripts(folder)
@@ -65,6 +65,10 @@ def run_local(root, project, *, execute):
             raise ValueError('Require installed npm and project unit test plus typecheck/lint/build scripts')
         if not (folder/'node_modules').is_dir():
             raise ValueError('Project dependencies are missing; prepare them explicitly')
+        if local_check is not None:
+            if not isinstance(local_check,str) or local_check not in names:
+                raise ValueError('Select an exact discovered project-local check: '+', '.join(names))
+            names=[local_check]
         scripts = json.loads((folder/'package.json').read_text(encoding='utf-8'))['scripts']
     except (OSError, ValueError, TypeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
@@ -80,7 +84,7 @@ def run_local(root, project, *, execute):
                     'project':project,'checks':results,'reason':'Project script failed: '+name}
         if name.startswith('test') and re.search(r'no tests (?:found|to run)|0 tests passed',result.get('stdout','')+'\n'+result.get('stderr',''),re.I):
             return {'status':'blocked','project':project,'checks':results,'reason':'No actual unit tests executed'}
-    return {'status':'pass','project':project,'checks':results,'note':'Executed current project scripts; not browser acceptance'}
+    return {'status':'pass','project':project,'checks':results,'note':'Executed selected current project scripts; not browser acceptance'}
 
 
 def _backend_for(root, folder):
