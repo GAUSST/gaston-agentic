@@ -129,15 +129,19 @@ def client_impact_signature(folder: Path, cfg: dict) -> dict | None:
     return {'revision':revision,'workspace':workspace}
 
 
-def current_unaffected_clients(folder: Path, cfg: dict) -> dict:
+def current_client_review(folder: Path, cfg: dict) -> dict:
     from task_runtime import read_record
     path=folder/'client-impact-review.json'
     if path.is_symlink():return {}
     record=read_record(path)
-    clients=record.get('clients')
-    if not isinstance(clients,dict) or not clients:return {}
+    clients=record.get('clients',{});focused=record.get('focused_checks',{})
+    if not isinstance(clients,dict) or not isinstance(focused,dict) or not (clients or focused):return {}
     signature=client_impact_signature(folder,cfg)
-    return clients if signature and signature==record.get('signature') else {}
+    return record if signature and signature==record.get('signature') else {}
+
+
+def current_unaffected_clients(folder: Path, cfg: dict) -> dict:
+    return current_client_review(folder,cfg).get('clients',{})
 
 
 def record(folder: Path, kind: str, outcome: dict, *, parameters: dict | None=None, reused_from: dict | None=None) -> dict:
@@ -199,10 +203,38 @@ def expired_checks(folder, current_rows):
     return out[:20]
 
 
+def scoped_test_result(check, evidence):
+    """Each reviewed selection needs current real evidence; a full run covers all.
+    A failed full suite is not repaired by a passing subset.
+    """
+    selections=check.get('test_selections') or [{}]
+    required={(s.get('test_filter'),s.get('browser_project')):None for s in selections}
+    outstanding={}
+    for entry in evidence:
+        params=entry.get('parameters') or {}
+        key=(params.get('test_filter'),params.get('browser_project'))
+        status=entry.get('result')
+        if status not in ('pass','fail','blocked'):continue
+        if key==(None,None):
+            outstanding.clear()
+            for selection in required:required[selection]=status
+        elif key in required:
+            required[key]=status
+        if status=='pass':outstanding.pop(key,None)
+        else:outstanding[key]=status
+    missing=[{'test_filter':k[0],'browser_project':k[1],'status':v or 'missing'}
+             for k,v in required.items() if v!='pass']
+    if 'fail' in outstanding.values():status='fail'
+    elif 'blocked' in required.values():status='blocked'
+    elif missing:status='incomplete'
+    else:status='pass'
+    return status,missing
+
+
 def summarize(plan: dict, evidence: list[dict]) -> dict:
     planned={c.get('name') for c in plan.get('selected_checks',[]) if isinstance(c,dict)}
     missing=set(plan.get('missing_gates',[]))
-    latest={}
+    latest={};scoped_evidence={};unverified_selections={}
     checked=[c for c in plan.get('selected_checks',[]) if isinstance(c,dict)]
     for e in evidence:
         if not isinstance(e,dict) or e.get('gate') not in GATE_TYPES.values():continue
@@ -223,9 +255,19 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             continue
         if gate.startswith('api_integration') and plan.get('managed_api_gates') and gate in plan['managed_api_gates'] and e.get('result')=='pass' and not (e.get('evidence') or {}).get('managed_application'):
             continue
-        if (gate in plan.get('full_backend_gates',[]) or gate.startswith('web_e2e')) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
+        check=next((c for c in checked if c.get('name')==gate),{})
+        if gate.startswith('web_e2e') or check.get('test_selections'):
+            scoped_evidence.setdefault(gate,[]).append(e)
+            continue
+        if gate in plan.get('full_backend_gates',[]) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
             continue
         latest[gate]=e.get('result')
+    for check in checked:
+        gate=check.get('name','')
+        if gate.startswith('web_e2e') or check.get('test_selections'):
+            status,unverified=scoped_test_result(check,scoped_evidence.get(gate,[]))
+            if scoped_evidence.get(gate):latest[gate]=status
+            if unverified:unverified_selections[gate]=unverified
     unexecuted=sorted(name for name in planned if latest.get(name)!='pass')
     failed=sorted(name for name,status in latest.items() if status=='fail')
     blocked=sorted(name for name,status in latest.items() if status=='blocked')
@@ -238,6 +280,7 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
             'unverified_planned_gates':unexecuted,'missing_configured_gates':gaps,
             'failed_gates':failed,'blocked_gates':blocked,'advisory_unconfigured_gates':plan.get('advisory_gaps',[]),'full_backend_gates':plan.get('full_backend_gates',[]),
             'excluded_client_checks':plan.get('excluded_client_checks',[]),
+            'focused_checks':plan.get('focused_checks',{}),'unverified_test_selections':unverified_selections,
             'note':'Only real runner records count as passing checks. Other project components are not implicitly tested.'}
 
 
