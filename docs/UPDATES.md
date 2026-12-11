@@ -2,7 +2,7 @@
 
 ## v2.3.5
 
-- Deduplicate active Builder completion subscriptions for the same task in the live MCP server. A duplicate returns pending with the existing subscription active, not an error or completion. Independent tasks remain responsive; cancellation permits reattachment without stopping the Builder, and an old request cannot clear a replacement subscription. Report elapsed waiting time and state without an invented completion percentage. Clarify complete Builder handoff and focused development feedback; independent final acceptance remains unchanged.
+- Deduplicate active Builder completion subscriptions for the same task in the live MCP server. A duplicate returns pending with the existing subscription active, not an error or completion. Independent tasks remain responsive; cancellation permits reattachment without stopping the Builder, and an old request cannot clear a replacement subscription. Report elapsed waiting time and state without an invented completion percentage. Builder implementation instructions, development checks, native tools and permissions remain unchanged.
 
 ## v2.3.4
 

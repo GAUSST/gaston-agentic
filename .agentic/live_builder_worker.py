@@ -122,7 +122,7 @@ def process(task_id):
                      + 'Task ID: '+task_id+'\nOriginal complete task: '+str((rd/'task.json').relative_to(eng.ROOT))
                      + '\nPrior structured implementation result: '+str((rd/'build.json').relative_to(eng.ROOT))
                      + '\nRead the task/specification snapshots when needed to preserve all original requirements. '
-                       'Stay within the requested task; the initial write scope coordinates work rather than restricting necessary edits. Inspect the original requirements and finish every requested item. Use focused development checks when useful, fix known implementation defects, and report concrete outstanding items and actual blockers instead of claiming partial work is done. Independent acceptance belongs to the Lead; do not repeat broad suites. '
+                       'Stay within the requested task; the initial write scope coordinates work rather than restricting necessary edits. Run appropriate self-tests and fix discovered implementation defects before handoff. Independent acceptance belongs to the Lead. '
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
                      + '\nPreviously changed paths: '+json.dumps(prior_paths,ensure_ascii=False)
