@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.3.5
+
+- Deduplicate active Builder completion subscriptions for the same task in the live MCP server. A duplicate returns pending with the existing subscription active, not an error or completion. Independent tasks remain responsive; cancellation permits reattachment without stopping the Builder, and an old request cannot clear a replacement subscription. Report elapsed waiting time and state without an invented completion percentage. Clarify complete Builder handoff and focused development feedback; independent final acceptance remains unchanged.
+
 ## v2.3.4
 
 - Remove mandatory test execution from provisional implementation slice review. Preserve source/document review and known current failures; defer required relevant verification to one combined acceptance. Preserve explicit source-task obligations in the checkpoint. Reuse identical actual backend receipts from the same plan where existing environment/workspace proof is valid. Return exact pending MCP invocations, omitting completed gates; explicitly label the backend/API-only offline alias without widening native approval permissions.
