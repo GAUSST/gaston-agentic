@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.3.4",
+  "release": "v2.3.5",
   "files": {
     ".agentic/hook_review_terminal.py": "dbc3683aaf77e68a0e0d111c726c7fefedbdcec844150aa8eb4fe5e35fd0997d",
     ".agentic/isolated_display.py": "d7757fdb1467fa2eccdb88b3f1581a1acd870ed5a689cb18cfd3e57823e58389",
@@ -15,7 +15,7 @@
     ".agentic/development_db.py": "2b01233cec3bb0ba4819ce6dae7fb4a8897dcf046f09b200296ee9da8b455cc7",
     ".agentic/documentation_review.py": "dfaa39af711a1a23f0a509686713e452a0679a27390da11682d6f341a11c8fa2",
     ".agentic/efficiency_runtime.py": "4f57bf03c1951bbead799fae5809bf7a8ec7d9d5a0a36a1252351208a7496b11",
-    ".agentic/eng.py": "95509c3b1923ef25fddc4c30fc3e74f3698030978eb39a8c854bc3dfc86d8644",
+    ".agentic/eng.py": "f5d9fd214a13d39cc3bc092af66ee97361e66a29bd9b8a63223c0ca1f0add6f7",
     ".agentic/evidence_efficiency.py": "b8f1f0df22cd6ff5edf73b58936181703dd436ab6d7caab1e000d284f3502d46",
     ".agentic/evolution.py": "cf4dd07b1609ebe22619eea0b33f131e24f0d8b2b0c6c9f7ef61bdfcdc012b7a",
     ".agentic/hook_worker.py": "3bd46d027ceabc616f83ee749daa1d5ce95ee12c357301adcb6d3f0be5f75dce",
@@ -24,7 +24,7 @@
     ".agentic/lead_git.py": "a38c2cf59a66aa348906d1c8a7cf020ac0f1b283bb93d6f8341ff6ed60994b05",
     ".agentic/lead_workspace_ops.py": "7e12986416f0158b4a8df2dd0c401dc3f944bf393839ebfea95ad9989f4d3244",
     ".agentic/learning_engine.py": "a99626de754c7fdb3c3ecfd8f14edf51f2510372eac67aaeefa1c3fece242dd7",
-    ".agentic/live_builder_worker.py": "1979901f7513186fe1b5a965e45ae6fac86c36426178d7c4c1e9d70b916aeed0",
+    ".agentic/live_builder_worker.py": "d657193d9d32bd9726250131a91719cba1587fca659a7167c50e750b1b8b7251",
     ".agentic/managed_backend.py": "58057006ab2aaded7df30d984c41e52b799763bacbcc0beb6ce6c29085977d2b",
     ".agentic/model_menu.py": "ed774447334f7b75ee6e80fd4a761267d2fee505b115161a46655d295afd4a0e",
     ".agentic/native_hooks.py": "a47aada5f2f08b9e1030c27dba99125f9b7a374693258d8597d3c023fb19f593",
@@ -82,7 +82,7 @@
     ".agentic/token_intelligence.py": "3b5720fa71e791c1bcbd99a32a85e5ca09686e03433300cc4fc0c0276cd6ca33",
     ".agentic/uninstall.py": "060c343c31af86feb5d452f71f8f67ad26ade28c4129eb4a186d4caafdd3c2cc",
     ".agentic/verification_brief.py": "238832db9ab2c008129f11b69e3c43ac9b98d2270c3972c32170edd6063c8770",
-    ".agentic/verification_mcp.py": "5094e5389827237410394ed58cf1ffa23b70faca276c04b055738a6886d47698",
+    ".agentic/verification_mcp.py": "8c10dfc6ef118a75924d9b44e018380786c8ba708eb8531e66997daa9908bad4",
     ".agentic/verification_planner.py": "93978f5390b2381420b60cd969dd867714e3b76ee06bcdd3774456ede04b17e9",
     ".agentic/workspace_checks.py": "0b8f52b22dd3dd0442a6f05f6c547602afd83cc29427122e0905c5136d6d7666",
     ".agentic/workspace_git.py": "d1b0bc4f23d084031d2ad4bf6636b12a5a2ea544587f72032afbb4d990102d5a",
@@ -92,7 +92,7 @@
     ".claude/skills/independent-review/SKILL.md": "0d31e64e71012ddb307bb53b13daea49202b4752ed4245f4c6d70ef04d23c848",
     ".github/workflows/native-cli-validation.yml": "838c93d0783106c32b73778a14843b66b9378266a7a1c0c25f8c9c4940e2e7db",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
-    "AGENTS.md": "cdf689856b98dcee7110cf9d271afdce5bdaa178d9cf72501f618883a971d51a",
+    "AGENTS.md": "de9e8a658789cb56cbc1dea2564bcc4135e1c8cfb38bd7ca9ab772300cdbf38a",
     "CLAUDE.md": "34426130e873c0ed5fcacf867459b8c0390a2a03cfc4e642ff4821ea726b451e",
     "README.md": "470f59701c998094797f6e4d23e18f0c4e70455049599c097ff811aaff5817d7",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
@@ -101,11 +101,11 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "e5645338c88349b11574b364423cac8830f8322f85bf6702828fb49175ff289d",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "51050f01bf29774536eb68ed872aa5aaf7397b3d437a0329f26ebb1ef6c78f8f",
+    "pyproject.toml": "a9c72f3571a96d1e0e627581b612e691991f9eacd13b363bdb8086b61f6d8efe",
     ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
     ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
     ".github/workflows/release.yml": "f507b16300e3bd47ce062ed6e55f2f6c3c6a68f4ab68ccfe8039dd28c37dfecc",
-    "docs/UPDATES.md": "42ad46caa7d61060061f4ccec822defe605012761de1a23e6ba58744f6c9ddea",
+    "docs/UPDATES.md": "4f279c5e620919e49a062e4ca03833aa74a9d5f24ea2cb6e012eb074c4ab7a96",
     ".agentic/test_engineering_quality_contract.py": "88793c3a11f7cb1793c81e7090000e4434e8200fc64b2e950fdd83c685bddd5c",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -132,7 +132,7 @@
     ".agentic/test_central_split_browser.py": "4d51bb0bdfb60e819ad7cdd57aef2958f413d58054200579403352c04e668337",
     ".agentic/visual_web.py": "ea4841a6f379a5e8d236ae40227c82bb191bc48433d309d23a4f301dc8f8121a",
     ".agentic/test_central_visual_web.py": "30f4a1fba96e7950db5b26d66d3e44184d4f1f3c65b0eb05c3d4f0ef18235fe9",
-    ".agentic/test_central_mcp_parallel.py": "a9c76cfc5c8f2b1d36b31e08afbbd464b9bf5529eef4860330ed05867021b66b",
+    ".agentic/test_central_mcp_parallel.py": "995c0ff47f230f0f0f7e6b7c2227c968f015c578f3138b62115769b8fe8dda76",
     ".agentic/test_run_process_encoding.py": "82f23f9b2623b60a77679a775ffdee4d7967aaf2e7e5cb1be43bd2c82f62ab49",
     ".agentic/test_verification_planner.py": "539e53c121f64c22268a537225e6c8146e18ecdbd7a6fc87a0bdbca0d8d3a9ca",
     ".agentic/test_network_policy.py": "2fa883d52c750325c46f9c26d754a78f7c8c105683726dfb4b1875d3e5aa3078",
@@ -154,5 +154,5 @@
     ".agentic/test_central_local_env.py": "a49f0fb0bb36846097141175f4a3461c4e7834b8756700ad47e03079607319eb",
     ".agentic/workspace_snapshot.py": "129a67b471b8d028ebee78dd5e36a1a913a4db3aa750f718e971498163fa9a54"
   },
-  "build": "2.3.4"
+  "build": "2.3.5"
 }

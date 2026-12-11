@@ -58,3 +58,76 @@ vm.main()
         result=lines.get(timeout=5)
         self.assertEqual(result['id'],1)
         self.assertTrue(result['result']['completed'])
+
+
+
+    def test_one_builder_subscription_per_task_and_honest_progress(self):
+        td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
+        root=Path(td.name);entered=root/'entered';release=root/'release'
+        code="""import sys,time
+from pathlib import Path
+import verification_mcp as vm
+vm._recover_abandoned_emulator=lambda:None
+vm._cleanup_on_exit=lambda:None
+entered,release=map(Path,sys.argv[1:3])
+def handle(req,**kwargs):
+    if req.get('params',{}).get('name')=='wait_for_builder':
+        with entered.open('a') as f:f.write(str(req['id'])+'\\n')
+        if kwargs.get('progress'):kwargs['progress'](120,'implementing')
+        event=kwargs['cancel_event']
+        limit=time.monotonic()+12
+        while not release.exists() and not event.is_set() and time.monotonic()<limit:time.sleep(.02)
+        return {'completed':release.exists()}
+    return {'responsive':True}
+vm.handle=handle
+vm.main()
+"""
+        env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parent)}
+        proc=subprocess.Popen([sys.executable,'-c',code,str(entered),str(release)],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+        def cleanup():
+            release.touch()
+            if proc.stdin:proc.stdin.close()
+            try:proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            proc.stdout.close()
+        self.addCleanup(cleanup)
+        lines=queue.Queue()
+        def read():
+            for line in proc.stdout:lines.put(json.loads(line))
+        threading.Thread(target=read,daemon=True).start()
+        def send(req):
+            proc.stdin.write(json.dumps({'jsonrpc':'2.0',**req})+'\n');proc.stdin.flush()
+        def wait_request(id,task):
+            send({'id':id,'method':'tools/call','params':{'name':'wait_for_builder',
+                  'arguments':{'task_id':task},'_meta':{'progressToken':id}}})
+        wait_request(1,'task-12345678')
+        progress=lines.get(timeout=5)
+        self.assertEqual(progress['method'],'notifications/progress')
+        self.assertNotIn('total',progress['params'])
+        self.assertIn('waiting 120s',progress['params']['message'])
+        wait_request(2,'task-12345678')
+        duplicate=lines.get(timeout=5)
+        self.assertEqual(duplicate['id'],2)
+        out=json.loads(duplicate['result']['content'][0]['text'])
+        self.assertEqual(out['status'],'pending')
+        self.assertTrue(out['subscription_active'])
+        self.assertFalse(out['builder_finished'])
+        self.assertEqual(entered.read_text().splitlines(),['1'])
+        # Independent tasks retain independent waits.
+        wait_request(3,'task-87654321')
+        self.assertEqual(lines.get(timeout=5)['params']['progressToken'],3)
+        # Cancellation releases the slot without cancelling the Builder.
+        send({'method':'notifications/cancelled','params':{'requestId':1}})
+        wait_request(4,'task-12345678')
+        self.assertEqual(lines.get(timeout=5)['params']['progressToken'],4)
+        # Old cancelled thread must not release the new subscription's slot.
+        time.sleep(.1)
+        wait_request(5,'task-12345678')
+        duplicate=lines.get(timeout=5)
+        self.assertEqual(duplicate['id'],5)
+        self.assertTrue(json.loads(duplicate['result']['content'][0]['text'])['subscription_active'])
+        self.assertEqual(set(entered.read_text().splitlines()),{'1','3','4'})
+        release.touch()
+        completed=[lines.get(timeout=5),lines.get(timeout=5)]
+        self.assertEqual({r['id'] for r in completed},{3,4})
+        self.assertTrue(all(r['result']['completed'] for r in completed))

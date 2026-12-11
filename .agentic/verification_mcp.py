@@ -78,7 +78,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'feedback':{'type':'string','description':'Complete reviewed implementation defects and requested edits'},'specification_files':{'type':'array','items':{'type':'string'},'description':'Optional additional workspace-relative specification documents'},'risk':{'type':'string','enum':['normal','high']}},'required':['task_id','feedback'],'additionalProperties':False}},
     {'name':'verify_delegated_backend_task','description':'Record independent backend test results and code review, reusing current results when available. A backend pass alone never finalizes a task with incomplete required gates. Run other gates and finalize separately.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
-    {'name':'wait_for_builder','description':'Register one completion wait after delegation or revision; default waits for the actual Builder outcome (up to one hour, covering the normal provider execution deadline). Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
+    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to one hour). An existing live subscription for the same task is retained rather than duplicated. If already waiting, continue independent work or let the original subscription finish; do not poll or register another wait. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
@@ -2841,7 +2841,7 @@ def main():
     atexit.register(_cleanup_on_exit)
     protocol_out=sys.stdout  # Only send() writes JSON-RPC; concurrent tool diagnostics go to stderr.
     sys.stdout=sys.stderr
-    output_lock=Lock(); waits_lock=Lock(); waits={}
+    output_lock=Lock(); waits_lock=Lock(); waits={}; builder_waits={}
 
     def send(result):
         with output_lock:
@@ -2852,17 +2852,26 @@ def main():
         token=req.get('params',{}).get('_meta',{}).get('progressToken')
         def progress(elapsed, stage):
             if token is not None and (cancel_event is None or not cancel_event.is_set()):
-                send({'jsonrpc':'2.0','method':'notifications/progress','params':{'progressToken':token,'progress':elapsed,'total':BUILDER_WAIT_SECONDS,'message':('Evolution validation: ' if req.get('params',{}).get('name')=='validate_evolution' else 'Builder working: ')+stage}})
+                evolution=req.get('params',{}).get('name')=='validate_evolution'
+                # Elapsed seconds measure the subscription, not implementation completion.
+                # Keep total absent so the client cannot display a fictitious percentage.
+                send({'jsonrpc':'2.0','method':'notifications/progress','params':{
+                    'progressToken':token,'progress':elapsed,
+                    'message':('Evolution validation: ' if evolution else 'Builder: ')+stage+
+                              f' (waiting {int(elapsed)}s; completion unknown)'}})
         out=handle(req,cancel_event=cancel_event,progress=progress if token is not None else None)
         if 'error' in out:result={'jsonrpc':'2.0','id':req['id'],**out}
         else:result={'jsonrpc':'2.0','id':req['id'],'result':out}
         if cancel_event is None or not cancel_event.is_set():send(result)
 
-    def background_wait(req, event):
-        """Release the subscription slot even on cancellation, without stopping the worker."""
+    def background_wait(req, event, task_key=None):
+        """Only the owning request may release its subscription slot."""
         try:reply(req,event)
         finally:
-            with waits_lock:waits.pop(req['id'],None)
+            with waits_lock:
+                if waits.get(req['id']) is event:waits.pop(req['id'],None)
+                if task_key is not None and builder_waits.get(task_key) is event:
+                    builder_waits.pop(task_key,None)
 
     try:
         for line in sys.stdin:
@@ -2877,8 +2886,25 @@ def main():
                 if 'id' not in req:continue
                 if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
                     event=Event()
-                    with waits_lock:waits[req['id']]=event
-                    Thread(target=background_wait,args=(req,event),daemon=req.get('params',{}).get('name')=='wait_for_builder').start()
+                    is_builder_wait=req.get('params',{}).get('name')=='wait_for_builder'
+                    args=req.get('params',{}).get('arguments')
+                    task_key=args.get('task_id') if is_builder_wait and isinstance(args,dict) else None
+                    if not isinstance(task_key,str) or not re.fullmatch(r'[a-z0-9-]{8,120}',task_key):task_key=None
+                    with waits_lock:
+                        existing=builder_waits.get(task_key) if task_key is not None else None
+                        duplicate=existing is not None and not existing.is_set()
+                        if not duplicate:
+                            waits[req['id']]=event
+                            if task_key is not None:builder_waits[task_key]=event
+                    if duplicate:
+                        out=response('pending',task_id=task_key,builder_finished=False,subscription_active=True,
+                                     reason='Existing Builder completion subscription is still active',
+                                     next_action='Use the original completion notification; do not register another wait or poll')
+                        send({'jsonrpc':'2.0','id':req['id'],'result':{
+                            'content':[{'type':'text','text':json.dumps(out,ensure_ascii=False,separators=(',',':'))}],
+                            'isError':False}})
+                        continue
+                    Thread(target=background_wait,args=(req,event,task_key),daemon=is_builder_wait).start()
                 else:reply(req)
             except (ValueError,TypeError) as exc:
                 send({'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':str(exc)}})
