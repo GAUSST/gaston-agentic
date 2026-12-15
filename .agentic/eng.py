@@ -1153,7 +1153,9 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             shutil.copy2(path,path.with_name(path.stem+'-previous-'+uuid.uuid4().hex+'.json'))
         result=None; observed=None
         try:
+            from task_runtime import BUILDER_PROVIDER_TIMEOUT_SECONDS
             result = run_process(cmd, log, stdin=prompt, ai=True,
+                                 **({'timeout':BUILDER_PROVIDER_TIMEOUT_SECONDS} if role=='build' else {}),
                                  env=codex_builder_env() if session_role == 'builder' else None)
             observed = extract_codex_thread(result.stdout)
         finally:
@@ -1174,6 +1176,8 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             fail('Codex resumed a DIFFERENT session. Refusing to rebind; inspect CLI version and logs.')
         if result.returncode:
             if SESSIONS.get('codex',session_role): SESSIONS.mark('codex', 'attention',role=session_role)
+            if role=='build' and result.returncode==124 and result.stderr=='Timed out':
+                fail(f'Builder execution deadline reached ({BUILDER_PROVIDER_TIMEOUT_SECONDS}s); partial work and session preserved. Resume the same task if needed. Inspect {log}')
             quota = codex_usage_limit_in_output(result.stdout)
             if quota is not None:
                 fail(codex_usage_limit_failure(quota, session_role=session_role,
@@ -1226,13 +1230,17 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
             if rotation is not None and path.is_file():shutil.copy2(path,path.with_name(path.stem+'-previous-'+uuid.uuid4().hex+'.json'))
             result=None
             try:
-                result = run_process(cmd, log, stdin=prompt, ai=True, env=claude_advisor_env('builder'))
+                from task_runtime import BUILDER_PROVIDER_TIMEOUT_SECONDS
+                result = run_process(cmd, log, stdin=prompt, ai=True, env=claude_advisor_env('builder'),
+                                     **({'timeout':BUILDER_PROVIDER_TIMEOUT_SECONDS} if role=='build' else {}))
             finally:
                 if rotation is not None:
                     try:ti.finish_builder(ROOT,'claude',SESSIONS.get('claude','builder')['id'],path,before,rotation,returncode=result.returncode if result is not None else None)
                     except (OSError,ValueError,TypeError,KeyError) as exc:print('Token telemetry unavailable: '+type(exc).__name__,flush=True)
             if result.returncode:
                 SESSIONS.mark('claude', 'attention',role='builder')
+                if role=='build' and result.returncode==124 and result.stderr=='Timed out':
+                    fail(f'Builder execution deadline reached ({BUILDER_PROVIDER_TIMEOUT_SECONDS}s); partial work and session preserved. Resume the same task if needed. Inspect {log}')
                 fail(f'Claude build failed; session preserved. Inspect {path.with_suffix(".log")}')
             try:
                 envelope = json.loads(result.stdout)

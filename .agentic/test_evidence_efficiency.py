@@ -206,6 +206,56 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
         self.assertEqual(len(self.calls),1)
 
+    def test_standalone_backend_receipt_transfers_without_execution(self):
+        args={'test_filter':'PricingServiceTest'}
+        result=vm._standalone_verification('backend','backend',
+            lambda:vm.run_backend_tests(project='backend',test_filter='PricingServiceTest'),receipt_options=args)
+        self.assertIn('standalone_check_id',result)
+        linked=vm.run_task_acceptance_check('task-one-0001','backend','backend','PricingServiceTest')
+        self.assertTrue(linked['reused'],linked)
+        self.assertEqual(linked['reused_from']['standalone_check_id'],result['standalone_check_id'])
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(len(audit.current(self.folders['task-one-0001'])),1)
+        self.src.write_text('class PricingService { int changed; }')
+        new=vm.run_task_acceptance_check('task-two-0002','backend','backend','PricingServiceTest')
+        self.assertNotIn('reused',new)
+        self.assertEqual(len(self.calls),2)
+
+    def test_standalone_failure_or_changed_selection_prevents_transfer(self):
+        context='known-context';selection={'test_filter':'PricingServiceTest','browser_project':None}
+        passed={'status':'pass','network_allowed':False,'network_enforced':True,'exit_code':0,'goal':'test'}
+        efficient.record_standalone(self.root,'backend','backend',selection,context,passed)
+        self.assertIsNotNone(efficient.matching_standalone(self.root,'backend','backend',selection,context))
+        self.assertIsNone(efficient.matching_standalone(self.root,'backend','backend',
+            {**selection,'test_filter':'OtherTest'},context))
+        efficient.record_standalone(self.root,'backend','backend',selection,context,
+                                    {**passed,'status':'fail','exit_code':1})
+        self.assertIsNone(efficient.matching_standalone(self.root,'backend','backend',selection,context))
+
+    def test_browser_standalone_exact_receipt_and_direct_docker_task_link(self):
+        passed={'status':'pass','project':'dashboard','network_allowed':False,'network_enforced':True,
+                'managed_application':True,'process_cleanup':'complete','endpoint_cleanup':'confirmed_closed',
+                'browser':{'status':'pass','visible':False,'evidence':{'exit_code':0}}}
+        with patch.object(efficient,'standalone_context',return_value='exact-web-runtime'), \
+             patch.object(vm,'run_project_web_tests',return_value=passed) as run:
+            standalone=vm._standalone_web_call({'project':'dashboard','browser_project':'dev'})
+            self.assertIn('standalone_check_id',standalone)
+            linked=vm.run_task_acceptance_check('task-one-0001','web','dashboard',browser_project='dev')
+            self.assertTrue(linked['reused'],linked)
+            self.assertEqual(run.call_count,1)
+            other=vm.run_task_acceptance_check('task-one-0001','web','dashboard',browser_project='responsive')
+            self.assertNotIn('reused',other)
+            self.assertEqual(run.call_count,2)
+            run.return_value={**passed,'docker_allowed':True,'docker_cleanup':'complete'}
+            direct=vm._standalone_web_call({'project':'dashboard','browser_project':'hosted',
+                'allow_docker':True,'task_id':'task-two-0002','docker_fixture_contract':{'folders':[]}})
+            self.assertTrue(direct['acceptance_recorded'],direct)
+            self.assertNotIn('standalone_check_id',direct)
+            rows=audit.current(self.folders['task-two-0002'])
+            self.assertEqual(rows[-1]['parameters']['browser_project'],'hosted')
+            self.assertTrue(rows[-1]['evidence']['docker_allowed'])
+            self.assertEqual(run.call_count,3)
+
     def test_unchanged_web_and_api_are_not_cached(self):
         with patch.object(vm,'run_project_web_tests',return_value={'status':'pass','runner':'playwright'}) as run:
             vm.run_task_acceptance_check('task-one-0001','web','backend')

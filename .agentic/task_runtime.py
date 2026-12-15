@@ -12,9 +12,11 @@ import select
 import signal
 import time
 
-# Default wait covers the existing 30-minute provider-run deadline plus
-# startup and evidence writing; an explicit shorter wait is diagnostic only.
-BUILDER_WAIT_SECONDS = 3600
+# A substantial implementation may need more than the old 30-minute cap.
+# Keep a bounded attempt and a longer completion subscription; cancellation
+# still belongs to the native session and never implies completed work.
+BUILDER_PROVIDER_TIMEOUT_SECONDS = 5400
+BUILDER_WAIT_SECONDS = BUILDER_PROVIDER_TIMEOUT_SECONDS + 600
 MCP_TOOL_TIMEOUT_SECONDS = BUILDER_WAIT_SECONDS + 120
 WORKER_STARTUP_GRACE_SECONDS = 15
 
