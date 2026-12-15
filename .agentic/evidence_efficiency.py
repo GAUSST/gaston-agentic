@@ -1,7 +1,7 @@
 """Conservative, bounded acceptance reuse and compact results.
 
-Never synthesizes a successful check. Reuse is restricted to actual recorded
-backend passes with identical workspace and toolchain/environment fingerprints.
+Never synthesizes a successful check. Reuse requires actual recorded passes
+on matching inputs; standalone isolated runner receipts can also be transferred.
 Managed HTTP evidence is not shared by this cache. A checkpoint may reuse an identical actual backend receipt only from its own plan.
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,139 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
         'cache_mtime_ns':cache.stat().st_mtime_ns if cache.exists() else None,
     }
     return hashlib.sha256(json.dumps(payload,sort_keys=True,default=str).encode()).hexdigest()
+
+
+def _runtime_files_digest(folders):
+    """Hash known excluded runtime inputs; never persist file bytes or secrets."""
+    digest=hashlib.sha256();total=0;count=0
+    for folder in sorted(set(folders)):
+        for path in sorted([*folder.glob('.env*'), folder/'dist']):
+            if path.is_symlink():return None
+            if not path.exists():continue
+            digest.update(str(path).encode()+b'\\0')
+            candidates=sorted(path.rglob('*')) if path.is_dir() else [path]
+            for child in candidates:
+                if child.is_symlink():return None
+                if child.is_dir():continue
+                if not child.is_file():return None
+                count+=1;total+=child.stat().st_size
+                if count>4096 or total>128*1024*1024:return None
+                digest.update(str(child).encode()+b'\\0')
+                with child.open('rb') as stream:
+                    for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
+                digest.update(b'\\0')
+    return digest.hexdigest()
+
+
+def standalone_context(root,kind,project):
+    """Conservative identity for recent isolated, non-Docker executions.
+
+    This covers observed workspace, known runtime inputs and local toolchain,
+    not arbitrary external state. Unverifiable inputs do not disable execution;
+    they simply prevent this optional receipt transfer.
+    """
+    import workspace_git
+    from task_runtime import read_record
+    root=Path(root).resolve()
+    if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:return None
+    folder=(root/project).resolve()
+    if not folder.is_relative_to(root) or not folder.is_dir():return None
+    try:
+        workspace=workspace_git.fingerprint(root,read_record(project_state(root)/'config.json').get('project'))
+        if not workspace:return None
+        folders=[root,folder]
+        if kind=='backend':
+            runtime=environment_fingerprint(root,project)
+            if not runtime:return None
+        elif kind=='web':
+            import web_acceptance
+            backend=web_acceptance._backend_for(root,folder)
+            # Only an actual managed backend with a locally identifiable runtime
+            # is eligible. Unknown external services and Docker use direct task linkage.
+            if backend is None:return None
+            java=environment_fingerprint(root,backend)
+            node=shutil.which('node')
+            modules=folder/'node_modules'
+            inputs=[Path(node) if node else None,modules,modules/'@playwright/test/cli.js',
+                    modules/'playwright-core/package.json',modules/'playwright-core/browsers.json']
+            identities=[_file_identity(path) for path in inputs]
+            if not java or any(x is None for x in identities):return None
+            browser_path=os.environ.get('PLAYWRIGHT_BROWSERS_PATH')
+            browsers=(modules/'playwright-core/.local-browsers' if browser_path=='0' else
+                      Path(browser_path).expanduser() if browser_path else Path.home()/'.cache/ms-playwright')
+            if not browsers.is_absolute():browsers=folder/browsers
+            binaries=sorted([*browsers.glob('chromium-*/chrome-linux*/chrome'),
+                             *browsers.glob('chromium_headless_shell-*/chrome-linux*/headless_shell'),
+                             *browsers.glob('chromium_headless_shell-*/chrome-linux*/chrome-headless-shell')])
+            if not binaries:return None
+            browser_ids=[_file_identity(path) for path in binaries]
+            if any(x is None for x in browser_ids):return None
+            folders.append((root/backend).resolve())
+            runtime={'java':java,'node_playwright':identities,'browser_binaries':browser_ids,
+                     'environment':web_acceptance._environment()}
+        else:return None
+        excluded=_runtime_files_digest(folders)
+        if excluded is None:return None
+        engine=hashlib.sha256(Path(__file__).with_name('manifest.json').read_bytes()).hexdigest()
+        return hashlib.sha256(json.dumps([workspace,runtime,excluded,engine],sort_keys=True,default=str).encode()).hexdigest()
+    except (OSError,ValueError,RuntimeError,TypeError,AttributeError):return None
+
+
+def standalone_pass(kind,outcome):
+    if (outcome.get('status')!='pass' or outcome.get('network_enforced') is not True
+            or outcome.get('network_allowed') is not False or outcome.get('docker_allowed')):return False
+    if kind=='backend':return outcome.get('exit_code')==0 and outcome.get('goal') in ('test','verify')
+    if kind=='web':
+        browser=outcome.get('browser') or {}
+        return (outcome.get('managed_application') is True and outcome.get('process_cleanup')=='complete'
+                and outcome.get('endpoint_cleanup')=='confirmed_closed' and browser.get('status')=='pass'
+                and (browser.get('evidence') or {}).get('exit_code')==0 and not browser.get('visible'))
+    return False
+
+
+def _standalone_path(root):
+    return project_state(root)/'local'/'standalone-verification.json'
+
+
+def standalone_rows(root):
+    path=_standalone_path(root)
+    try:
+        if path.is_symlink() or path.stat().st_size>2*1024*1024:return []
+        value=json.loads(path.read_text(encoding='utf-8'))
+        return [row for row in value if isinstance(row,dict)][-64:] if isinstance(value,list) else []
+    except (OSError,ValueError):return []
+
+
+def record_standalone(root,kind,project,selection,context,outcome):
+    """Called only after a real managed execution under its reservation."""
+    from orchestration import put
+    if not context or outcome.get('status') not in ('pass','fail','blocked'):return None
+    row={'id':secrets.token_hex(8),'recorded_at':time.time(),'kind':kind,'project':project,
+         'selection':selection,'context':context,'result':outcome['status'],
+         'reusable':standalone_pass(kind,outcome),'evidence':compact_outcome(outcome,failure=outcome['status']!='pass')}
+    path=_standalone_path(root)
+    try:
+        if path.is_symlink() or path.parent.is_symlink():return None
+        put(path,[*standalone_rows(root),row][-64:])
+    except (OSError,ValueError,TypeError):return None
+    return row
+
+
+def matching_standalone(root,kind,project,selection,context,current=()):
+    if not context:return None
+    now=time.time()
+    rows=[r for r in standalone_rows(root) if r.get('kind')==kind and r.get('project')==project
+          and r.get('context')==context and isinstance(r.get('recorded_at'),(float,int))
+          and 0<=now-r['recorded_at']<=CACHE_MAX_AGE_SECONDS]
+    exact=[r for r in rows if r.get('selection')==selection]
+    if not exact:return None
+    last=exact[-1]
+    if last.get('reusable') is not True or not standalone_pass(kind,last.get('evidence') or {}):return None
+    # Do not conceal a later failure or a different failing selection.
+    if any(r.get('recorded_at',0)>last['recorded_at'] and r.get('result')!='pass' for r in rows):return None
+    if any(r.get('kind')==kind and (r.get('parameters') or {}).get('project')==project
+           and r.get('result')!='pass' and r.get('recorded_at',0)>=last['recorded_at'] for r in current):return None
+    return last
 
 
 def focused_test_selector(root: Path, folder: Path, project: str | None) -> str | None:

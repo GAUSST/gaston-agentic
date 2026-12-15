@@ -60,7 +60,8 @@ def interrupted(task_id, exc):
             fh.seek(max(0,logs[-1].stat().st_size-32000));log=fh.read().decode('utf8','replace')
     session_blocked = 'native chat is active' in str(exc)
     signal_exit=isinstance(exc,SystemExit) and isinstance(exc.code,int) and exc.code>128
-    quota=not signal_exit and not session_blocked and bool(re.search(r'usage limit|rate.limit|insufficient.quota|usage_limit_reached|quota exceeded|out of credits',log,re.I))
+    deadline='Builder execution deadline reached (' in str(exc)
+    quota=not deadline and not signal_exit and not session_blocked and bool(re.search(r'usage limit|rate.limit|insufficient.quota|usage_limit_reached|quota exceeded|out of credits',log,re.I))
     reason='Provider usage/quota limit reached; partial edits preserved; retry this task after access is restored' if quota else task_runtime.interruption_reason(exc)
     built={**prior,'status':'blocked','changed_files':changed_paths(eng.ROOT,rd,prior),'questions':[],
            'summary':reason,'interrupted':True}
@@ -70,8 +71,9 @@ def interrupted(task_id, exc):
     if session_blocked:blocker='session_start_blocked'
     import recovery_consent
     eng.save_state(rd,'blocked',reason=reason,blocker=blocker,revision=revision,resumable=True,
-                   **({'provider_retry_hint':recovery_consent.retry_hint(log),'schedule_consent_required':True} if quota else {}))
-    if not quota:
+                   **({'provider_retry_hint':recovery_consent.retry_hint(log),'schedule_consent_required':True} if quota else
+                      {'reason_code':'BUILDER_DEADLINE'} if deadline else {}))
+    if not quota and not deadline:
         try:
             import runtime_recovery
             runtime_recovery.record_internal_error(eng.ROOT,'builder_worker',exc,task_id=task_id)

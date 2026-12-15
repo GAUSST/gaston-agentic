@@ -13,6 +13,12 @@ import eng
 
 
 class RunProcessEncodingTests(unittest.TestCase):
+    def test_builder_deadline_and_completion_subscription_have_matching_budgets(self):
+        import task_runtime
+        self.assertGreater(task_runtime.BUILDER_PROVIDER_TIMEOUT_SECONDS,1800)
+        self.assertGreater(task_runtime.BUILDER_WAIT_SECONDS,task_runtime.BUILDER_PROVIDER_TIMEOUT_SECONDS)
+        self.assertGreater(task_runtime.MCP_TOOL_TIMEOUT_SECONDS,task_runtime.BUILDER_WAIT_SECONDS)
+
     def _run_ai_child(self, code, stdin=None):
         with tempfile.TemporaryDirectory(prefix="gaston-utf8-") as td:
             root = Path(td)

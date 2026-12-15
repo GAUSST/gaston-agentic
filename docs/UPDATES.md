@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.3.6
+
+- Link actual browser/backend executions directly to an existing acceptance task through the existing standalone tools, including scoped Docker. Reuse recent actual non-Docker isolated standalone receipts when workspace, known excluded runtime inputs, toolchain, selection and environment match; a later failure, cancellation, changed inputs or explicit force requires fresh evidence. No new mandatory verification stage. Unknown external services and Docker environments are not automatically transferred across tasks. Prepare the checkpoint before final runs so a Docker result is recorded once.
+- Extend only implementation-role provider executions from 30 to 90 minutes, with a 100-minute completion subscription and an explicit resumable deadline diagnostic. Preserve native cancellation, Builder capabilities, partial edits and session identity; no automatic correction loop. Client-native completion behavior remains subject to provider limits.
+
 ## v2.3.5
 
 - Deduplicate active Builder completion subscriptions for the same task in the live MCP server. A duplicate returns pending with the existing subscription active, not an error or completion. Independent tasks remain responsive; cancellation permits reattachment without stopping the Builder, and an old request cannot clear a replacement subscription. Report elapsed waiting time and state without an invented completion percentage. Builder implementation instructions, development checks, native tools and permissions remain unchanged.
