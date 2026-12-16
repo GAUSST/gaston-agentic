@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.3.7
+
+- Preserve anonymous public updates; retry official GitHub release metadata, signed-tag and archive requests with the user's existing GitHub CLI login on access or rate-limit errors. Credentials are not persisted by Gaston, passed in command arguments or forwarded on redirects. Preserve signature, package hash, consent and rollback checks. Windows native HTTPS fallback supports authenticated requests via stdin.
+- Before privatizing the repository: accept collaborator invitations, install v2.3.7 while public (older compatible versions may update directly), authenticate GitHub CLI with an account that has repository access, and verify access. Use `gh auth login --hostname github.com` and `gh repo view GAUSST/gaston-agentic` locally. After the switch, verify `dev update` for each collaborator. Never share credentials. Keep the repository public until migration is complete; older anonymous-only updaters cannot download private releases.
+
 ## v2.3.6
 
 - Link actual browser/backend executions directly to an existing acceptance task through the existing standalone tools, including scoped Docker. Reuse recent actual non-Docker isolated standalone receipts when workspace, known excluded runtime inputs, toolchain, selection and environment match; a later failure, cancellation, changed inputs or explicit force requires fresh evidence. No new mandatory verification stage. Unknown external services and Docker environments are not automatically transferred across tasks. Prepare the checkpoint before final runs so a Docker result is recorded once.
