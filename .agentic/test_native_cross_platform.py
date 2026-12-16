@@ -917,8 +917,9 @@ class NativePlatformTests(unittest.TestCase):
         import updater
         url = 'https://api.github.com/repos/publisher/gaston/releases/latest'
         error = URLError(ssl.SSLCertVerificationError(1, 'issuer unavailable'))
-        with patch.object(updater, 'urlopen', side_effect=error), \
+        with patch.object(updater, 'build_opener') as opener, \
              patch.object(updater, '_download_windows_native', return_value=b'ok') as native:
+            opener.return_value.open.side_effect = error
             with patch.object(updater.os, 'name', 'nt'):
                 self.assertEqual(updater._download(url, 16), b'ok')
             native.assert_called_once_with(url, 16)
@@ -927,8 +928,9 @@ class NativePlatformTests(unittest.TestCase):
                 with self.assertRaises(updater.UpdateError):
                     updater._download(url, 16)
             native.assert_not_called()
-        with patch.object(updater, 'urlopen', side_effect=URLError('offline')), \
+        with patch.object(updater, 'build_opener') as opener, \
              patch.object(updater, '_download_windows_native') as native:
+            opener.return_value.open.side_effect = URLError('offline')
             with patch.object(updater.os, 'name', 'nt'):
                 with self.assertRaises(updater.UpdateError):
                     updater._download(url, 16)
