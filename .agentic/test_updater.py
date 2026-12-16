@@ -19,6 +19,56 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class AuthenticatedTransportTests(unittest.TestCase):
+    URL = 'https://api.github.com/repos/GAUSST/gaston-agentic/releases/latest'
+
+    def test_private_retry_and_public_compatibility(self):
+        from urllib.error import HTTPError
+        from unittest.mock import MagicMock
+        reply = MagicMock()
+        reply.__enter__.return_value = reply
+        reply.geturl.return_value = self.URL
+        reply.headers = {}
+        reply.read.return_value = b'ok'
+        denied = HTTPError(self.URL, 404, 'private', {}, BytesIO())
+        with patch.object(updater, 'build_opener') as build, \
+             patch.object(updater, '_github_token', return_value='test_token') as token:
+            opener = build.return_value
+            opener.open.side_effect = [denied, reply]
+            self.assertEqual(updater._download(self.URL, 16), b'ok')
+            first, second = [call.args[0] for call in opener.open.call_args_list]
+            self.assertIsNone(first.get_header('Authorization'))
+            self.assertEqual(second.get_header('Authorization'), 'Bearer test_token')
+            token.assert_called_once()
+            token.reset_mock()
+            opener.open.side_effect = None
+            opener.open.return_value = reply
+            self.assertEqual(updater._download(self.URL, 16), b'ok')
+            token.assert_not_called()
+
+    def test_redirect_checks_host_before_request_and_drops_authorization(self):
+        from urllib.request import Request
+        req = Request(self.URL, headers={'Authorization': 'Bearer test_token'})
+        handler = updater._GitHubRedirect()
+        for url in ('https://evil.example/archive', 'http://codeload.github.com/archive',
+                    'https://api.github.com.evil.example/archive'):
+            with self.assertRaises(updater.UpdateError):
+                handler.redirect_request(req, None, 302, 'Found', {}, url)
+        redirect = handler.redirect_request(req, None, 302, 'Found', {},
+                                             'https://codeload.github.com/archive?token=temporary')
+        self.assertIsNone(redirect.get_header('Authorization'))
+
+    def test_other_publisher_never_uses_credentials(self):
+        from urllib.error import HTTPError
+        url = 'https://api.github.com/repos/other/project/releases/latest'
+        with patch.object(updater, 'build_opener') as build, \
+             patch.object(updater, '_github_token') as token:
+            build.return_value.open.side_effect = HTTPError(url, 404, 'private', {}, BytesIO())
+            with self.assertRaises(updater.UpdateError):
+                updater._download(url, 16)
+            token.assert_not_called()
+
+
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
