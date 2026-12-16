@@ -1,6 +1,6 @@
 """Verified, consent-based updates of Gaston's manifest-owned workspace toolkit.
 
-Source: an explicitly trusted public GitHub repository, configured per workspace
+Source: an explicitly trusted GitHub repository, configured per workspace
 with ``dev update --set-repo OWNER/REPO``. Only a GitHub-verified, signed,
 annotated release tag is accepted. The GitHub-provided commit archive is pinned
 to that tag's commit SHA; no manually assembled release ZIP is necessary.
@@ -27,7 +27,7 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener, urlopen
 import zipfile
 
 VERSION = re.compile(r'^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
@@ -112,7 +112,7 @@ def set_repository(root: Path, repository: str, *, confirm=input, display=print)
     if saved == repository:
         display(f'Gaston update source already set to {repository}')
         return
-    display('This public GitHub repository will be trusted to publish Gaston code: ' + repository)
+    display('This GitHub repository will be trusted to publish Gaston code: ' + repository)
     display('Updates are never applied automatically and require verified signed release tags.')
     if confirm(f'Type {repository} to trust this publisher: ').strip() != repository:
         raise UpdateError('Publisher confirmation declined; no changes made')
@@ -135,6 +135,49 @@ def _github_download_url(url: str, *, initial=False) -> None:
             or any(ord(c) <= 32 or ord(c) == 127 for c in url)
             or '\\' in url):
         raise UpdateError('Only trusted GitHub HTTPS endpoints are allowed')
+
+
+def _github_token():
+    """Use the user's existing GitHub CLI login, never project configuration."""
+    # Resolve PATH outside the current project, including on Windows. Do not
+    # execute a workspace-relative shim or pass credentials on a command line.
+    home = Path.home().resolve()
+    cwd = Path.cwd().resolve()
+    entries = [p for p in os.environ.get('PATH', '').split(os.pathsep)
+               if p and Path(p).is_absolute() and
+               (cwd == home or not Path(p).resolve().is_relative_to(cwd))]
+    gh = shutil.which('gh', path=os.pathsep.join(entries)) if entries else None
+    if not gh or not Path(gh).is_absolute():
+        return None
+    if cwd != home and Path(gh).resolve().is_relative_to(cwd):
+        return None
+    env = dict(os.environ)
+    env['GH_PROMPT_DISABLED'] = '1'
+    try:
+        result = subprocess.run([gh, 'auth', 'token', '--hostname', 'github.com'],
+                                cwd=home, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=5, check=False,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    try:
+        token = result.stdout.decode('ascii').strip()
+    except UnicodeError:
+        return None
+    return token if re.fullmatch(r'[A-Za-z0-9_-]{1,512}', token) else None
+
+
+class _GitHubRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _github_download_url(newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            # Never propagate API authorization across a redirect, even to
+            # codeload. GitHub provides its own short-lived archive URL.
+            redirected.remove_header('Authorization')
+        return redirected
 
 
 def _windows_system_curl() -> Path:
@@ -167,7 +210,7 @@ def _parse_windows_http_response(stdout: bytes) -> tuple[int, str]:
         raise UpdateError('Invalid Windows GitHub redirect encoding') from exc
 
 
-def _download_windows_native(url: str, limit: int) -> bytes:
+def _download_windows_native(url: str, limit: int, *, token=None) -> bytes:
     """Retry certificate-chain failures with Windows' native HTTPS transport.
 
     No user curl config, certificate override, insecure flag, PATH lookup or
@@ -197,9 +240,14 @@ def _download_windows_native(url: str, limit: int) -> bytes:
                 '--header', 'X-GitHub-Api-Version: 2022-11-28',
                 '--user-agent', AGENT, '--url', url,
             ]
+            # curl reads the header from stdin, not argv or disk.
+            options = {'stdin': subprocess.DEVNULL}
+            if token and urlsplit(url).netloc.lower() == 'api.github.com':
+                command.extend(['--header', '@-'])
+                options = {'input': ('Authorization: Bearer ' + token + '\n').encode('ascii')}
             try:
                 result = subprocess.run(
-                    command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                    command, cwd=directory, env=env, **options,
                     capture_output=True, timeout=remaining + 1, check=False,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                 )
@@ -215,6 +263,7 @@ def _download_windows_native(url: str, limit: int) -> bytes:
             if status in (301, 302, 303, 307, 308):
                 _github_download_url(redirect)
                 url = redirect
+                token = None
                 continue
             if status != 200 or not body.is_file():
                 raise UpdateError('Windows GitHub endpoint returned HTTP ' + str(status))
@@ -228,25 +277,47 @@ def _download_windows_native(url: str, limit: int) -> bytes:
 
 def _download(url: str, limit: int) -> bytes:
     _github_download_url(url, initial=True)
-    req = Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': AGENT,
-                                'X-GitHub-Api-Version': '2022-11-28'})
-    try:
-        with urlopen(req, timeout=10) as reply:
-            # GitHub's archive endpoint redirects to codeload.github.com.
-            actual = urlsplit(reply.geturl())
-            if actual.scheme != 'https' or actual.hostname not in ('api.github.com', 'codeload.github.com'):
-                raise UpdateError('GitHub redirected to an unexpected host')
-            if reply.headers.get('Content-Length') and int(reply.headers['Content-Length']) > limit:
-                raise UpdateError('GitHub response exceeded size limit')
-            payload = reply.read(limit + 1)
-            if len(payload) > limit:
-                raise UpdateError('GitHub response exceeded size limit')
-            return payload
-    except (HTTPError, URLError, TimeoutError, ssl.SSLCertVerificationError) as exc:
-        reason = exc.reason if isinstance(exc, URLError) else exc
-        if os.name == 'nt' and isinstance(reason, ssl.SSLCertVerificationError):
-            return _download_windows_native(url, limit)
-        raise UpdateError(f'Could not reach trusted GitHub release endpoint: {exc}') from exc
+    # Only the official Gaston channel uses existing GitHub credentials.
+    # Public downloads remain anonymous unless access or rate limits require
+    # authentication. Other explicitly configured publishers stay anonymous.
+    official = urlsplit(url).path.lower().startswith('/repos/gausst/gaston-agentic/')
+    token = None
+    for attempt in range(2):
+        req = Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': AGENT,
+                                    'X-GitHub-Api-Version': '2022-11-28'})
+        if token:
+            req.add_unredirected_header('Authorization', 'Bearer ' + token)
+        try:
+            with build_opener(_GitHubRedirect()).open(req, timeout=10) as reply:
+                _github_download_url(reply.geturl())
+                if reply.headers.get('Content-Length') and int(reply.headers['Content-Length']) > limit:
+                    raise UpdateError('GitHub response exceeded size limit')
+                payload = reply.read(limit + 1)
+                if len(payload) > limit:
+                    raise UpdateError('GitHub response exceeded size limit')
+                return payload
+        except HTTPError as exc:
+            status = exc.code
+            exc.close()
+            if attempt == 0 and official and status in (401, 403, 404, 429):
+                token = _github_token()
+                if token:
+                    continue
+            if status in (401, 403, 404, 429):
+                raise UpdateError(f'GitHub HTTP {status}: verify repository access or API rate limit. '
+                                  'For private Gaston releases, accept the invitation and authenticate GitHub CLI.') from None
+            raise UpdateError(f'GitHub release endpoint returned HTTP {status}') from None
+        except (URLError, TimeoutError, ssl.SSLCertVerificationError) as exc:
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            if os.name == 'nt' and isinstance(reason, ssl.SSLCertVerificationError):
+                if not token and official:
+                    token = _github_token()
+                return (_download_windows_native(url, limit, token=token) if token
+                        else _download_windows_native(url, limit))
+            # Exceptions can contain a private signed archive URL; never print it.
+            raise UpdateError('Could not reach trusted GitHub release endpoint (' +
+                              type(reason).__name__ + ')') from None
+    raise UpdateError('GitHub authentication unsuccessful')
 
 
 def _fetch_json(url: str) -> dict:
