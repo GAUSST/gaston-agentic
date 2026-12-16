@@ -402,7 +402,7 @@ class CompletionAndRecoveryTests(unittest.TestCase):
                     result=vm.wait_for_builder(folder.name,timeout_seconds=1)
                 self.assertTrue(result['builder_finished'],result);self.assertEqual(result['toolkit_release'],vm.TOOLKIT_RELEASE)
                 self.assertGreater(result['elapsed_wait_seconds'],1)
-                first=json.loads((folder/'wait-events.jsonl').read_text().splitlines()[0]);self.assertEqual(first['effective_timeout'],3600)
+                first=json.loads((folder/'wait-events.jsonl').read_text().splitlines()[0]);self.assertEqual(first['effective_timeout'],task_runtime.BUILDER_WAIT_SECONDS)
                 schema=next(t for t in vm.TOOLS if t['name']=='wait_for_builder')['inputSchema']
                 self.assertNotIn('timeout_seconds',schema['properties'])
             finally:child.wait(timeout=5)
