@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.3.6",
+  "release": "v2.3.7",
   "files": {
     ".agentic/hook_review_terminal.py": "dbc3683aaf77e68a0e0d111c726c7fefedbdcec844150aa8eb4fe5e35fd0997d",
     ".agentic/isolated_display.py": "d7757fdb1467fa2eccdb88b3f1581a1acd870ed5a689cb18cfd3e57823e58389",
@@ -55,7 +55,7 @@
     ".agentic/test_launcher.py": "b0c76887949816aef738ab325c253907e0adc0e1d6480e6ba03b43d40a64581e",
     ".agentic/test_lead_autonomy.py": "405b3ff69e7038e29fb11a62ea076e27978debfbce4e65bbf41511fb7325d10d",
     ".agentic/test_lead_workspace.py": "633124d83c791ec9b19b4341a942179598ee061dc69613ac2c9da5a3151d3936",
-    ".agentic/test_native_cross_platform.py": "0d159c448328908e0a1d97c4ebc94583a527965b260b217f11c44eed0395b741",
+    ".agentic/test_native_cross_platform.py": "df2341a4bc89b8c0300b53cd5348b0c86f4ce0aea30fd0d488bbd54ed3aa004c",
     ".agentic/test_project_continuity.py": "6f3e506dda93bf453b2ca07b88ac81e5d2c17f795c1b06cf3fe5a08e3c495074",
     ".agentic/test_release_integrity.py": "5446ac7541808054716a8bf51f778cc85e210edcc9a79998399a7839b53404dc",
     ".agentic/test_runtime_recovery.py": "85f2188a78b7b5ee119bb0a83e060ad297766dbe27355833df56475f16aef8bc",
@@ -101,11 +101,11 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "e5645338c88349b11574b364423cac8830f8322f85bf6702828fb49175ff289d",
     "gaston_cli.py": "1479441f8c6cfecc15939ffa378da2de134da2d64a541e77ea4bc008dfa12b36",
-    "pyproject.toml": "de8eb7f90eb0f2cb01f7285adce4576d9a6ce12221ebeb93770345473ba884e6",
-    ".agentic/updater.py": "b35732f6235c7163e62cd7dd50aef98c4a17abe0c84c5365295b8020025c9234",
-    ".agentic/test_updater.py": "8dd34914c13e0829e81ad94454034575b190efa69ed6699d4c52a907620e1215",
+    "pyproject.toml": "c8aed5206623264333ad1343faf72fd36e6c301c38fce8fff22da470b17b3242",
+    ".agentic/updater.py": "e68e07a3b25607480811a03e45572a5bf16a8e45f1e402954edf9b4763ba0e24",
+    ".agentic/test_updater.py": "8723440e7ee64177a257e67e35c492f1e47e597a417bd6b784ff187a7d8babdf",
     ".github/workflows/release.yml": "f507b16300e3bd47ce062ed6e55f2f6c3c6a68f4ab68ccfe8039dd28c37dfecc",
-    "docs/UPDATES.md": "3c4c9347aa2096ef1c5c191d9a0ac0673b66f134c1477860666b55b253ec9ef3",
+    "docs/UPDATES.md": "39ba896dd1362cdcb7b19a687fff48edb2c920e19e9834137bc2d394461b9fb1",
     ".agentic/test_engineering_quality_contract.py": "88793c3a11f7cb1793c81e7090000e4434e8200fc64b2e950fdd83c685bddd5c",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -154,5 +154,5 @@
     ".agentic/test_central_local_env.py": "a49f0fb0bb36846097141175f4a3461c4e7834b8756700ad47e03079607319eb",
     ".agentic/workspace_snapshot.py": "129a67b471b8d028ebee78dd5e36a1a913a4db3aa750f718e971498163fa9a54"
   },
-  "build": "2.3.6"
+  "build": "2.3.7"
 }
