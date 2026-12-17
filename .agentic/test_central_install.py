@@ -63,6 +63,48 @@ class CentralInstallTests(unittest.TestCase):
                 installer.install(self.source)
         self.assertEqual(protected.read_text(), 'keep')
 
+    def test_existing_installer_recovers_only_when_source_is_newer(self):
+        base = self.root / 'global'
+        existing = base / 'bootstrap'
+        scripts = installer.native_bin(existing)
+        scripts.mkdir(parents=True)
+        (existing / '.gaston-owner').write_text(installer.OWNER + '\n')
+        (scripts / ('dev.exe' if os.name == 'nt' else 'dev')).touch()
+        (scripts / ('python.exe' if os.name == 'nt' else 'python')).touch()
+        protected = existing / 'keep.txt'
+        protected.write_text('unchanged')
+        marker = base / 'update-called'
+        modules = {
+            '.agentic/updater.py': 'def version(tag): return tuple(map(int, tag[1:].split(".")))\n',
+            '.agentic/central_update.py': (
+                'from pathlib import Path\n'
+                'import os\n'
+                'def current_version(): return "v"+os.environ["FIXTURE_VERSION"]\n'
+                'def main(args):\n'
+                '    assert args == []\n'
+                '    (Path(os.environ["GASTON_GLOBAL_HOME"])/"update-called").touch()\n'
+                '    return 0\n'
+            ),
+        }
+        for rel, contents in modules.items():
+            data = contents.encode()
+            (self.source / rel).write_bytes(data)
+            self.payload['files'][rel] = hashlib.sha256(data).hexdigest()
+        self.write_manifest()
+        real_run = subprocess.run
+        def run_with_test_python(args, **kwargs):
+            return real_run([sys.executable, *args[1:]], **kwargs)
+        for installed, expected in (('1.6.0', False), ('1.7.0', False), ('1.5.5', True)):
+            with self.subTest(installed=installed), \
+                 patch.dict(os.environ, {'FIXTURE_VERSION': installed}), \
+                 patch.object(installer, 'home', return_value=base), \
+                 patch.object(installer, 'register_path'), \
+                 patch.object(installer.subprocess, 'run', side_effect=run_with_test_python):
+                self.assertEqual(installer.install(self.source), existing)
+                self.assertEqual(marker.exists(), expected)
+                self.assertEqual(protected.read_text(), 'unchanged')
+                self.assertTrue((existing / '.gaston-owner').is_file())
+
     def test_install_failure_removes_only_new_environment(self):
         base = self.root / 'global'
         base.mkdir()

@@ -2,6 +2,8 @@
 
 ## v2.3.8
 
+- Prefer the existing GitHub CLI login on official release requests before consuming anonymous IP quota; keep anonymous public access when no login exists or the login is stale. Report exhausted quotas distinctly, keep credentials scoped to official HTTPS requests, and preserve signed-tag, archive-integrity and consent checks. A newer explicitly invoked installer can recover a stale bootstrap through the same signed updater without replacing the bootstrap, changing projects, or downgrading the engine. Same/older installers remain offline and idempotent. Already installed anonymous-only clients cannot receive this fix until a trusted new engine or installer reaches the machine.
+
 - Preserve the original authorized deliverable independently of decomposed slice criteria in integrated checkpoint acceptance. Require Lead guidance to compare actual behavior to every requested feature and constraint, correct omissions and continue authorized work; preserve focused verification and existing valid receipts. Clarify recovery when the native client loses a Builder completion subscription. This does not change the subscription transport itself.
 
 ## v2.3.7
