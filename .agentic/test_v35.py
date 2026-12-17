@@ -424,4 +424,18 @@ class CompletionAndRecoveryTests(unittest.TestCase):
             self.assertEqual(built['changed_files'],['backend/a.java','backend/b.java']);self.assertTrue(built['interrupted'])
 
 
+class RequirementFidelityTests(unittest.TestCase):
+    def test_checkpoint_keeps_original_goal_and_retired_requirements(self):
+        goal='Implement A, B and C; do not change D'
+        items=[{'acceptance_criteria':['A works','B works']},
+               {'status':'superseded','acceptance_criteria':['C works','B works']}]
+        self.assertEqual(vm.checkpoint_requirements({'goal':goal},items),
+                         ['Complete original authorized deliverable: '+goal,
+                          'A works','B works','C works'])
+
+    def test_checkpoint_keeps_goal_even_without_slice_criteria(self):
+        self.assertEqual(vm.checkpoint_requirements({'goal':'Inspect A and B'},[]),
+                         ['Complete original authorized deliverable: Inspect A and B'])
+
+
 if __name__=='__main__':unittest.main()
