@@ -22,29 +22,80 @@ def digest(data):
 class AuthenticatedTransportTests(unittest.TestCase):
     URL = 'https://api.github.com/repos/GAUSST/gaston-agentic/releases/latest'
 
-    def test_private_retry_and_public_compatibility(self):
-        from urllib.error import HTTPError
+    @staticmethod
+    def reply(url):
         from unittest.mock import MagicMock
         reply = MagicMock()
         reply.__enter__.return_value = reply
-        reply.geturl.return_value = self.URL
+        reply.geturl.return_value = url
         reply.headers = {}
         reply.read.return_value = b'ok'
-        denied = HTTPError(self.URL, 404, 'private', {}, BytesIO())
+        return reply
+
+    def test_official_authenticated_first_avoids_anonymous_rate_limit(self):
+        from urllib.error import HTTPError
+        def open_request(request, **kwargs):
+            if request.get_header('Authorization') != 'Bearer test_token':
+                raise HTTPError(self.URL, 403, 'rate limit exceeded',
+                                {'X-RateLimit-Remaining': '0'}, BytesIO())
+            return self.reply(self.URL)
         with patch.object(updater, 'build_opener') as build, \
              patch.object(updater, '_github_token', return_value='test_token') as token:
+            build.return_value.open.side_effect = open_request
+            self.assertEqual(updater._download(self.URL, 16), b'ok')
+            build.return_value.open.assert_called_once()
+            token.assert_called_once()
+
+    def test_stale_login_retries_public_release_anonymously(self):
+        from urllib.error import HTTPError
+        denied = HTTPError(self.URL, 401, 'bad credentials', {}, BytesIO())
+        with patch.object(updater, 'build_opener') as build, \
+             patch.object(updater, '_github_token', return_value='stale_token'):
             opener = build.return_value
-            opener.open.side_effect = [denied, reply]
+            opener.open.side_effect = [denied, self.reply(self.URL)]
             self.assertEqual(updater._download(self.URL, 16), b'ok')
             first, second = [call.args[0] for call in opener.open.call_args_list]
-            self.assertIsNone(first.get_header('Authorization'))
-            self.assertEqual(second.get_header('Authorization'), 'Bearer test_token')
-            token.assert_called_once()
-            token.reset_mock()
-            opener.open.side_effect = None
-            opener.open.return_value = reply
+            self.assertEqual(first.get_header('Authorization'), 'Bearer stale_token')
+            self.assertIsNone(second.get_header('Authorization'))
+
+    def test_no_login_public_compatibility_and_rate_limit(self):
+        from urllib.error import HTTPError
+        with patch.object(updater, 'build_opener') as build, \
+             patch.object(updater, '_github_token', return_value=None):
+            opener = build.return_value
+            opener.open.return_value = self.reply(self.URL)
             self.assertEqual(updater._download(self.URL, 16), b'ok')
-            token.assert_not_called()
+            self.assertIsNone(opener.open.call_args.args[0].get_header('Authorization'))
+            opener.open.reset_mock()
+            opener.open.side_effect = HTTPError(self.URL, 403, 'rate limit exceeded',
+                                               {'X-RateLimit-Remaining': '0'}, BytesIO())
+            with self.assertRaisesRegex(updater.UpdateError, 'anonymous quota'):
+                updater._download(self.URL, 16)
+            opener.open.assert_called_once()
+
+    def test_authenticated_rate_limit_fails_closed_without_retry(self):
+        from urllib.error import HTTPError
+        for status, headers in ((403, {'X-RateLimit-Remaining': '0'}),
+                                (403, {'Retry-After': '60'}), (429, {})):
+            with self.subTest(status=status, headers=headers), \
+                 patch.object(updater, 'build_opener') as build, \
+                 patch.object(updater, '_github_token', return_value='test_token'):
+                opener = build.return_value
+                opener.open.side_effect = HTTPError(self.URL, status, 'denied', headers, BytesIO())
+                with self.assertRaisesRegex(updater.UpdateError, 'authenticated quota'):
+                    updater._download(self.URL, 16)
+                opener.open.assert_called_once()
+
+    def test_windows_tls_fallback_retains_official_authentication(self):
+        import ssl
+        from urllib.error import URLError
+        with patch.object(updater, 'build_opener') as build, \
+             patch.object(updater, '_github_token', return_value='test_token'), \
+             patch.object(updater, '_download_windows_native', return_value=b'ok') as native:
+            build.return_value.open.side_effect = URLError(ssl.SSLCertVerificationError(1, 'issuer'))
+            with patch.object(updater.os, 'name', 'nt'):
+                self.assertEqual(updater._download(self.URL, 16), b'ok')
+            native.assert_called_once_with(self.URL, 16, token='test_token')
 
     def test_redirect_checks_host_before_request_and_drops_authorization(self):
         from urllib.request import Request

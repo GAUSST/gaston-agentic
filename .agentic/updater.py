@@ -266,7 +266,7 @@ def _download_windows_native(url: str, limit: int, *, token=None) -> bytes:
                 token = None
                 continue
             if status != 200 or not body.is_file():
-                raise UpdateError('Windows GitHub endpoint returned HTTP ' + str(status))
+                raise _GitHubHTTPError(status)
             with body.open('rb') as stream:
                 payload = stream.read(limit + 1)
             if len(payload) > limit:
@@ -275,48 +275,67 @@ def _download_windows_native(url: str, limit: int, *, token=None) -> bytes:
     raise UpdateError('Too many GitHub redirects')
 
 
+class _GitHubHTTPError(UpdateError):
+    """Sanitized HTTP failure, shared by both HTTPS transports."""
+    def __init__(self, status: int, *, rate_limited=False):
+        self.status = status
+        self.rate_limited = rate_limited or status == 429
+        super().__init__(f'GitHub release endpoint returned HTTP {status}')
+
+
 def _download(url: str, limit: int) -> bytes:
     _github_download_url(url, initial=True)
-    # Only the official Gaston channel uses existing GitHub credentials.
-    # Public downloads remain anonymous unless access or rate limits require
-    # authentication. Other explicitly configured publishers stay anonymous.
+    # Use the official publisher's existing GitHub CLI login before consuming
+    # anonymous IP quota. Never use credentials for another publisher.
     official = urlsplit(url).path.lower().startswith('/repos/gausst/gaston-agentic/')
-    token = None
+    token = _github_token() if official else None
     for attempt in range(2):
         req = Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': AGENT,
                                     'X-GitHub-Api-Version': '2022-11-28'})
         if token:
             req.add_unredirected_header('Authorization', 'Bearer ' + token)
         try:
-            with build_opener(_GitHubRedirect()).open(req, timeout=10) as reply:
-                _github_download_url(reply.geturl())
-                if reply.headers.get('Content-Length') and int(reply.headers['Content-Length']) > limit:
-                    raise UpdateError('GitHub response exceeded size limit')
-                payload = reply.read(limit + 1)
-                if len(payload) > limit:
-                    raise UpdateError('GitHub response exceeded size limit')
-                return payload
-        except HTTPError as exc:
-            status = exc.code
-            exc.close()
-            if attempt == 0 and official and status in (401, 403, 404, 429):
-                token = _github_token()
-                if token:
-                    continue
-            if status in (401, 403, 404, 429):
-                raise UpdateError(f'GitHub HTTP {status}: verify repository access or API rate limit. '
+            try:
+                with build_opener(_GitHubRedirect()).open(req, timeout=10) as reply:
+                    _github_download_url(reply.geturl())
+                    if reply.headers.get('Content-Length') and int(reply.headers['Content-Length']) > limit:
+                        raise UpdateError('GitHub response exceeded size limit')
+                    payload = reply.read(limit + 1)
+                    if len(payload) > limit:
+                        raise UpdateError('GitHub response exceeded size limit')
+                    return payload
+            except HTTPError as exc:
+                status = exc.code
+                headers = exc.headers or {}
+                limited = (status == 403 and (
+                    headers.get('X-RateLimit-Remaining') == '0'
+                    or bool(headers.get('Retry-After'))
+                    or 'rate limit' in str(exc.reason).lower()))
+                exc.close()
+                raise _GitHubHTTPError(status, rate_limited=limited) from None
+            except (URLError, TimeoutError, ssl.SSLCertVerificationError) as exc:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                if os.name == 'nt' and isinstance(reason, ssl.SSLCertVerificationError):
+                    return (_download_windows_native(url, limit, token=token) if token
+                            else _download_windows_native(url, limit))
+                # Exceptions can contain a private signed archive URL.
+                raise UpdateError('Could not reach trusted GitHub release endpoint (' +
+                                  type(reason).__name__ + ')') from None
+        except _GitHubHTTPError as exc:
+            if attempt == 0 and token and not exc.rate_limited and exc.status in (401, 403, 404):
+                # A stale login must not break a public release. Retry once
+                # anonymously, never send credentials to another host.
+                token = None
+                continue
+            if exc.rate_limited:
+                raise UpdateError(f'GitHub API rate limit exceeded (HTTP {exc.status}); '
+                                  'no release was installed. ' +
+                                  ('Wait for the authenticated quota to reset.'
+                                   if token else 'Authenticate GitHub CLI or wait for the anonymous quota to reset.')) from None
+            if exc.status in (401, 403, 404):
+                raise UpdateError(f'GitHub HTTP {exc.status}: verify repository access or API rate limit. '
                                   'For private Gaston releases, accept the invitation and authenticate GitHub CLI.') from None
-            raise UpdateError(f'GitHub release endpoint returned HTTP {status}') from None
-        except (URLError, TimeoutError, ssl.SSLCertVerificationError) as exc:
-            reason = exc.reason if isinstance(exc, URLError) else exc
-            if os.name == 'nt' and isinstance(reason, ssl.SSLCertVerificationError):
-                if not token and official:
-                    token = _github_token()
-                return (_download_windows_native(url, limit, token=token) if token
-                        else _download_windows_native(url, limit))
-            # Exceptions can contain a private signed archive URL; never print it.
-            raise UpdateError('Could not reach trusted GitHub release endpoint (' +
-                              type(reason).__name__ + ')') from None
+            raise
     raise UpdateError('GitHub authentication unsuccessful')
 
 
