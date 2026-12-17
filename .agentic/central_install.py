@@ -92,6 +92,38 @@ def register_path(environment: Path) -> None:
         ensure_path_profile(Path.home(), os.environ.get('SHELL', ''))
 
 
+def _installation_env() -> dict:
+    return {k:v for k,v in os.environ.items() if k not in (
+        'PYTHONPATH', 'PYTHONHOME', 'GASTON_ROOT', 'GASTON_ENGINE_PROJECT',
+        'GASTON_ACTIVE_VERSION', 'GASTON_ENGINE_MODE')}
+
+
+def repair_existing(source: Path, environment: Path, base: Path) -> None:
+    """An explicit newer installer can recover a stale installed updater.
+
+    Do not overwrite the bootstrap or active version. Run the new updater
+    from the checked source snapshot with the installed interpreter, and
+    let its ordinary signed-release, consent and activation checks decide.
+    The same/older installer is an offline, idempotent operation.
+    """
+    python = native_bin(environment) / ('python.exe' if os.name == 'nt' else 'python')
+    if not python.is_file():
+        raise RuntimeError('Installed Gaston bootstrap interpreter is missing')
+    with tempfile.TemporaryDirectory(prefix='gaston-repair-') as temp:
+        snapshot = Path(temp) / 'source'
+        build = source_snapshot(source, snapshot)
+        env = _installation_env()
+        env['GASTON_GLOBAL_HOME'] = str(base)
+        script = (
+            'import sys; sys.path.insert(0, sys.argv[1]); '
+            'from updater import version; from central_update import current_version, main; '
+            'raise SystemExit(main([]) if version("v"+sys.argv[2]) > version(current_version()) else 0)'
+        )
+        subprocess.run([str(python), '-I', '-c', script,
+                        str(snapshot / '.agentic'), build],
+                       check=True, env=env, cwd=temp)
+
+
 def install(source: Path = ROOT, wheel: Path | None = None) -> Path:
     source = source.resolve()
     base = home()
@@ -105,6 +137,7 @@ def install(source: Path = ROOT, wheel: Path | None = None) -> Path:
             raise RuntimeError('Existing bootstrap directory is not owned by Gaston')
         if not (native_bin(environment) / ('dev.exe' if os.name == 'nt' else 'dev')).is_file():
             raise RuntimeError('Incomplete installation; remove only the owned bootstrap directory and retry')
+        repair_existing(source, environment, base)
         register_path(environment)
         return environment
     # Use an exclusive directory creation as the installation lock. Venvs cannot
@@ -116,7 +149,7 @@ def install(source: Path = ROOT, wheel: Path | None = None) -> Path:
             version = source_snapshot(source, snapshot)
             venv.EnvBuilder(with_pip=True).create(environment)
             python = native_bin(environment) / ('python.exe' if os.name == 'nt' else 'python')
-            env = {k:v for k,v in os.environ.items() if k not in ('PYTHONPATH','PYTHONHOME','GASTON_ROOT','GASTON_ENGINE_PROJECT','GASTON_ACTIVE_VERSION','GASTON_ENGINE_MODE')}
+            env = _installation_env()
             package = str(wheel.resolve()) if wheel else str(snapshot)
             subprocess.run([str(python), '-I', '-m', 'pip', 'install', '--disable-pip-version-check', package], check=True, env=env, cwd=temp)
             subprocess.run([str(python), '-I', '-c', 'from importlib.metadata import version; import gaston_engine; assert version("gaston-agentic-cli") == '+repr(version)], check=True, env=env, cwd=temp)

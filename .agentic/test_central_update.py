@@ -93,6 +93,56 @@ class CentralUpdaterTests(unittest.TestCase):
             central_update.suggest_update(output=output.append)
         self.assertEqual(output, [])
 
+    def test_global_update_authenticates_through_signed_archive_activation(self):
+        import updater
+        import zipfile
+        from urllib.error import HTTPError
+        from unittest.mock import MagicMock
+        tag = "v7.8.9"
+        manifest, payload = candidate(tag)
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for rel, (data, _) in payload.items():
+                bundle.writestr("release/" + rel, data)
+        prefix = "https://api.github.com/repos/GAUSST/gaston-agentic/"
+        sha, signed_sha = "a"*40, "b"*40
+        responses = {
+            prefix+"releases/latest": {"tag_name":tag, "published_at":"2026-12-01T00:00:00Z"},
+            prefix+"git/ref/tags/"+tag: {"object":{"type":"tag","sha":signed_sha}},
+            prefix+"git/tags/"+signed_sha: {"tag":tag,"verification":{"verified":True,"reason":"valid"},
+                                            "object":{"type":"commit","sha":sha}},
+            prefix+"zipball/"+sha: archive.getvalue(),
+        }
+        seen = []
+        def open_request(request, **kwargs):
+            url = request.full_url
+            seen.append(url)
+            if request.get_header("Authorization") != "Bearer fixture_token":
+                raise HTTPError(url, 403, "rate limit exceeded", {"X-RateLimit-Remaining":"0"}, io.BytesIO())
+            value = responses[url]
+            data = value if isinstance(value, bytes) else json.dumps(value).encode()
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.geturl.return_value = url
+            response.headers = {}
+            response.read.return_value = data
+            return response
+        with patch.dict(os.environ, {"GASTON_GLOBAL_HOME":str(self.root)}), \
+             patch("importlib.metadata.version", return_value="2.3.7"), \
+             patch.object(updater, "_github_token", return_value="fixture_token"), \
+             patch.object(updater, "build_opener") as build, \
+             patch("central_update._refresh_project_hooks"):
+            build.return_value.open.side_effect = open_request
+            prompts = []
+            self.assertEqual(central_update.command([], confirm=lambda q: prompts.append(q) or "n"), 0)
+            self.assertFalse(central_update.pointer_file(self.root).exists())
+            self.assertEqual(seen, list(responses))
+            seen.clear()
+            self.assertEqual(central_update.command([], confirm=lambda q: prompts.append(q) or ""), 0)
+            self.assertEqual(seen, list(responses))
+            self.assertEqual(len(prompts), 2)
+            self.assertEqual(central_update.active_path(self.root), self.root / "versions" / tag)
+
     def test_global_update_default_yes_and_no(self):
         manifest, payload = candidate()
         for answer in ("n", ""):
