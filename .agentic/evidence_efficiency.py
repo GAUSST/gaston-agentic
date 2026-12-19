@@ -231,6 +231,29 @@ def matching_standalone(root,kind,project,selection,context,current=()):
     return last
 
 
+def matching_task_web(root,project,selection,context,current):
+    """Return the latest exact task receipt, never a new acceptance assertion."""
+    if not context:return None
+    rows=[row for row in current if row.get('kind')=='web'
+          and (row.get('parameters') or {}).get('project')==project]
+    exact=[row for row in rows if all((row.get('parameters') or {}).get(k)==v
+                                     for k,v in selection.items())]
+    if not exact:return None
+    last=exact[-1]
+    params=last.get('parameters') or {}
+    source=last.get('reused_from') or {}
+    recorded=source.get('recorded_at',last.get('recorded_at'))
+    if (not isinstance(recorded,(int,float)) or not 0<=time.time()-recorded<=CACHE_MAX_AGE_SECONDS
+            or params.get('isolated_receipt_context')!=context
+            or last.get('result')!='pass' or not standalone_pass('web',last.get('evidence') or {})):
+        return None
+    if any(row.get('result')!='pass' and row.get('recorded_at',0)>=recorded for row in rows):return None
+    if any(row.get('kind')=='web' and row.get('project')==project and row.get('context')==context
+           and row.get('result')!='pass' and row.get('recorded_at',0)>=recorded
+           for row in standalone_rows(root)):return None
+    return last
+
+
 def focused_test_selector(root: Path, folder: Path, project: str | None) -> str | None:
     """Only explicitly changed existing Java tests, not guessed source-to-test mappings."""
     if not isinstance(project,str) or not project:return None
