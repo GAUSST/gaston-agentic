@@ -3,7 +3,7 @@
 ## v2.3.9
 
 - Share one native Builder completion subscription across duplicate requests. Each attached client request receives the real outcome; cancelling one does not cancel the others, and a replacement waits for the cancelled subscription to settle.
-- Reuse an actual current task-linked isolated browser receipt only for the same selection, matching runtime and workspace inputs, within its original freshness window. Force, later failures, input changes, unproven isolation and Docker continue to require fresh execution when a new check is requested.
+- Reuse an actual current task-linked isolated browser receipt only for the same selection, matching runtime and workspace inputs, within its original freshness window. Fingerprint the JDK actually selected by the managed runners, including both Java and Javac, rather than the unrelated PATH default. Force, later failures, input changes, unproven isolation and Docker continue to require fresh execution when a new check is requested.
 
 - Preserve the planned item goal even when delegation narrows its implementation brief. For a single-item plan bind the original overall goal to its acceptance criteria and only reuse a complete slice as a checkpoint if that goal was included. This ensures structurally recorded requirements are retained; semantic review remains the Lead’s responsibility.
 
