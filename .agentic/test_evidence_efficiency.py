@@ -377,14 +377,27 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         if os.name=='posix':self.assertEqual(stat.S_IMODE(log_path.stat().st_mode),0o600)
 
     def test_environment_fingerprint_detects_toolchain_change(self):
-        wrapper=self.project/'mvnw';wrapper.write_text('v1');wrapper.chmod(0o755)
-        java=self.root/'java';java.write_text('java');java.chmod(0o755)
-        with patch.object(efficient.shutil,'which',side_effect=lambda cmd:str(java) if cmd=='java' else None):
+        wrapper=self.project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
+        wrapper.write_text('v1');wrapper.chmod(0o755)
+        homes=[self.root/'jdk17',self.root/'jdk25']
+        suffix='.exe' if os.name=='nt' else ''
+        for home in homes:
+            (home/'bin').mkdir(parents=True)
+            for name in ('java','javac'):
+                binary=home/'bin'/(name+suffix);binary.write_text(name);binary.chmod(0o755)
+        jdk17={'home':str(homes[0]),'version':17}
+        jdk25={'home':str(homes[1]),'version':25}
+        with patch.object(backend_runner,'installed_jdks',return_value=[jdk17,jdk25]), \
+             patch.object(backend_runner,'select_jdk',return_value=jdk17) as select:
             initial=REAL_ENV_FINGERPRINT(self.root,'backend')
             self.assertIsNotNone(initial)
-            wrapper.write_text('v2-compiler')
+            select.return_value=jdk25
             changed=REAL_ENV_FINGERPRINT(self.root,'backend')
             self.assertNotEqual(initial,changed)
+            wrapper.write_text('v2-compiler')
+            self.assertNotEqual(changed,REAL_ENV_FINGERPRINT(self.root,'backend'))
+            select.return_value=None
+            self.assertIsNone(REAL_ENV_FINGERPRINT(self.root,'backend'))
 
     def test_backend_html_fixture_is_not_web_app(self):
         areas,_=verification_planner.infer_path_areas(['backend/src/test/resources/fixtures/sample.html'])
