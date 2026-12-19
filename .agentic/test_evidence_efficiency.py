@@ -256,6 +256,33 @@ class EvidenceEfficiencyTests(unittest.TestCase):
             self.assertTrue(rows[-1]['evidence']['docker_allowed'])
             self.assertEqual(run.call_count,3)
 
+    def test_task_linked_browser_reuses_original_receipt_and_force_runs(self):
+        passed={'status':'pass','project':'dashboard','network_allowed':False,'network_enforced':True,
+                'managed_application':True,'process_cleanup':'complete','endpoint_cleanup':'confirmed_closed',
+                'browser':{'status':'pass','visible':False,'evidence':{'exit_code':0}}}
+        with patch.object(efficient,'standalone_context',return_value='exact-web-runtime') as context, \
+             patch.object(vm,'run_project_web_tests',return_value=passed) as run:
+            task='task-one-0001'
+            args=(task,'web','dashboard')
+            first=vm.run_task_acceptance_check(*args,browser_project='dev')
+            repeat=vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertTrue(repeat['reused'],repeat)
+            self.assertEqual(first['check_id'],repeat['check_id'])
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(len(audit.current(self.folders[task])),1)
+            fresh=vm.run_task_acceptance_check(*args,browser_project='dev',force=True)
+            self.assertNotEqual(fresh['check_id'],first['check_id'])
+            self.assertEqual(run.call_count,2)
+            context.return_value='changed-runtime'
+            vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertEqual(run.call_count,3)
+            run.return_value={**passed,'status':'fail'}
+            vm.run_task_acceptance_check(*args,browser_project='responsive')
+            run.return_value=passed
+            again=vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertNotIn('reused',again)
+            self.assertEqual(run.call_count,5)
+
     def test_unchanged_web_and_api_are_not_cached(self):
         with patch.object(vm,'run_project_web_tests',return_value={'status':'pass','runner':'playwright'}) as run:
             vm.run_task_acceptance_check('task-one-0001','web','backend')

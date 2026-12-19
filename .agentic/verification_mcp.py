@@ -78,7 +78,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'feedback':{'type':'string','description':'Complete reviewed implementation defects and requested edits'},'specification_files':{'type':'array','items':{'type':'string'},'description':'Optional additional workspace-relative specification documents'},'risk':{'type':'string','enum':['normal','high']}},'required':['task_id','feedback'],'additionalProperties':False}},
     {'name':'verify_delegated_backend_task','description':'Record independent backend test results and code review, reusing current results when available. A backend pass alone never finalizes a task with incomplete required gates. Run other gates and finalize separately.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
-    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is retained rather than duplicated. If already waiting, continue independent work or let the original subscription finish; do not poll or register another wait. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
+    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
@@ -1373,7 +1373,7 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
         except ValueError as exc:return response('blocked',reason=str(exc))
         if not isinstance(preflight,str) or not preflight.strip():return response('blocked',reason='Lead must inspect existing contracts and record concrete preflight findings before handoff')
         # Never silently omit planned criteria when providing a more precise brief.
-        acceptance_criteria=list(dict.fromkeys(item['acceptance_criteria']+(acceptance_criteria or [])))
+        acceptance_criteria=planned_slice_requirements(plan,item,goal.strip(),acceptance_criteria)
         try:orch._scope_conflicts(ROOT,item['paths'])
         except ValueError as exc:return response('blocked',reason=str(exc))
     with redirect_stdout(sys.stderr):
@@ -1540,7 +1540,8 @@ def _checkpoint_current(folder):
 def _requires_integrated_checkpoint(folder):
     task=orch.read_record(folder/'task.json')
     if not task.get('work_plan_id') or task.get('checkpoint_acceptance'):return False
-    return len(orch.get_plan(ROOT,task['work_plan_id'])['items'])>1
+    plan=orch.get_plan(ROOT,task['work_plan_id'])
+    return len(plan['items'])>1 or not single_slice_covers_plan(plan,task)
 
 def _acceptance_state(folder,task_id,record):
     import eng,task_runtime
@@ -2023,18 +2024,30 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     # checks deliberately run fresh; never infer them from a previous smoke test.
     workspace_before=None
     env_digest=None
-    if (kind in ('backend','web') and project is not None and before and not force
+    context=None
+    if (kind in ('backend','web') and project is not None and before
             and not allow_network and not allow_docker and not reservation['parallel_with']
             and not (folder/'recovery-generation.json').exists() and _checkpoint_current_for_receipt(folder)):
         selection={'test_filter':test_filter,'browser_project':browser_project}
         context=evidence_efficiency.standalone_context(ROOT,kind,project)
-        prior=evidence_efficiency.matching_standalone(ROOT,kind,project,selection,context,
-                                                     acceptance_audit.current(folder))
+        current=acceptance_audit.current(folder)
+        # Task-linked browser executions are also reusable. Previously only
+        # standalone-to-task transfer was supported, so repeated acceptance
+        # calls restarted the whole managed application and browser.
+        if not force and kind=='web':
+            linked=evidence_efficiency.matching_task_web(ROOT,project,selection,context,current)
+            if (linked and not (cancel_event and cancel_event.is_set())
+                    and _authorized_delegate() and acceptance_audit.revision_fingerprint(folder)==before
+                    and evidence_efficiency.standalone_context(ROOT,kind,project)==context):
+                return response('pass',task_id=task_id,check_id=linked['id'],kind=kind,
+                                evidence=linked['evidence'],reused=True,
+                                note='Reused the current actual browser execution on identical isolated inputs; use force for a fresh run.')
+        prior=None if force else evidence_efficiency.matching_standalone(ROOT,kind,project,selection,context,current)
         if (prior and not (cancel_event and cancel_event.is_set())
                 and _authorized_delegate() and acceptance_audit.revision_fingerprint(folder)==before
                 and evidence_efficiency.standalone_context(ROOT,kind,project)==context):
             params={'project':project,**selection,'network_allowed':False,'network_enforced':True,
-                    'verification_read_scope':reservation['read_scope']}
+                    'verification_read_scope':reservation['read_scope'],'isolated_receipt_context':context}
             if evidence_fingerprints is not None:
                 params['verification_scope_fingerprints']=evidence_fingerprints
                 if evidence_context:params['scoped_task_context']=evidence_context
@@ -2142,6 +2155,9 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         if before and after and after!=before:
             result['changed_verification_inputs']=acceptance_audit.changed_inputs(before_inputs,after_inputs)
     params['verification_read_scope']=reservation['read_scope']
+    if (kind=='web' and context and result.get('project')==project
+            and evidence_efficiency.standalone_context(ROOT,kind,project)==context):
+        params['isolated_receipt_context']=context
     entry=acceptance_audit.record(folder,kind,result,parameters=params)
     return response(result.get('status','blocked'),task_id=task_id,
                     check_id=entry['id'],kind=kind,evidence=result,parallel_with=reservation['parallel_with'],verification_read_scope=reservation['read_scope'],
@@ -2330,7 +2346,7 @@ def start_lead_implementation(args):
         plan,item=orch.select_item(ROOT,pid,iid,'lead','implement')
     orch._scope_conflicts(ROOT,item['paths'])
     with redirect_stdout(sys.stderr):
-        tid=eng.new_task(item['goal'],accept=item['acceptance_criteria']);folder=eng.run_dir(tid)
+        tid=eng.new_task(item['goal'],accept=planned_slice_requirements(plan,item,item['goal']));folder=eng.run_dir(tid)
         task=eng.load_json(folder/'task.json');task.update(owner='lead',work_plan_id=pid,work_item_id=iid,write_scope=item['paths']);eng.write_json(folder/'task.json',task)
         orch.put(folder/'build.json',{'status':'in_progress','changed_files':[],'questions':[],'implementation_owner':'lead'})
         orch.snapshot_native_lead_scope(ROOT,folder)
@@ -2471,6 +2487,23 @@ def review_work_slice(args):
                     note='Implementation review complete. Continue remaining work; verify the combined changes once at final acceptance.')
 
 
+def planned_slice_requirements(plan,item,goal,extra=None):
+    """A single-item plan has no later integrated review to recover omissions."""
+    criteria=list(dict.fromkeys(item['acceptance_criteria']+(extra or [])))
+    if len(plan['items'])==1 and plan['goal']!=goal:
+        criteria=list(dict.fromkeys(['Complete original authorized deliverable: '+plan['goal'],*criteria]))
+    if item['goal']!=goal:
+        criteria=list(dict.fromkeys(['Complete planned work item: '+item['goal'],*criteria]))
+    return criteria
+
+
+def single_slice_covers_plan(plan,task):
+    """Check that the original goal is actually bound to the reviewed task."""
+    criteria=task.get('acceptance_criteria') or []
+    return (task.get('goal')==plan['goal']
+            or 'Complete original authorized deliverable: '+plan['goal'] in criteria)
+
+
 def checkpoint_requirements(plan, items):
     # Retain the original deliverable independently of decomposed criteria.
     # Retired items are not proof, but their obligations must not disappear.
@@ -2489,7 +2522,9 @@ def prepare_checkpoint_acceptance(args):
             next_step='Inspect task_acceptance_report pending_calls; run only missing, failed or affected checks')
     ids=[x['task_id'] for x in report['items'] if x.get('task_id')]
     if not ids:return response('ready',work_plan=report,note='Inspection-only plan; no implementation or acceptance claim')
-    if len(ids)==1 and len(report['items'])==1 and delegation_status(ids[0]).get('all_passed'):
+    if (len(ids)==1 and len(report['items'])==1
+            and single_slice_covers_plan(plan,orch.read_record(project_state(ROOT)/'runs'/ids[0]/'task.json'))
+            and delegation_status(ids[0]).get('all_passed')):
         plan['checkpoint_task_id']=ids[0];orch.put(orch.plan_file(ROOT,pid),plan)
         return response('ready',task_id=ids[0],work_plan=orch.plan_status(ROOT,pid),note='One fully verified slice; reuse its current acceptance without rerun')
     paths=set()
@@ -2711,6 +2746,8 @@ def _standalone_verification(kind,project,run,*,receipt_options=None,task_id=Non
                     params['verification_scope_fingerprints']=reservation['fingerprints']
                     task_context=acceptance_audit.scoped_task_context(folder)
                     if task_context:params['scoped_task_context']=task_context
+                if context and evidence_efficiency.standalone_context(ROOT,kind,project)==context:
+                    params['isolated_receipt_context']=context
                 entry=acceptance_audit.record(folder,kind,checked,parameters=params)
                 out.update(status=checked['status'],task_id=task_id,check_id=entry['id'],acceptance_recorded=True)
             if context and _authorized_delegate() and evidence_efficiency.standalone_context(ROOT,kind,project)==context:
@@ -2978,14 +3015,45 @@ def main():
         else:result={'jsonrpc':'2.0','id':req['id'],'result':out}
         if cancel_event is None or not cancel_event.is_set():send(result)
 
-    def background_wait(req, event, task_key=None):
-        """Only the owning request may release its subscription slot."""
+    def background_wait(req, event):
         try:reply(req,event)
         finally:
             with waits_lock:
                 if waits.get(req['id']) is event:waits.pop(req['id'],None)
-                if task_key is not None and builder_waits.get(task_key) is event:
-                    builder_waits.pop(task_key,None)
+
+    def shared_builder_wait(task_key, group, predecessor):
+        # A replacement must not race the cancelled attempt's wait_guard.finish.
+        if predecessor is not None:predecessor['done'].wait()
+        event=group['event']
+        def progress(elapsed, stage):
+            with waits_lock:
+                for subscriber in group['subscribers'].values():
+                    token=subscriber.get('params',{}).get('_meta',{}).get('progressToken')
+                    if token is not None:
+                        send({'jsonrpc':'2.0','method':'notifications/progress','params':{
+                            'progressToken':token,'progress':elapsed,
+                            'message':f'Builder: {stage} (waiting {int(elapsed)}s; completion unknown)'}})
+        try:
+            if not event.is_set():
+                out=handle(group['request'],cancel_event=event,progress=progress)
+                with waits_lock:
+                    if not event.is_set():
+                        for request_id in group['subscribers']:
+                            result={'jsonrpc':'2.0','id':request_id}
+                            result.update(out if 'error' in out else {'result':out})
+                            send(result)
+                    # Remove the group atomically with publishing its outcome.
+                    if builder_waits.get(task_key) is group:builder_waits.pop(task_key,None)
+                    for request_id in group['subscribers']:
+                        if waits.get(request_id) is group:waits.pop(request_id,None)
+                    group['subscribers'].clear()
+        finally:
+            with waits_lock:
+                if builder_waits.get(task_key) is group:builder_waits.pop(task_key,None)
+                for request_id in group['subscribers']:
+                    if waits.get(request_id) is group:waits.pop(request_id,None)
+                group['subscribers'].clear()
+                group['done'].set()
 
     try:
         for line in sys.stdin:
@@ -2994,8 +3062,12 @@ def main():
                 if not isinstance(req,dict):continue
                 if req.get('method')=='notifications/cancelled':
                     with waits_lock:
-                        event=waits.get(req.get('params',{}).get('requestId'))
-                        if event:event.set()
+                        request_id=req.get('params',{}).get('requestId')
+                        entry=waits.pop(request_id,None)
+                        if isinstance(entry,dict):
+                            entry['subscribers'].pop(request_id,None)
+                            if not entry['subscribers']:entry['event'].set()
+                        elif entry:entry.set()
                     continue
                 if 'id' not in req:continue
                 if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
@@ -3004,28 +3076,28 @@ def main():
                     args=req.get('params',{}).get('arguments')
                     task_key=args.get('task_id') if is_builder_wait and isinstance(args,dict) else None
                     if not isinstance(task_key,str) or not re.fullmatch(r'[a-z0-9-]{8,120}',task_key):task_key=None
-                    with waits_lock:
-                        existing=builder_waits.get(task_key) if task_key is not None else None
-                        duplicate=existing is not None and not existing.is_set()
-                        if not duplicate:
-                            waits[req['id']]=event
-                            if task_key is not None:builder_waits[task_key]=event
-                    if duplicate:
-                        out=response('pending',task_id=task_key,builder_finished=False,subscription_active=True,
-                                     reason='Existing Builder completion subscription is still active',
-                                     next_action='Use the original completion notification while it is attached. If the native client lost it, cancel that subscription and reattach once; a pending response is not completion. Do not end unfinished authorized work or poll repeatedly.')
-                        send({'jsonrpc':'2.0','id':req['id'],'result':{
-                            'content':[{'type':'text','text':json.dumps(out,ensure_ascii=False,separators=(',',':'))}],
-                            'isError':False}})
-                        continue
-                    Thread(target=background_wait,args=(req,event,task_key),daemon=is_builder_wait).start()
+                    if task_key is not None:
+                        with waits_lock:
+                            existing=builder_waits.get(task_key)
+                            if existing is not None and not existing['event'].is_set():
+                                existing['subscribers'][req['id']]=req
+                                waits[req['id']]=existing
+                                continue
+                            group={'event':event,'done':Event(),'request':req,'subscribers':{req['id']:req}}
+                            builder_waits[task_key]=group
+                            waits[req['id']]=group
+                        Thread(target=shared_builder_wait,args=(task_key,group,existing),daemon=True).start()
+                    else:
+                        with waits_lock:waits[req['id']]=event
+                        Thread(target=background_wait,args=(req,event),daemon=is_builder_wait).start()
                 else:reply(req)
             except (ValueError,TypeError) as exc:
                 send({'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':str(exc)}})
     finally:
         # A closed Lead session drops its subscriptions, not implementation work.
         with waits_lock:
-            for event in waits.values():event.set()
+            for entry in waits.values():
+                (entry['event'] if isinstance(entry,dict) else entry).set()
 
 
 if __name__=='__main__':main()

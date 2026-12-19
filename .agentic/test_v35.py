@@ -433,6 +433,18 @@ class RequirementFidelityTests(unittest.TestCase):
                          ['Complete original authorized deliverable: '+goal,
                           'A works','B works','C works'])
 
+    def test_single_slice_preserves_full_plan_and_planned_item(self):
+        item={'goal':'Implement A','acceptance_criteria':['A works']}
+        plan={'goal':'Implement A and B; preserve C','items':{'a':item}}
+        criteria=vm.planned_slice_requirements(plan,item,'Fix A',['new detail'])
+        self.assertEqual(criteria,['Complete planned work item: Implement A',
+            'Complete original authorized deliverable: Implement A and B; preserve C','A works','new detail'])
+        self.assertTrue(vm.single_slice_covers_plan(plan,{'goal':'Fix A','acceptance_criteria':criteria}))
+        self.assertFalse(vm.single_slice_covers_plan(plan,{'goal':'Fix A','acceptance_criteria':['A works']}))
+        self.assertTrue(vm.single_slice_covers_plan(plan,{'goal':plan['goal']}))
+        plan['items']['b']={'goal':'Implement B'}
+        self.assertEqual(vm.planned_slice_requirements(plan,item,item['goal']),['A works'])
+
     def test_checkpoint_keeps_goal_even_without_slice_criteria(self):
         self.assertEqual(vm.checkpoint_requirements({'goal':'Inspect A and B'},[]),
                          ['Complete original authorized deliverable: Inspect A and B'])
