@@ -138,7 +138,7 @@ _schema('inspect_workspace_files','Batch concurrent read-only checks for explici
 _schema('record_lead_inspection','Record independent Lead evidence (exact files, findings, decisions and gaps) for an inspection item; do not delegate inspection to Builder.',{'plan_id':_str,'item_id':_str,'evidence':_str,'followup_items':{'type':'array','items':_item_schema,'description':'Required for newly discovered implementation gaps not already planned; add specific remediation work now'}},['plan_id','item_id','evidence'])
 _schema('start_lead_implementation','Open a small Lead-owned local implementation/test setup slice, no Builder. Use plan_id/item_id or goal, exact paths and acceptance_criteria. Use only authorized development scope.',{'plan_id':_str,'item_id':_str,'goal':_str,'paths':_strings,'acceptance_criteria':_strings},[])
 _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null'],'description':'Hash from latest inspection; repeat the same original hash for all replacements in a file; null only for a new file'},'content':_str,'old_text':_str,'new_text':_str,'variable':_str,'value':{'type':'string','description':'Only for local_configuration: exact single-token value already supplied by the developer; do not request or echo secrets.'}},'required':['path'],'additionalProperties':False}
-_schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
+_schema('take_over_builder_task','Exceptional repair or recovery of a stopped Builder-owned task. Prefer request_builder_revision for implementation findings; never take over when the developer requires Builder-only implementation or is testing delegation. Record the concrete inspected cause and why a native repair is justified within authorized scope. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
 _schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration needs no implementation task and accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the developer already authorized this exact entry, set explicit_developer_approval=true immediately, including earlier authorization; no extra question, quote, task or transcript replay is required. If authorization is actually missing, ask a normal secret-free question and accept any clear affirmative reply. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: enrolled Lead attests actual developer authorization for this exact entry, including prior consent'},'approval_quote':{'type':'string','description':'Deprecated optional compatibility field for local_configuration; no exact phrase or quote is required'}},['purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _schema('review_work_slice','Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures. No test or release pass is inferred. Verify the relevant combined work once implementation is complete.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
@@ -212,7 +212,7 @@ for _tool in TOOLS:
     if _tool['name']=='run_task_acceptance_check':
         _tool['inputSchema']['properties']['force']={'type':'boolean','description':'Intentional fresh execution instead of reusing matching actual verification evidence'}
     if _tool['name']=='request_builder_revision':
-        _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
+        _tool['description']='Default for defects in Builder-owned implementation: send one root-cause-based focused correction delta to the same task. Preserve explicit Builder-only delegation requirements; do not substitute Lead edits. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
         _tool['inputSchema']['properties'].update(failure_kind={'type':'string','enum':['implementation','architecture','specification','test_fixture','environment','regression']},root_cause=_str,reproduction=_str)
 
 # Fixed, versioned list. Adding a tool is a new permission decision, not an
@@ -1394,7 +1394,7 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
     if pid is None:
         return response('blocked',task_id=task_id,reason='Could not start the Builder worker; resume same task after diagnosing environment')
     return response('queued',task_id=task_id,worker_pid=pid,
-                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step='Perform independent ready Lead inspections and disjoint test setup now; call wait_for_builder with this task ID exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice.',work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None)
+                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step='Perform independent ready Lead inspections and disjoint test setup now; call wait_for_builder with this task ID exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice; return implementation findings through request_builder_revision by default.',work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None)
 
 
 def request_builder_revision(task_id, feedback, specification_files=None, risk='normal', *, failure_kind=None, root_cause=None, reproduction=None, _clarification=False):
@@ -1444,7 +1444,7 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
         return response('blocked',reason='Current clarification is no longer valid')
     correction=int(previous.get('correction_round',0)) if _clarification else orch.correction_round(previous,state)
     # Correction count is a signal for the Lead, not a forced ownership switch.
-    # The Lead may choose takeover at any point after inspecting actual results.
+    # A correction count never transfers ownership; exceptional takeover must respect the developer’s delegation constraints.
     revision={'number':number,'feedback':feedback.strip(),'requested_at':time.time(),'correction_round':correction}
     if _clarification:revision['continuation']='clarification'
     if failure_kind:revision.update(failure_kind=failure_kind,root_cause=root_cause,reproduction=reproduction)
@@ -2362,7 +2362,7 @@ def start_lead_implementation(args):
 
 
 def take_over_builder_task(args):
-    """Choose a direct small fix earlier than the mandatory two-correction limit."""
+    """Record an exceptional, authorized Lead repair; no fixed correction limit."""
     import eng
     folder=_task_folder(args.get('task_id'))
     if not folder:raise ValueError('Unknown task')
