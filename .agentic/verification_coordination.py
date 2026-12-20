@@ -11,9 +11,10 @@ import orchestration as orch
 RECORD = 'verification-reservation.json'
 
 class Busy(ValueError):
-    def __init__(self, reason, *, blocker, workers=(), reservation=None):
+    def __init__(self, reason, *, blocker, workers=(), reservation=None, recovery_confirmation_possible=None):
         super().__init__(reason)
         self.fields={'blocker':blocker,'active_builder_tasks':list(workers),'active_verification':reservation}
+        if recovery_confirmation_possible is not None:self.fields['recovery_confirmation_possible']=recovery_confirmation_possible
 
 def overlaps(left,right):
     return not left or not right or '.' in left or '.' in right or orch.overlaps(left,right)
@@ -173,7 +174,16 @@ def reserve(root,kind,project,*,integrated=False,task_id=None):
     with orch.mutation_guard(root):
         prior=active(root)
         if prior and _recover_proven_windows_job(root,prior):prior=None
-        if prior:raise Busy('Another managed verification is active or unreconciled; collect its outcome.',blocker='verification_active',reservation=prior)
+        if prior:
+            owner_state=prior.get('owner_state')
+            if owner_state=='live':
+                reason='Managed verification owner is still live, including cancellation cleanup. Collect the native outcome and continue independent work; do not request lock-clearing approval or launch competing checks.'
+            elif owner_state=='dead':
+                reason='Interrupted verification owner is dead; cleanup is not established. Recover only with positive cleanup proof or explicit developer confirmation of terminated owned processes.'
+            else:
+                reason='Verification ownership cannot be established. Inspect the reservation and owned resources; never clear it by guessing.'
+            raise Busy(reason,blocker='verification_active',reservation=prior,
+                       recovery_confirmation_possible=owner_state=='dead')
         scope=scope_for(root,kind,project,integrated=integrated)
         before=fingerprints(root,scope)
         if before is None:scope=['.']

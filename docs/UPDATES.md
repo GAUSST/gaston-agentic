@@ -1,5 +1,17 @@
 # Publishing and updating Gaston
 
+## v2.3.9
+
+- Share one native Builder completion subscription across duplicate requests. Each attached client request receives the real outcome; cancelling one does not cancel the others, and a replacement waits for the cancelled subscription to settle.
+- Reuse an actual current task-linked isolated browser receipt only for the same selection, matching runtime and workspace inputs, within its original freshness window. Fingerprint the JDK actually selected by the managed runners, including both Java and Javac, rather than the unrelated PATH default. Force, later failures, input changes, unproven isolation and Docker continue to require fresh execution when a new check is requested.
+
+- Preserve the planned item goal even when delegation narrows its implementation brief. For a single-item plan bind the original overall goal to its acceptance criteria and only reuse a complete slice as a checkpoint if that goal was included. This ensures structurally recorded requirements are retained; semantic review remains the Lead’s responsibility.
+
+- Preserve native-only Lead continuation, standalone task bindings, and unfinished acceptance through completion notifications and verified progress boundaries. Honor real newer user instructions and explicit pauses; retain the same unfinished authorized scope when the developer explicitly extends or resumes that mission. repeated unchanged actions remain bounded. Missing optional roadmap registration no longer interrupts active work. No provider process is spawned by the guard. A one-shot reconciliation also catches explicit continue-until-complete directives followed by unfinished native-only reports without a checkpoint.
+- Allow focused browser title regexes via the existing test_filter argument (title:<regex>), preserving file filters and exact evidence-selection identity. Avoid broad suite reruns for a single named test.
+- Keep idle-workspace runtime items queued during managed verification; allow independent inspection. Distinguish live cancellation cleanup from a dead or unknown reservation owner so the Lead does not ask to clear a live lock.
+- Reject unsupported Testcontainers receipt reuse before probing toolchains, retaining the offline safety guarantee.
+
 ## v2.3.8
 
 - Prefer the existing GitHub CLI login on official release requests before consuming anonymous IP quota; keep anonymous public access when no login exists or the login is stale. Report exhausted quotas distinctly, keep credentials scoped to official HTTPS requests, and preserve signed-tag, archive-integrity and consent checks. A newer explicitly invoked installer can recover a stale bootstrap through the same signed updater without replacing the bootstrap, changing projects, or downgrading the engine. Same/older installers remain offline and idempotent. Already installed anonymous-only clients cannot receive this fix until a trusted new engine or installer reaches the machine.

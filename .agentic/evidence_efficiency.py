@@ -49,10 +49,6 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
     runner = wrapper if wrapper.is_file() and (os.name=='nt' or os.access(wrapper,os.X_OK)) else Path(shutil.which(default_binary) or '')
     if not runner or str(runner)=='.' or not _file_identity(runner):
         return None
-    java_home = Path(os.environ['JAVA_HOME']) if os.environ.get('JAVA_HOME') else None
-    java = java_home / 'bin' / 'java' if java_home is not None else Path(shutil.which('java') or '')
-    if not java or not _file_identity(java):
-        return None
     # Never persist environment values: the whole canonical payload is hashed.
     # Include runtime settings that may affect compiled behavior and tests.
     env_names=('JAVA_HOME','JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','MAVEN_OPTS','GRADLE_OPTS',
@@ -82,11 +78,24 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
         elif uses_testcontainers:
             return None
     except (OSError,ValueError,offline_postgres.FixtureUnavailable):return None
+    # Use the same selection as the actual Maven/Gradle and managed API
+    # runners. PATH may point to Java 17 while the project selects Java 25.
+    import backend_runner
+    try:
+        required=backend_runner.required_java_release(directory)
+        selected=backend_runner.select_jdk(required,backend_runner.installed_jdks())
+    except (OSError,ValueError,RuntimeError):return None
+    if selected is None:return None
+    java_home=Path(selected['home'])
+    suffix='.exe' if os.name=='nt' else ''
+    toolchain=[selected['version'],*[_file_identity(java_home/'bin'/(name+suffix))
+                                   for name in ('java','javac')]]
+    if any(item is None for item in toolchain):return None
     payload={
-        'kind':'gaston-backend-environment-v2','os':os.name,'platform':platform.system(),
+        'kind':'gaston-backend-environment-v3','os':os.name,'platform':platform.system(),
         'isolated_database_environment':database_identity,
         'machine':platform.machine(),'python':sys.version_info[:3],
-        'runner':_file_identity(runner), 'java':_file_identity(java),
+        'runner':_file_identity(runner), 'jdk':toolchain,
         'project':str(directory.relative_to(root)),
         'env':{k:os.environ.get(k) for k in env_names},
         'path':os.environ.get('PATH'),
@@ -228,6 +237,29 @@ def matching_standalone(root,kind,project,selection,context,current=()):
     if any(r.get('recorded_at',0)>last['recorded_at'] and r.get('result')!='pass' for r in rows):return None
     if any(r.get('kind')==kind and (r.get('parameters') or {}).get('project')==project
            and r.get('result')!='pass' and r.get('recorded_at',0)>=last['recorded_at'] for r in current):return None
+    return last
+
+
+def matching_task_web(root,project,selection,context,current):
+    """Return the latest exact task receipt, never a new acceptance assertion."""
+    if not context:return None
+    rows=[row for row in current if row.get('kind')=='web'
+          and (row.get('parameters') or {}).get('project')==project]
+    exact=[row for row in rows if all((row.get('parameters') or {}).get(k)==v
+                                     for k,v in selection.items())]
+    if not exact:return None
+    last=exact[-1]
+    params=last.get('parameters') or {}
+    source=last.get('reused_from') or {}
+    recorded=source.get('recorded_at',last.get('recorded_at'))
+    if (not isinstance(recorded,(int,float)) or not 0<=time.time()-recorded<=CACHE_MAX_AGE_SECONDS
+            or params.get('isolated_receipt_context')!=context
+            or last.get('result')!='pass' or not standalone_pass('web',last.get('evidence') or {})):
+        return None
+    if any(row.get('result')!='pass' and row.get('recorded_at',0)>=recorded for row in rows):return None
+    if any(row.get('kind')=='web' and row.get('project')==project and row.get('context')==context
+           and row.get('result')!='pass' and row.get('recorded_at',0)>=recorded
+           for row in standalone_rows(root)):return None
     return last
 
 
