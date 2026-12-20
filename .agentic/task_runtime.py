@@ -255,6 +255,7 @@ def codex_usage(folder: Path) -> dict:
 
 
 def task_metrics(folder: Path) -> dict:
+    from collections import Counter
     folder=Path(folder); worker=read_record(folder/'worker.json')
     state=read_record(folder/'state.json')
     started=worker.get('started_at')
@@ -269,6 +270,7 @@ def task_metrics(folder: Path) -> dict:
                 if isinstance(beginning,(int,float)) and isinstance(verified_at,(int,float)) else None)
     handoffs=[read_record(p) for p in folder.glob('handoff-*.json')]
     attempts=[read_record(p) for p in folder.glob('attempt-*.json')]
+    outcomes=[read_record(p) for p in folder.glob('builder-outcome-*.json')]
     try:
         import acceptance_audit
         checks=acceptance_audit.read(folder)
@@ -277,6 +279,7 @@ def task_metrics(folder: Path) -> dict:
             'handoff_count':len(handoffs),'handoff_prompt_bytes':sum(h.get('prompt_bytes',0) for h in handoffs if isinstance(h.get('prompt_bytes'),int)),
             'builder_attempts':len(attempts),'delta_handoffs':sum(h.get('mode')=='delta' for h in handoffs),'quota_interruptions_observed':sum(a.get('blocker')=='provider_quota' for a in attempts),
             'correction_rounds':read_record(folder/'revision-request.json').get('correction_round',0),
+            'builder_outcomes':dict(Counter(o.get('classification','unknown') for o in outcomes)),
             'lead_takeover':(folder/'takeover.json').is_file(),'recorded_test_checks':len(checks),
             'lead_edited_file_count':len(read_record(folder/'lead-edits.json').get('files',{})),
             'scope_reported_count':len(read_record(folder/'scope-observation.json').get('reported_outside_scope',read_record(folder/'build.json').get('out_of_scope_reported',[]))),

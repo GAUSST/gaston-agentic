@@ -57,6 +57,27 @@ def _events(path):
     except OSError: return
 
 
+def codex_turn_metadata(event):
+    """Allowlist native turn settings; never retain raw context or secrets."""
+    import hashlib
+    payload=event.get('payload')
+    if not isinstance(payload,dict):return {}
+    result={}
+    model=payload.get('model')
+    if isinstance(model,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,128}',model):result['model']=model
+    effort=payload.get('effort',payload.get('reasoning_effort',payload.get('model_reasoning_effort')))
+    if effort in ('none','minimal','low','medium','high','xhigh','max','ultra'):
+        result['reasoning_effort']=effort
+    approval=payload.get('approval_policy')
+    if approval in ('never','on-request','on-failure','untrusted'):result['approval_policy']=approval
+    sandbox=payload.get('sandbox_policy')
+    if isinstance(sandbox,dict):sandbox=sandbox.get('type')
+    if sandbox in ('read-only','workspace-write','danger-full-access','external-sandbox'):
+        result['sandbox']=sandbox
+    return {'fingerprint':hashlib.sha256(json.dumps(event,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
+            'settings':result}
+
+
 def snapshot(provider, sid, *, path=None):
     """Count native records, deduplicate Claude streaming message snapshots.
 
@@ -67,10 +88,12 @@ def snapshot(provider, sid, *, path=None):
     last = {}; total = {}; calls = 0; compactions = 0; peak = 0; window = None
     messages = {}; latest_id = None; tool_calls = {}; output_chars = 0
     last_fingerprint = None
+    turn_metadata=None
     for event in _events(path):
         payload = event.get('payload')
         if not isinstance(payload,dict):payload={}
         if provider == 'codex':
+            if event.get('type')=='turn_context':turn_metadata=codex_turn_metadata(event)
             if event.get('type') == 'compacted' or payload.get('type') in ('context_compacted', 'compacted'):
                 # Some versions write both event and summary. Count native
                 # markers, not a claimed unique compaction across formats.
@@ -116,7 +139,8 @@ def snapshot(provider, sid, *, path=None):
             'last_context_tokens':last.get('input_tokens'),'peak_context_tokens':peak,
             'context_window':window,'compaction_markers':compactions,
             'tool_calls':tool_calls if provider=='codex' else None,
-            'tool_output_chars':output_chars if provider=='codex' else None}
+            'tool_output_chars':output_chars if provider=='codex' else None,
+            'last_turn_metadata':turn_metadata}
 
 
 def delta(before, after, *, new_session=False):
@@ -155,6 +179,19 @@ def builder_rotation(root, provider, existing, task_id, *, current=None):
         return 'new_task'
     if current is not None and (current.get('last_context_tokens') or 0)>=BUILDER_CONTEXT_ROTATE:
         return 'context_budget'
+    # A Lead-requested correction after an empty Codex result may use one
+    # fresh context instead of replaying the abandoned turn. This is not an
+    # automatic provider retry or model switch. Require a genuinely newer
+    # revision, preserve the original task, and bound to one per task.
+    if provider=='codex':
+        folder=project_state(root)/'runs'/task_id
+        outcome=read_record(folder/'build.json').get('builder_outcome') or {}
+        revision=read_record(folder/'revision-request.json').get('number')
+        prior_revision=outcome.get('revision')
+        if (outcome.get('classification') in ('no_change','no_reported_implementation_with_observed_delta')
+                and type(revision) is int and type(prior_revision) is int and revision>prior_revision
+                and not any(read_record(p).get('rotation')=='fresh_after_no_change' for p in folder.glob('build*.usage.json'))):
+            return 'fresh_after_no_change'
     return 'same_task'
 
 
@@ -183,12 +220,16 @@ def attempt_log(path):
     return log
 
 
-def finish_builder(root, provider, sid, path, before, decision, *, returncode=None):
+def finish_builder(root, provider, sid, path, before, decision, *, returncode=None, requested_options=None):
     if decision is None:return
     import orchestration
     after=snapshot(provider,sid) if sid else None
     measured=delta(before,after,new_session=decision!='same_task')
-    orchestration.put(Path(path).with_suffix('.usage.json'),{'provider':provider,'session_id':sid,'rotation':decision,'returncode':returncode,'recorded_at':time.time(),'usage':measured,'source':'native_counter_delta' if measured else 'unavailable'})
+    last_turn=(after or {}).get('last_turn_metadata') or {}
+    previous_turn=(before or {}).get('last_turn_metadata') or {}
+    effective=last_turn.get('settings') if last_turn.get('fingerprint') and last_turn.get('fingerprint')!=previous_turn.get('fingerprint') else None
+    orchestration.put(Path(path).with_suffix('.usage.json'),{'provider':provider,'session_id':sid,'rotation':decision,'returncode':returncode,'recorded_at':time.time(),'usage':measured,'source':'native_counter_delta' if measured else 'unavailable',
+        'requested_options':requested_options,'observed_turn_options':effective})
     if not sid:return
     orchestration.put(project_state(root)/'local'/f'builder-context-{provider}.json',{'session_id':sid,'task_id':Path(path).parent.name,'last_context_tokens':after.get('last_context_tokens') if after else None,'recorded_at':time.time()})
 
