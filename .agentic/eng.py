@@ -779,7 +779,7 @@ def lead_runtime_brief() -> str:
         repair_guidance='Use stage_evolution with incident_id and verify the candidate. '
         evolution_guidance='Stage, review, validate and queue reproducible toolkit fixes for idle startup. '
     return ('Gaston Lead runtime capabilities: use native Codex/Claude tools (including Bash, editors, planning, plugins and subagents) under native permissions. Gaston adds coordination, evidence and continuity, not a replacement for native tools. '
-            'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder, use native edits for project changes, tests and necessary takeover. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate actual overlapping work and active verification; do not bypass provider permissions. '
+            'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder by default, even without Serena; use native edits for small Lead-owned changes, test setup and justified takeover after actual delegation failure or review findings. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate actual overlapping work and active verification; do not bypass provider permissions. '
             'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While Builder runs, do independent work, then register one wait_for_builder subscription; if it is already active, use its original notification. Do not repeatedly wait or poll. Use native diagnostics for actual tool failures. '
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
@@ -793,7 +793,7 @@ def lead_safe_mcp_permissions() -> str:
 
 def builder_runtime_brief() -> str:
     """Both providers retain native implementation capabilities, not Lead authority."""
-    return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. '
+    return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. Serena is optional; if unavailable, use native source navigation and continue. '
             'Use the declared write scope as a coordination plan, not a file-edit permission list. Make necessary project changes, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
             'Run focused self-tests and correct discovered implementation defects for the authorized task before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. The Lead can use prepare_builder_dependencies for the managed cache when needed. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
             'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
@@ -2329,6 +2329,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             if ti.maybe_rotate_lead(ROOT,SESSIONS,agent):print('Archived oversized Lead conversation at a safe checkpoint; continuing from saved project memory.',flush=True)
     existing=SESSIONS.get(agent,role)
     if role=='reviewer':
+        builder=prefs.get('builder')
+        builder_found=builder in ('claude','codex') and command_exists(builder)
+        semantic_found=bool(serena_tools.executable(ROOT))
+        print('Builder CLI: '+(builder if builder_found else 'not detected or configured')+
+              '; Serena executable: '+('detected' if semantic_found else 'not detected (optional; Builder still supports native tools)')+
+              '. Provider login and MCP health require actual tool execution.',flush=True)
         import project_continuity as continuity
         roadmap=continuity.status(ROOT)
         if roadmap['status']=='ready':

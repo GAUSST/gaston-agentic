@@ -108,6 +108,19 @@ def record_usage(root,provider,tool,outcome,output_bytes,elapsed):
     except OSError:pass
 
 
+def record_startup(root, provider, status, *, exit_code=None):
+    # Store only bounded operational metadata, not command arguments, paths,
+    # provider output, secrets or source. Separate providers avoid overwrites
+    # between Claude and Codex. A later start replaces the previous observation.
+    if provider not in ('claude','codex'):return
+    from orchestration import put
+    try:
+        row={'status':status,'recorded_at':time.time()}
+        if type(exit_code) is int:row['exit_code']=exit_code
+        put(project_state(root)/'local'/f'serena-startup-{provider}.json',row)
+    except OSError:pass
+
+
 def usage_summary(root):
     from collections import Counter
     path=project_state(root)/'local/serena-usage.jsonl';counts=Counter();outcomes=Counter();size=0
@@ -120,17 +133,29 @@ def usage_summary(root):
                     if not isinstance(row,dict) or row.get('tool') not in SEMANTIC_TOOLS:continue
                     counts[row['tool']]+=1;outcomes[row.get('outcome','unknown')]+=1;size+=row.get('output_bytes',0) if type(row.get('output_bytes')) is int else 0
         except OSError:pass
-    return {'installed':bool(executable(root)),'calls_observed':sum(counts.values()),'tools':dict(counts),'outcomes':dict(outcomes),'returned_output_bytes':size,'note':'Proxy observations only; availability does not prove language-server success.'}
+    from orchestration import read_record
+    startup={provider:read_record(project_state(root)/'local'/f'serena-startup-{provider}.json')
+             for provider in ('claude','codex')}
+    return {'installed':bool(executable(root)),'calls_observed':sum(counts.values()),'tools':dict(counts),'outcomes':dict(outcomes),'returned_output_bytes':size,
+            'startup':startup,'note':'Historical proxy observations only; initialization does not prove language-server success or current availability.'}
 
 
 def main():
     root=project_root()
     if len(sys.argv)!=3 or sys.argv[1] not in ('claude','codex'):return 2
-    binary=sys.argv[2]
-    if not supported(binary):return 2
+    provider,binary=sys.argv[1:3]
+    if not supported(binary):
+        record_startup(root,provider,'unsupported_or_unavailable')
+        return 2
     env=dict(os.environ)
     for key in ('GASTON_LEAD_TOKEN','GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA'):env.pop(key,None)
-    p=subprocess.Popen(server_args(root,sys.argv[1],binary),cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+    try:
+        p=subprocess.Popen(server_args(root,provider,binary),cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+    except OSError:
+        record_startup(root,provider,'spawn_failed')
+        return 2
+    record_startup(root,provider,'starting')
+    initialized=threading.Event()
     pending={}; lock=threading.Lock(); output_lock=threading.Lock()
     def send(msg):
         with output_lock:
@@ -151,6 +176,10 @@ def main():
             with lock:entry=pending.pop(msg.get('id'),None)
             if entry:
                 method,tool,started=entry;out=filter_response(msg,method)
+                if method=='initialize':
+                    ok=isinstance(out.get('result'),dict) and 'error' not in out
+                    if ok:initialized.set()
+                    record_startup(root,provider,'initialized' if ok else 'initialization_failed')
                 if method=='tools/call':
                     result=out.get('result',{});record_usage(root,sys.argv[1],tool,'error' if 'error' in out or result.get('isError') else 'returned',len(json.dumps(result,ensure_ascii=False).encode()),time.monotonic()-started)
                 send(out)
@@ -170,10 +199,17 @@ def main():
                 p.stdin.write(json.dumps(msg,ensure_ascii=False)+'\n');p.stdin.flush()
     except (OSError,BrokenPipeError):pass
     finally:
+        # Capture a child that died before we closed its input separately
+        # from a normal shutdown initiated by the native provider.
+        early_exit=p.poll()
         if p.stdin:p.stdin.close()
         try:p.wait(timeout=3)
         except subprocess.TimeoutExpired:p.terminate();p.wait(timeout=5)
         reader.join(timeout=1)
-    return 0
+        if early_exit is not None:
+            record_startup(root,provider,'child_exited',exit_code=early_exit)
+        elif not initialized.is_set():
+            record_startup(root,provider,'closed_before_initialization',exit_code=p.returncode)
+    return 2 if early_exit is not None and (early_exit!=0 or not initialized.is_set()) else 0
 
 if __name__=='__main__':raise SystemExit(main())
