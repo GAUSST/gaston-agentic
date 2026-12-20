@@ -212,8 +212,8 @@ for _tool in TOOLS:
     if _tool['name']=='run_task_acceptance_check':
         _tool['inputSchema']['properties']['force']={'type':'boolean','description':'Intentional fresh execution instead of reusing matching actual verification evidence'}
     if _tool['name']=='request_builder_revision':
-        _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
-        _tool['inputSchema']['properties'].update(failure_kind={'type':'string','enum':['implementation','architecture','specification','test_fixture','environment','regression']},root_cause=_str,reproduction=_str)
+        _tool['description']='Send one root-cause-based focused correction delta; the Lead decides whether another targeted correction or takeover is justified. For failure_kind=test_fixture, supply exact builder_test_paths for implementation self-tests previously edited by the Builder. Lead-owned independent acceptance fixtures remain Lead-owned. Do not change a Builder-authored test locally just to bypass this distinction. Quota/interruption resumes do not consume a correction round. Environment diagnosis belongs to Lead.'
+        _tool['inputSchema']['properties'].update(failure_kind={'type':'string','enum':['implementation','architecture','specification','test_fixture','environment','regression']},root_cause=_str,reproduction=_str,builder_test_paths={'type':'array','items':_str,'description':'For test_fixture only: exact workspace-relative Builder-authored implementation test files to correct; must have prior reported and observed Builder change evidence, not Lead-owned independent acceptance edits.'})
 
 # Fixed, versioned list. Adding a tool is a new permission decision, not an
 # automatic consequence of upgrading Gaston. Never approve an entire server.
@@ -1397,7 +1397,34 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
                     toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step='Perform independent ready Lead inspections and disjoint test setup now; call wait_for_builder with this task ID exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice.',work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None)
 
 
-def request_builder_revision(task_id, feedback, specification_files=None, risk='normal', *, failure_kind=None, root_cause=None, reproduction=None, _clarification=False):
+def _builder_test_correction_paths(folder, paths):
+    """Distinguish implementation self-tests from independent Lead fixtures.
+
+    The normal correction path remains available for implementation defects.
+    For the test_fixture category, use explicit exact paths and recorded
+    attempt evidence, not a filename heuristic or the cumulative diff.
+    """
+    if not isinstance(paths,list) or not paths or not all(isinstance(x,str) and x.strip() for x in paths):
+        raise ValueError('Identify exact builder_test_paths if the defective tests were edited by the Builder. Independent Lead acceptance fixtures remain Lead-owned.')
+    names={orch.relative_path(ROOT,p) for p in paths}
+    for name in names:
+        target=orch.path_for(ROOT,name)
+        if not target.is_file():raise ValueError('Expected an existing implementation test file: '+name)
+    evidence=set()
+    for record in folder.glob('builder-outcome-*.json'):
+        if record.is_symlink():continue
+        row=orch.read_record(record)
+        reported={p for p in row.get('reported_paths',[]) if isinstance(p,str)}
+        observed={p for p in (row.get('observed_scope_paths') or []) if isinstance(p,str)}
+        evidence.update(reported & observed)
+    lead_owned=orch.lead_paths(folder)
+    unauthorized=names-evidence | (names & lead_owned)
+    if unauthorized:
+        raise ValueError('Cannot attribute these implementation test paths exclusively to Builder attempts; preserve independent acceptance: '+', '.join(sorted(unauthorized)))
+    return sorted(names)
+
+
+def request_builder_revision(task_id, feedback, specification_files=None, risk='normal', *, failure_kind=None, root_cause=None, reproduction=None, builder_test_paths=None, _clarification=False):
     """Only the enrolled Lead can request another local editing pass."""
     if not _authorized_delegate():
         return response('blocked',reason='Only enrolled Lead may request Builder corrections')
@@ -1448,6 +1475,7 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
     revision={'number':number,'feedback':feedback.strip(),'requested_at':time.time(),'correction_round':correction}
     if _clarification:revision['continuation']='clarification'
     if failure_kind:revision.update(failure_kind=failure_kind,root_cause=root_cause,reproduction=reproduction)
+    if builder_test_paths:revision['builder_test_paths']=builder_test_paths
 
     try:
         snapshots=_snapshot_specs(folder,spec_paths,revision=number)
@@ -2325,8 +2353,10 @@ def _orchestration_action(action, args):
                 if args.get('failure_kind') not in ('implementation','architecture','specification','test_fixture','environment','regression') or not all(isinstance(args.get(k),str) and args[k].strip() for k in ('root_cause','reproduction')):
                     raise ValueError('Investigate actual failure first: failure_kind, root_cause and reproduction/evidence required; do not blindly retry')
                 if args.get('failure_kind')=='environment':raise ValueError('Lead owns environment diagnosis and repair. Do not burn a Builder correction on environment failures.')
-                if args.get('failure_kind')=='test_fixture':raise ValueError('Lead owns test fixtures. Repair them directly using lead_edit_files (test_setup) and rerun the affected check; delegate only actual application implementation defects.')
-            return request_builder_revision(args.get('task_id'),args.get('feedback'),args.get('specification_files'),args.get('risk','normal'),failure_kind=args.get('failure_kind'),root_cause=args.get('root_cause'),reproduction=args.get('reproduction'))
+            builder_tests=None
+            if args.get('failure_kind')=='test_fixture':
+                builder_tests=_builder_test_correction_paths(f,args.get('builder_test_paths'))
+            return request_builder_revision(args.get('task_id'),args.get('feedback'),args.get('specification_files'),args.get('risk','normal'),failure_kind=args.get('failure_kind'),root_cause=args.get('root_cause'),reproduction=args.get('reproduction'),builder_test_paths=builder_tests)
         if action=='review_only_docs':return orch.declare_review_only_documents(ROOT,args.get('task_id'),args.get('paths'),args.get('reason'))
         if action=='extend_scope':return orch.extend_task_scope(ROOT,args.get('task_id'),args.get('paths'),args.get('reason'))
         if action=='resolve_questions':return orch.resolve_questions(ROOT,args.get('task_id'),args.get('answers'),args.get('implementation_complete',False),args.get('completion_evidence',''))
