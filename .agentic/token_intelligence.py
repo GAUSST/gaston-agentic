@@ -200,9 +200,25 @@ def lead_context(root, provider, sid):
     return {'status':'rotate_at_safe_boundary' if context>=LEAD_CONTEXT_ROTATE else 'review' if context>=LEAD_CONTEXT_REVIEW else 'within_budget','context_tokens':context,'session_usage':current['tokens'],'model_calls':current['model_calls'],'compaction_markers':current['compaction_markers'],'note':'Session-wide Lead usage; not attributed to individual tasks.'}
 
 
-def last_user_fingerprint(provider, sid):
-    """Identify the last developer message without copying its text into memory."""
-    import hashlib
+def _claude_task_notification(content):
+    """Recognize only a complete native task-notification envelope.
+
+    A notification is not a new developer instruction. Text before or after
+    the envelope (including an explicit pause) remains a genuine user turn.
+    """
+    if isinstance(content,list):
+        if not content or any(not isinstance(b,dict) or b.get('type')!='text' for b in content):return False
+        content='\n'.join(b.get('text','') for b in content)
+    if not isinstance(content,str):return False
+    value=content.strip()
+    return bool(re.fullmatch(r'<task-notification>\s*.*?</task-notification>',value,re.S)
+                and value.count('<task-notification>')==1 and value.count('</task-notification>')==1
+                and re.search(r'<task-id>[^<>]+</task-id>',value)
+                and re.search(r'<status>[^<>]+</status>',value))
+
+
+def last_developer_event(provider, sid):
+    """Find the last actual developer turn, excluding provider notifications."""
     last=None
     path=_native_file(provider,sid)
     for event in _events(path):
@@ -214,8 +230,16 @@ def last_user_fingerprint(provider, sid):
             message=event.get('message')
             if not isinstance(message,dict):continue
             content=message.get('content')
+            if _claude_task_notification(content):continue
             if isinstance(content,str) or (isinstance(content,list) and any(isinstance(b,dict) and b.get('type')=='text' for b in content) and not any(isinstance(b,dict) and b.get('type')=='tool_result' for b in content)):
                 last=event
+    return last
+
+
+def last_user_fingerprint(provider, sid):
+    """Identify the last developer message without copying its text into memory."""
+    import hashlib
+    last=last_developer_event(provider,sid)
     if last is None:return None
     return hashlib.sha256(json.dumps(last,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
@@ -274,8 +298,9 @@ def record_lead_checkpoint(root,provider,sid,*,summary,decisions,next_steps,task
     roadmap=continuity.status(root)
     # Inherit current-turn authorized plan IDs; a checkpoint need not enumerate
     # them a second time. A prior user turn cannot grant authority.
-    from efficiency_runtime import bound_plans
+    from efficiency_runtime import bound_plans,bound_tasks
     if fingerprint:
+        task_ids=list(dict.fromkeys([*bound_tasks(root,provider,sid,fingerprint),*task_ids]))
         plan_ids=list(dict.fromkeys([*bound_plans(root,provider,sid,fingerprint),*plan_ids]))
     if continue_work is None:
         # An idle checkpoint can contain next steps for a future user turn and
@@ -284,7 +309,7 @@ def record_lead_checkpoint(root,provider,sid,*,summary,decisions,next_steps,task
         # or known unfinished task. Current-turn plans still default to continue.
         from task_runtime import read_record, RUNNING
         outstanding=RUNNING | {'awaiting_lead_review','lead_implementing','lead_takeover_required',
-                               'needs_lead_decision','blocked','checks_failed','changes_requested'}
+                               'needs_lead_decision','blocked','checks_failed','changes_requested','awaiting_acceptance'}
         unfinished=any(read_record(project_state(root)/'runs'/tid/'state.json').get('stage') in outstanding for tid in task_ids)
         continue_work=bool(plan_ids or unfinished or (next_steps and not safe_to_rotate))
     eligible=bool(safe_to_rotate and roadmap['status']=='ready' and budget['status']=='rotate_at_safe_boundary' and fingerprint and not blockers and not continue_work)

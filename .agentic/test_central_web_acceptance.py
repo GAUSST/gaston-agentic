@@ -83,6 +83,23 @@ class WebAcceptanceTests(unittest.TestCase):
             result=web.run_local(self.root,'kapitale-admin',execute=lambda *a,**k:{'exit_code':1})
         self.assertEqual(result['status'],'fail')
 
+    def test_title_filter_uses_grep_not_file_argument(self):
+        (self.legacy/'playwright.config.ts').write_text('export default { webServer: {command: "npm start"} };')
+        with patch.object(web.shutil,'which',return_value='node'):
+            result=web.run_browser(self.root,'kapitale-backend/web-e2e',execute=self.execute,
+                                   test_filter='title:reset password')
+            self.assertEqual(result['status'],'pass',result)
+            self.assertIn('--grep=reset password',self.calls[-1][0])
+            self.assertNotIn('title:reset password',self.calls[-1][0])
+            result=web.run_browser(self.root,'kapitale-backend/web-e2e',execute=self.execute,
+                                   test_filter='title: ')
+            self.assertEqual(result['status'],'blocked')
+            self.assertEqual(len(self.calls),1)
+            result=web.run_browser(self.root,'kapitale-backend/web-e2e',execute=self.execute,
+                                   test_filter='smoke.spec.ts')
+            self.assertEqual(result['status'],'pass',result)
+            self.assertIn('smoke.spec.ts',self.calls[-1][0])
+
     def test_native_webserver_needs_no_export(self):
         (self.legacy/'playwright.config.ts').write_text('export default { webServer: { command: "npm run dev", url: "http://127.0.0.1:4173" } };')
         with patch.object(web.shutil,'which',return_value='node'):
