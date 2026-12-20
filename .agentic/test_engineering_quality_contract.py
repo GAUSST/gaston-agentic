@@ -33,17 +33,6 @@ class EngineeringQualityContractTests(unittest.TestCase):
         self.assertIn('architecture boundaries', builder)
         self.assertIn('not minimum code', builder)
 
-    def test_builder_owned_defects_default_to_builder_revision(self):
-        import verification_mcp
-        with patch.object(eng.workspace_git, 'repositories', return_value=[]):
-            lead = eng.lead_runtime_brief()
-        self.assertIn('request_builder_revision', lead)
-        self.assertIn('explicit developer delegation-only instruction', lead)
-        self.assertIn('Do not take over, create a Lead implementation slice', lead)
-        tools = {tool['name']: tool['description'] for tool in verification_mcp.TOOLS}
-        self.assertIn('Default for defects in Builder-owned implementation', tools['request_builder_revision'])
-        self.assertIn('never take over when the developer requires Builder-only implementation', tools['take_over_builder_task'])
-
     def test_all_agent_prompts_preserve_architecture_quality(self):
         task = {'goal': 'Add a service feature'}
         with patch.object(eng, 'load_config', return_value={}):
@@ -110,7 +99,6 @@ class EngineeringQualityContractTests(unittest.TestCase):
                             self.assertIn('supersedes earlier Gaston guidance',context['additionalContext'])
                             self.assertIn('Do not search for, request or create',context['additionalContext'])
                             self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
-                            self.assertEqual('Return defects in Builder-owned implementation through request_builder_revision' in context['additionalContext'],role=='reviewer')
                             self.assertEqual('approved fixture' in context['additionalContext'],provider=='claude' and role=='reviewer')
                         else:
                             self.assertEqual(terminal.getvalue(),'')

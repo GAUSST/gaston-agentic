@@ -2,7 +2,7 @@
 
 ## v2.4.1
 
-- Make same-task Builder revision the default for defects found in Builder-owned implementation, including small defects. Align the Lead runtime, native startup/resume/compaction guidance and MCP tool descriptions. Preserve explicit developer Builder-only constraints across revisions and remaining work; independent review and test setup remain Lead-owned. Legitimate authorized takeover is still available and recorded, with no new permission gate. This corrects contradictory guidance, not a proven provider no-op cause.
+- Distinguish repairs to Builder-authored implementation self-tests from independent Lead acceptance fixtures. Test-fixture corrections can be returned to the same Builder when explicit exact paths have prior reported and observed Builder attempt evidence, without rewriting the failure category or forcing a Lead repair. Preserve independent acceptance and actual verification. This does not establish the cause of provider no-op responses.
 
 ## v2.4.0
 
