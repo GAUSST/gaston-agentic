@@ -92,6 +92,51 @@ class ContextContinuationTests(unittest.TestCase):
         orch.put(self.root/'.gaston/runs'/cp/'state.json',{'stage':'ready_for_human_release_review','lead_verified':True})
         self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
 
+    def test_native_only_checkpoint_can_continue_without_invented_plan(self):
+        ti.record_lead_checkpoint(self.root,'claude','sid',summary='Review remains',decisions=[],
+            next_steps=['Check all remaining visual evidence'],task_ids=[],plan_ids=[],safe_to_rotate=False,continue_work=True)
+        self.assertIn('Check all remaining visual evidence',ef.continuation_reason(self.root,'claude','sid'))
+        self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+        ti.record_lead_checkpoint(self.root,'claude','sid',summary='Review progressed',decisions=[],
+            next_steps=['Execute final unit suite'],task_ids=[],plan_ids=[],safe_to_rotate=False,continue_work=True)
+        self.assertIn('Execute final unit suite',ef.continuation_reason(self.root,'claude','sid'))
+
+    def test_bound_unplanned_task_in_acceptance_rearms_on_new_evidence(self):
+        tid='unplanned-task-001'
+        folder=self.root/'.gaston/runs'/tid
+        orch.put(folder/'task.json',{'owner':'lead'})
+        orch.put(folder/'state.json',{'stage':'awaiting_acceptance'})
+        ef.bind_scope(self.root,'claude','sid',task_id=tid)
+        self.assertIn('review '+tid,ef.continuation_reason(self.root,'claude','sid'))
+        self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+        receipt={'id':'first','kind':'web','result':'pass','revision_fingerprint':'rev',
+                 'parameters':{'project':'admin','test_filter':'title:reset password'}}
+        orch.put(folder/'acceptance-evidence.json',[receipt])
+        self.assertIn('review '+tid,ef.continuation_reason(self.root,'claude','sid'))
+        orch.put(folder/'acceptance-evidence.json',[receipt,{**receipt,'id':'duplicate','recorded_at':12345}])
+        self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+        orch.put(folder/'state.json',{'stage':'ready_for_human_release_review','lead_verified':True})
+        self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+
+    def test_native_task_notification_is_not_new_user_instruction(self):
+        notice='<task-notification><task-id>abc</task-id><status>completed</status><summary>Tests completed</summary></task-notification>'
+        self.assertTrue(ti._claude_task_notification(notice))
+        self.assertTrue(ti._claude_task_notification([{'type':'text','text':notice}]))
+        self.assertFalse(ti._claude_task_notification(notice+' Stop now'))
+        self.assertFalse(ti._claude_task_notification('<task-notification>fake</task-notification>'))
+
+    def test_untracked_native_report_requests_checkpoint_only_on_explicit_continue(self):
+        report='Progress report.\nStill to do: final acceptance and evidence.'
+        with patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue until all checks are finished.'}}):
+            self.assertIn('checkpoint',ef.native_report_reason(self.root,'claude','sid',report))
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+        with patch.object(ti,'last_user_fingerprint',return_value='new-turn'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'Give me a status report.'}}):
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+        with patch.object(ti,'last_user_fingerprint',return_value='pause-turn'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue until finished.\nStop now.'}}):
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+
     def test_no_implicit_stop_reason(self):
         with self.assertRaisesRegex(ValueError,'specific|requires'):
             ti.record_lead_checkpoint(self.root,'claude','sid',summary='Context large',decisions=[],next_steps=['Next'],task_ids=[],plan_ids=[self.plan],safe_to_rotate=True,continue_work=False)
@@ -101,7 +146,8 @@ class ContextContinuationTests(unittest.TestCase):
         events=[{'type':'user','uuid':'original','message':{'content':'Finish migration'}},
                 {'type':'user','isCompactSummary':True,'message':{'content':'Compacted conversation'}},
                 {'type':'user','isMeta':True,'message':{'content':'Hook context'}},
-                {'type':'user','message':{'content':[{'type':'tool_result','content':'output'}]}}]
+                {'type':'user','message':{'content':[{'type':'tool_result','content':'output'}]}},
+                {'type':'user','message':{'content':'<task-notification><task-id>abc</task-id><status>completed</status></task-notification>'}}]
         log=self.root/'native.jsonl'
         log.write_text('\n'.join(json.dumps(x) for x in events))
         # Exercise the real function through a separate import, avoiding the

@@ -2,6 +2,8 @@
 from __future__ import annotations
 from project_layout import project_state, project_state_name, project_root
 from pathlib import Path
+import hashlib
+import json
 import time
 import token_intelligence as ti
 import orchestration as orch
@@ -29,7 +31,7 @@ def lead_boundary(root,provider=None,sid=None):
     roadmap=continuity.status(root)
     if roadmap['status']!='ready':
         return {'context_tokens':budget.get('context_tokens'),
-                'action':'Do not rotate. Ask the developer which existing project documents are authoritative, register them with register_project_context_sources, or use a previously approved structured roadmap. Preserve decisions with checkpoint_lead_context. Never invent a plan.'}
+                'action':'Do not rotate. Preserve outstanding authorized work with checkpoint_lead_context and continue immediately using native compaction. Missing optional roadmap registration is not a reason to stop or ask the developer during active work. Consider registering authoritative context only at an idle boundary. Never invent a plan.'}
     fingerprint=ti.last_user_fingerprint(provider,sid)
     if not fingerprint:return None
     checkpoint=orch.read_record(folder/'lead-checkpoint.json')
@@ -52,25 +54,42 @@ def stop_advisory(root,provider,sid):
     return advisory['action']
 
 
-def bound_plans(root,provider,sid,fingerprint):
+def _bound_scope(root,provider,sid,fingerprint):
     row=orch.read_record(project_state(root)/'local/lead-current-turn.json')
     if not fingerprint or (row.get('provider'),row.get('session_id'),row.get('fingerprint'))!=(provider,sid,fingerprint):
-        return []
-    return [p for p in row.get('plan_ids',[]) if isinstance(p,str)]
+        return {}
+    return row
+
+
+def bound_plans(root,provider,sid,fingerprint):
+    return [p for p in _bound_scope(root,provider,sid,fingerprint).get('plan_ids',[]) if isinstance(p,str)]
+
+
+def bound_tasks(root,provider,sid,fingerprint):
+    return [t for t in _bound_scope(root,provider,sid,fingerprint).get('task_ids',[]) if isinstance(t,str)]
+
+
+def bind_scope(root,provider,sid,*,plan_id=None,task_id=None):
+    """Bind only successfully started/modified work, not historical reads."""
+    fingerprint=ti.last_user_fingerprint(provider,sid)
+    if not fingerprint:return
+    plans=bound_plans(root,provider,sid,fingerprint)
+    tasks=bound_tasks(root,provider,sid,fingerprint)
+    if plan_id:
+        orch.get_plan(root,plan_id)
+        plans=list(dict.fromkeys([*plans,plan_id]))
+    if task_id:
+        import re
+        if not re.fullmatch(r'[a-z0-9-]{8,120}',task_id):raise ValueError('Invalid task ID')
+        folder=project_state(root)/'runs'/task_id
+        if folder.is_symlink() or not (folder/'task.json').is_file():raise ValueError('Unknown task')
+        tasks=list(dict.fromkeys([*tasks,task_id]))
+    orch.put(project_state(root)/'local/lead-current-turn.json',{
+        'provider':provider,'session_id':sid,'fingerprint':fingerprint,'plan_ids':plans,'task_ids':tasks})
 
 
 def bind_plan(root,provider,sid,plan_id):
-    """Bind a successfully started/modified plan to the current native user turn.
-
-    Reading old plans is not authorization. Do not bind historical plans merely
-    because they exist on disk, or infer work from roadmap milestones.
-    """
-    fingerprint=ti.last_user_fingerprint(provider,sid)
-    if not fingerprint:return
-    orch.get_plan(root,plan_id)
-    ids=list(dict.fromkeys([*bound_plans(root,provider,sid,fingerprint),plan_id]))
-    orch.put(project_state(root)/'local/lead-current-turn.json',{
-        'provider':provider,'session_id':sid,'fingerprint':fingerprint,'plan_ids':ids})
+    bind_scope(root,provider,sid,plan_id=plan_id)
 
 
 def _actions(root,plans,task_ids):
@@ -90,7 +109,7 @@ def _actions(root,plans,task_ids):
         state=orch.read_record(folder/'state.json')
         stage=state.get('stage')
         if stage in ('slice_reviewed','ready_for_human_release_review') and (stage=='slice_reviewed' or state.get('lead_verified')):return
-        if stage=='awaiting_lead_review' and not verification:
+        if stage in ('awaiting_lead_review','awaiting_acceptance') and not verification:
             actions.add(('review',tid))
         elif stage in ('lead_implementing','lead_takeover_required') and not verification:
             actions.add(('finish-lead-edit',tid))
@@ -104,11 +123,11 @@ def _actions(root,plans,task_ids):
         try:plan=orch.plan_status(root,pid)
         except (ValueError,OSError,KeyError):continue
         for item in plan.get('items',[]):
-            if item.get('status')=='done':continue
+            if item.get('status') in ('done','superseded'):continue
             if item.get('executable') and item.get('status')=='pending' and not item.get('task_id'):
                 actions.add(('execute',pid+'/'+item['id']))
             else:task_action(item.get('task_id'))
-        if plan.get('all_items_done'):
+        if plan.get('all_items_resolved',plan.get('all_items_done')):
             checkpoint=plan.get('checkpoint_task_id')
             if checkpoint:task_action(checkpoint)
             elif any(x.get('kind')=='implement' for x in plan.get('items',[])) and not verification and not plan.get('active_builder_tasks'):
@@ -117,10 +136,41 @@ def _actions(root,plans,task_ids):
     return sorted(actions)
 
 
+def _action_progress(root,actions):
+    """Meaningful recorded progress re-arms an unchanged next action.
+
+    Ignore timestamp-only writes and repeated identical check results. This
+    prevents a failed or no-op operation from creating an infinite Stop loop.
+    """
+    states=[]
+    for kind,target in actions:
+        if kind not in ('review','finish-lead-edit','resolve-or-report-blocker'):continue
+        folder=project_state(root)/'runs'/target
+        if folder.is_symlink():continue
+        state=orch.read_record(folder/'state.json')
+        build=orch.read_record(folder/'build.json')
+        import acceptance_audit
+        latest={}
+        for check in acceptance_audit.read(folder):
+            if not isinstance(check,dict):continue
+            params=check.get('parameters') or {}
+            selection=[check.get('kind'),*[params.get(k) for k in
+                ('project','test_filter','browser_project','local_check','relative_path')]]
+            key=json.dumps(selection,sort_keys=True,default=str)
+            latest[key]=[check.get('result'),check.get('revision_fingerprint')]
+        quality=orch.read_record(folder/'lead-code-review.json')
+        docs=orch.read_record(folder/'lead-documentation-review.json')
+        states.append([target,{k:state.get(k) for k in ('stage','revision','blocker','lead_verified')},
+            {k:build.get(k) for k in ('status','changed_files','questions','scope_review_required')},
+            latest,{k:quality.get(k) for k in ('revision_fingerprint','files','findings')},
+            {k:docs.get(k) for k in ('revision_fingerprint','documents','gaps')}])
+    return hashlib.sha256(json.dumps(states,sort_keys=True,default=str).encode()).hexdigest()
+
+
 def continuation_reason(root,provider,sid):
     """Allow a stop retry on each distinct actionable progress boundary.
 
-    The same action set is nudged only once. A real new user message, explicit
+    An unchanged action and evidence state is nudged only once. A real new user message, explicit
     recorded pause/blocker or native in-flight wait is respected. No provider
     process is spawned and no extra authority is granted by a checkpoint.
     """
@@ -132,23 +182,30 @@ def continuation_reason(root,provider,sid):
     if current and row.get('continue_work') is False and row.get('stop_reason'):
         return None
     plans=bound_plans(root,provider,sid,fingerprint)
-    tasks=[]
+    tasks=bound_tasks(root,provider,sid,fingerprint)
     if current and row.get('continue_work') is not False:
         plans=list(dict.fromkeys([*plans,*row.get('plan_ids',[])]))
-        tasks=row.get('task_ids',[])
-    if not plans and not tasks:return None
+        tasks=list(dict.fromkeys([*tasks,*row.get('task_ids',[])]))
     actions=_actions(root,plans,tasks)
+    # A native-only Lead still has an explicit authorized checkpoint. Do not
+    # require invented Builder tasks simply to preserve that continuation.
+    native_steps=[]
+    if not plans and not tasks and current and row.get('continue_work') is True:
+        native_steps=[step for step in row.get('next_steps',[]) if isinstance(step,str) and step.strip()]
+        if native_steps:actions=[('continue-native',step) for step in native_steps]
     if not actions:return None
     path=local/'lead-continuation-notice.json'
     prior=orch.read_record(path)
-    key=[list(x) for x in actions]
+    key={'actions':[list(x) for x in actions],'progress':_action_progress(root,actions)}
     same=(prior.get('session_id'),prior.get('fingerprint'))==(sid,fingerprint)
     history=prior.get('action_history',[]) if same else []
     if key in history:return None
-    # A hard upper bound prevents a broken or malicious model from endlessly
-    # inventing new action sets. Normal work may continue without any Stop hook.
-    if len(history)>=32:return None
-    orch.put(path,{'session_id':sid,'fingerprint':fingerprint,'action_history':history+[key],'recorded_at':time.time()})
+    # Keep bounded history, not a global cap on legitimate milestones. A
+    # repeated unchanged boundary is suppressed; a provably different one
+    # re-arms. Native-only checkpoint steps remain one-shot per distinct set.
+    # Keep existing bounded-loop protection for native-only model assertions.
+    if native_steps and len(history)>=32:return None
+    orch.put(path,{'session_id':sid,'fingerprint':fingerprint,'action_history':(history+[key])[-128:],'recorded_at':time.time()})
     return ('Gaston: the current developer-authorized plan is unfinished. Next actions: '
             +'; '.join(kind+' '+target for kind,target in actions[:8])+
             '. Continue execution now; use native automatic compaction if needed. '
@@ -157,10 +214,49 @@ def continuation_reason(root,provider,sid):
             'Do not retry a failed gate blindly, bypass authorization, or request a wake-up message.')
 
 
+def native_report_reason(root,provider,sid,message):
+    """One safety-bounded reconciliation when an explicit continue directive
+    meets a self-reported unfinished native-only mission without a checkpoint.
+
+    Do not infer work from a project roadmap, ordinary conversation, or a
+    report alone; the user's actual current turn must direct continuation.
+    Never start a provider process or override a recorded blocker.
+    """
+    import re
+    if not isinstance(message,str):return None
+    # Require a clear report of outstanding work, not just future suggestions.
+    if not re.search(r'(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:still (?:to do|open|remaining)|remaining (?:work|tasks)|reste (?:à faire|à vérifier)|travaux restants|encore à faire|il reste à)\b',message):return None
+    fingerprint=ti.last_user_fingerprint(provider,sid)
+    if not fingerprint:return None
+    local=project_state(root)/'local'
+    row=orch.read_record(local/'lead-checkpoint.json')
+    if (row.get('provider'),row.get('session_id'),row.get('last_user_fingerprint'))==(provider,sid,fingerprint):
+        # A real current checkpoint is handled by the ordinary progress guard.
+        return None
+    if bound_plans(root,provider,sid,fingerprint) or bound_tasks(root,provider,sid,fingerprint):return None
+    event=ti.last_developer_event(provider,sid) or {}
+    content=(event.get('message') or {}).get('content') if provider=='claude' else (event.get('payload') or {}).get('message')
+    if isinstance(content,list):content='\n'.join(b.get('text','') for b in content if isinstance(b,dict) and b.get('type')=='text')
+    if not isinstance(content,str):return None
+    # Positive explicit continuation instructions only; respect plain pause
+    # or stop directives, including a final instruction after earlier text.
+    if re.search(r'(?im)^\s*(?:stop(?: now| working)?|pause(?: now)?|arrête(?:-toi)?|attends|ne continue pas)\s*[.!]?\s*$',content):return None
+    if not re.search(r"(?i)(?:continue\s+until|keep\s+(?:going|working)\s+until|do\s+not\s+stop|don't\s+stop|poursui[sv][^\n]{0,100}jusqu|ne\s+t['’]arrête\s+pas|poursuis\s+la\s+mission)",content):return None
+    path=local/'lead-native-continuation-notice.json'
+    prior=orch.read_record(path)
+    if (prior.get('provider'),prior.get('session_id'),prior.get('fingerprint'))==(provider,sid,fingerprint):return None
+    orch.put(path,{'provider':provider,'session_id':sid,'fingerprint':fingerprint})
+    return ('Gaston: you reported remaining work after the developer explicitly asked to continue until completion. '
+            'Reconcile the original authorized scope now. If work is locally actionable, checkpoint the concrete remaining steps '
+            'with continue_work=true and execute the next action; if genuinely blocked or explicitly paused, record the specific '
+            'reason. Do not infer new authorization or create a new project phase.')
+
+
 def bound_plan_context(root,provider,sid):
     fingerprint=ti.last_user_fingerprint(provider,sid)
     ids=bound_plans(root,provider,sid,fingerprint)
-    if not ids:return ''
-    return ('Current-turn authorized plan IDs: '+', '.join(ids[:30])+
+    tasks=bound_tasks(root,provider,sid,fingerprint)
+    if not ids and not tasks:return ''
+    return ('Current-turn authorized plan IDs: '+', '.join(ids[:30])+'; task IDs: '+', '.join(tasks[:30])+
             '. Inspect work_plan_status and continue outstanding work unless explicitly paused or blocked. '
             'Do not expand this scope from unrelated roadmap items.')

@@ -452,11 +452,12 @@ def command_line():
                 from session_store import Store
                 if not Store(ROOT).lead_caller(os.environ.get('GASTON_SESSION_LEASE'),args.provider,os.getpid()):return
                 from wait_guard import stop_reason
-                from efficiency_runtime import stop_advisory, continuation_reason
+                from efficiency_runtime import stop_advisory, continuation_reason, native_report_reason
                 # Only the progress-deduplicated plan guard may re-enter a
                 # recursive Stop. One-shot wait/context nudges remain bounded.
                 recursive=event.get('stop_hook_active')
                 reason=(None if recursive else stop_reason(ROOT,os.environ.get('GASTON_SESSION_LEASE'))) or continuation_reason(ROOT,args.provider,event['session_id'])
+                if not reason and not recursive:reason=native_report_reason(ROOT,args.provider,event['session_id'],event.get('last_assistant_message'))
                 if not reason and not recursive:reason=stop_advisory(ROOT,args.provider,event['session_id'])
                 if reason:print(json.dumps({'decision':'block','reason':reason}))
     except (OSError, ValueError, TypeError):

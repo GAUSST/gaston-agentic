@@ -49,19 +49,6 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
     runner = wrapper if wrapper.is_file() and (os.name=='nt' or os.access(wrapper,os.X_OK)) else Path(shutil.which(default_binary) or '')
     if not runner or str(runner)=='.' or not _file_identity(runner):
         return None
-    # Use the same selection as the actual Maven/Gradle and managed API
-    # runners. PATH may point to Java 17 while the project selects Java 25.
-    import backend_runner
-    try:
-        required=backend_runner.required_java_release(directory)
-        selected=backend_runner.select_jdk(required,backend_runner.installed_jdks())
-    except (OSError,ValueError,RuntimeError):return None
-    if selected is None:return None
-    java_home=Path(selected['home'])
-    suffix='.exe' if os.name=='nt' else ''
-    toolchain=[selected['version'],*[_file_identity(java_home/'bin'/(name+suffix))
-                                   for name in ('java','javac')]]
-    if any(item is None for item in toolchain):return None
     # Never persist environment values: the whole canonical payload is hashed.
     # Include runtime settings that may affect compiled behavior and tests.
     env_names=('JAVA_HOME','JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','MAVEN_OPTS','GRADLE_OPTS',
@@ -91,6 +78,19 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
         elif uses_testcontainers:
             return None
     except (OSError,ValueError,offline_postgres.FixtureUnavailable):return None
+    # Use the same selection as the actual Maven/Gradle and managed API
+    # runners. PATH may point to Java 17 while the project selects Java 25.
+    import backend_runner
+    try:
+        required=backend_runner.required_java_release(directory)
+        selected=backend_runner.select_jdk(required,backend_runner.installed_jdks())
+    except (OSError,ValueError,RuntimeError):return None
+    if selected is None:return None
+    java_home=Path(selected['home'])
+    suffix='.exe' if os.name=='nt' else ''
+    toolchain=[selected['version'],*[_file_identity(java_home/'bin'/(name+suffix))
+                                   for name in ('java','javac')]]
+    if any(item is None for item in toolchain):return None
     payload={
         'kind':'gaston-backend-environment-v3','os':os.name,'platform':platform.system(),
         'isolated_database_environment':database_identity,

@@ -119,6 +119,8 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         for label,value in (('test filter',test_filter),('Playwright project',browser_project)):
             if value is not None and (not isinstance(value,str) or not value.strip() or len(value)>1000 or value.startswith('-') or any(ord(c)<32 for c in value)):
                 raise ValueError('Invalid '+label)
+        if test_filter is not None and test_filter.startswith('title:') and not test_filter[6:].strip():
+            raise ValueError('Provide a nonempty Playwright title regex after title:')
         folder = _project(root, project)
         configs = [folder/name for name in workspace_checks.CONFIGS if (folder/name).is_file()]
         runner = folder/'node_modules/@playwright/test/cli.js'
@@ -170,7 +172,9 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         argv=[node,str(runner),'test','--config',str(config)]
         if visible:argv.append('--headed')
         if browser_project is not None:argv.extend(['--project',browser_project])
-        if test_filter is not None:argv.append(test_filter)
+        if test_filter is not None:
+            if test_filter.startswith('title:'):argv.append('--grep='+test_filter[6:])
+            else:argv.append(test_filter)
         try:
             if url and container_backend_enabled:
                 with container_backend(url) as container_url:
