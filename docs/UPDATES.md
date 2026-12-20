@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.4.1
+
+- Distinguish repairs to Builder-authored implementation self-tests from independent Lead acceptance fixtures. Test-fixture corrections can be returned to the same Builder when explicit exact paths have prior reported and observed Builder attempt evidence, without rewriting the failure category or forcing a Lead repair. Preserve independent acceptance and actual verification. This does not establish the cause of provider no-op responses.
+
 ## v2.4.0
 
 - Record the explicitly requested Codex model, reasoning effort, sandbox and approval policy, plus independently observed safe fields from a new native turn record when available. Missing native evidence remains unknown, not an inferred provider configuration. A blocked response with no claimed edits preserves concurrent in-scope observations separately from Builder implementation credit. A Lead-requested correction after a no-op can start one fresh task-scoped Codex context without changing models, automatically retrying, or dropping the original requirements.

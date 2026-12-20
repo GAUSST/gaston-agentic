@@ -247,6 +247,33 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.call('lead_edit_files',task_id=tid,purpose='implementation',edits=[{'path':self.source,'before_sha256':orch.digest(self.root/self.source),'content':'class IdentityService { int repaired = 1; }'}])['status'],'pass')
         self.assertEqual(self.call('complete_lead_implementation',task_id=tid,summary='Repaired local defect')['status'],'ready');self.assertEqual(self.launch.call_count,1)
 
+    def test_builder_fixture_revision_preserves_independent_acceptance(self):
+        tid=self.delegate(path=self.test)['task_id']
+        self.write(self.test,'class IdentityTest { /* Builder test */ }')
+        f=self.finish_worker(tid,paths=[self.test])
+        outcome={'classification':'implementation_reported','reported_paths':[self.test],
+                 'observed_scope_paths':[self.test]}
+        orch.put(f/'builder-outcome-0-first.json',outcome)
+        args={'task_id':tid,'feedback':'Correct invalid test expectation against approved contract',
+              'failure_kind':'test_fixture','root_cause':'Builder asserted unsupported input',
+              'reproduction':'IdentityTest assertion failed'}
+        self.assertEqual(self.call('request_builder_revision',**args)['status'],'blocked')
+        # Observed but unreported edits cannot establish Builder ownership.
+        other=self.source2
+        orch.put(f/'builder-outcome-1-observed.json',{'reported_paths':[],'observed_scope_paths':[other]})
+        self.assertEqual(self.call('request_builder_revision',**args,builder_test_paths=[other])['status'],'blocked')
+        # A Lead-edited acceptance test is not a Builder self-test.
+        orch.put(f/'lead-edits.json',{'files':{self.test:{'purpose':'test_setup'}}})
+        self.assertEqual(self.call('request_builder_revision',**args,builder_test_paths=[self.test])['status'],'blocked')
+        self.assertEqual(self.launch.call_count,1)
+        orch.put(f/'lead-edits.json',{'files':{}})
+        result=self.call('request_builder_revision',**args,builder_test_paths=[self.test])
+        self.assertEqual(result['status'],'queued',result)
+        revision=orch.read_record(f/'revision-request.json')
+        self.assertEqual(revision['failure_kind'],'test_fixture')
+        self.assertEqual(revision['builder_test_paths'],[self.test])
+        self.assertEqual(self.launch.call_count,2)
+
     def test_real_git_scoped_attribution_and_test_reuse(self):
         repo=self.root/'backend'
         subprocess.run(['git','init','-q'],cwd=repo,check=True)
