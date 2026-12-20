@@ -229,8 +229,15 @@ def native_report_reason(root,provider,sid,message):
     """
     import re
     if not isinstance(message,str):return None
-    # Require a clear report of outstanding work, not just future suggestions.
-    if not re.search(r'(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:still (?:to do|open|remaining)|remaining (?:work|tasks)|reste (?:à faire|à vérifier)|travaux restants|encore à faire|il reste à)\b',message):return None
+    # Require explicit unfinished work or a concrete false optional-tool
+    # dependency claim, not just future suggestions or a status-only reply.
+    unfinished = re.search(
+        r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:still (?:to do|open|remaining)|remaining (?:work|tasks)|reste (?:à faire|à vérifier)|ce qui reste|ce que je n['’]ai pas (?:pu confirmer|vérifié|terminé|tranché)|pas commencé|travaux restants|encore à faire|il reste à)\b",
+        message)
+    serena_blocker = re.search(
+        r"(?i)\bbuilder\b[^\n]{0,140}\b(?:unavailable|unusable|not working|inutilisable|indisponible)\b[^\n]{0,100}\bserena\b",
+        message)
+    if not unfinished and not serena_blocker:return None
     fingerprint=ti.last_user_fingerprint(provider,sid)
     if not fingerprint:return None
     local=project_state(root)/'local'
@@ -246,13 +253,18 @@ def native_report_reason(root,provider,sid,message):
     # Positive explicit continuation instructions only; respect plain pause
     # or stop directives, including a final instruction after earlier text.
     if re.search(r'(?im)^\s*(?:stop(?: now| working)?|pause(?: now)?|arrête(?:-toi)?|attends|ne continue pas)\s*[.!]?\s*$',content):return None
-    if not re.search(r"(?i)(?:continue\s+until|keep\s+(?:going|working)\s+until|do\s+not\s+stop|don't\s+stop|poursui[sv][^\n]{0,100}jusqu|ne\s+t['’]arrête\s+pas|poursuis\s+la\s+mission)",content):return None
+    if not ti.explicit_scope_continuation(provider,sid) and not re.search(r"(?i)(?:continue\s+until|keep\s+(?:going|working)\s+until|do\s+not\s+stop|don't\s+stop|poursui[sv][^\n]{0,100}jusqu|ne\s+t['’]arrête\s+pas|poursuis\s+la\s+mission)",content):return None
     path=local/'lead-native-continuation-notice.json'
     prior=orch.read_record(path)
     if (prior.get('provider'),prior.get('session_id'),prior.get('fingerprint'))==(provider,sid,fingerprint):return None
     orch.put(path,{'provider':provider,'session_id':sid,'fingerprint':fingerprint})
+    if serena_blocker:
+        return ('Gaston: Serena is optional semantic navigation, not a Builder launch prerequisite. '
+                'Inspect runtime_recovery_status and attempt actual delegation of an authorized implementation slice. '
+                'Record the exact actual error if one occurs; do not silently substitute Lead-only implementation. '
+                'Respect a genuine pause or blocker and preserve the remaining authorized mission.')
     return ('Gaston: you reported remaining work after the developer explicitly asked to continue until completion. '
-            'Reconcile the original authorized scope now. If work is locally actionable, checkpoint the concrete remaining steps '
+            'Reconcile the original authorized scope now. For substantial implementation, delegate a concrete slice to Builder; Serena is not a prerequisite. Do not infer a failed Builder launch from an optional tool. If work is locally actionable, checkpoint the concrete remaining steps '
             'with continue_work=true and execute the next action; if genuinely blocked or explicitly paused, record the specific '
             'reason. Do not infer new authorization or create a new project phase.')
 

@@ -28,6 +28,32 @@ class BuilderAutonomyTests(unittest.TestCase):
         self.session=SimpleNamespace(locked=lambda *args:contextlib.nullcontext(),
                                      get=lambda *args:{'id':SID},mark=lambda *args,**kw:None)
 
+    def test_builder_prerequisites_do_not_depend_on_serena(self):
+        import runtime_recovery
+        cfg={'preferences':{'builder':'claude','reviewer':'codex'}}
+        with patch.object(vm,'ROOT',self.root), patch.object(vm,'_authorized_delegate',return_value=True), \
+             patch.object(eng,'load_config',return_value=cfg), patch.object(eng,'SESSIONS',self.session), \
+             patch.object(eng,'require_setup_complete'), patch.object(eng,'command_exists',return_value=True), \
+             patch.object(runtime_recovery,'recover',return_value=[]), patch.object(runtime_recovery,'incidents',return_value=[]):
+            diagnostic=vm._runtime_recovery_status()['builder']
+            self.assertTrue(diagnostic['launch_prerequisites_present'])
+            self.assertFalse(diagnostic['serena_available'])
+            self.assertFalse(diagnostic['serena_required'])
+            with patch.object(eng,'command_exists',return_value=False):
+                self.assertFalse(vm._runtime_recovery_status()['builder']['launch_prerequisites_present'])
+            with patch.object(eng,'require_setup_complete',side_effect=SystemExit('incomplete setup')):
+                diagnostic=vm._runtime_recovery_status()['builder']
+                self.assertEqual(diagnostic['setup_error'],'incomplete setup')
+                self.assertFalse(diagnostic['launch_prerequisites_present'])
+
+
+    def test_role_contract_requires_delegation_even_without_serena(self):
+        brief=eng.lead_runtime_brief()
+        self.assertIn('even without Serena',brief)
+        self.assertIn('Attempt delegate_to_builder',brief)
+        self.assertIn('actual failed invocation',brief)
+        self.assertIn('Serena is optional',eng.builder_runtime_brief())
+
     def test_claude_structured_native_tools_both_modes_and_resume(self):
         for role,mode in [('build','acceptEdits'),('plan','plan')]:
             with self.subTest(role=role):

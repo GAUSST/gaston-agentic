@@ -258,7 +258,7 @@ def explicit_scope_continuation(provider,sid):
     # historical prompt, can explicitly carry the existing assignment.
     opening=content.strip()[:1200]
     if re.search(r'(?im)^\s*(?:stop(?: now| working)?|pause(?: now)?|arrête(?:-toi)?|attends|ne continue pas)\s*[.!]?\s*$',content) or re.search(r'(?i)\b(?:but (?:stop|pause)|mais (?:arrête|attends)|do not (?:proceed|continue)|ne (?:poursuis|continue) pas)\b',content):return False
-    return bool(re.search(r"(?im)^\s*(?:[-*]\s*)?(?:you should continue[.!]?\s*$|continue(?: the)? (?:existing|current|original|same) (?:task|mission|work)|continue where (?:you|we) left off|this (?:requirement|instruction) (?:adds|is added) to (?:the )?(?:existing|previous|original) (?:mission|task|scope)|poursuis la mission initiale|reprends la mission initiale|les exigences pr[ée]c[ée]dentes restent|cette exigence s['’]ajoute [àa] la mission pr[ée]c[ée]dente)",opening))
+    return bool(re.search(r"(?im)^\s*(?:[-*]\s*)?(?:(?:you should )?continue[.!]?\s*$|continue (?:step|stage|phase|étape) \d+\b|complete the remaining (?:work|tasks)\b|continue(?: the)? (?:existing|current|original|same) (?:task|mission|work)|continue where (?:you|we) left off|this (?:requirement|instruction) (?:adds|is added) to (?:the )?(?:existing|previous|original) (?:mission|task|scope)|poursuis la mission initiale|reprends la mission initiale|les exigences pr[ée]c[ée]dentes restent|cette exigence s['’]ajoute [àa] la mission pr[ée]c[ée]dente)",opening))
 
 
 def checkpoint_matches_turn(row,provider,sid,fingerprint):
