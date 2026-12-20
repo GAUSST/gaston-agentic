@@ -47,6 +47,22 @@ class BuilderAutonomyTests(unittest.TestCase):
                 self.assertFalse(diagnostic['launch_prerequisites_present'])
 
 
+    def test_serena_failed_startup_has_bounded_diagnostics(self):
+        import serena_tools
+        with patch.object(serena_tools,'project_root',return_value=self.root), \
+             patch.object(serena_tools.sys,'argv',['serena_tools.py','claude','/private/serena']):
+            with patch.object(serena_tools,'supported',return_value=False):
+                self.assertEqual(serena_tools.main(),2)
+            startup=serena_tools.usage_summary(self.root)['startup']['claude']
+            self.assertEqual(startup['status'],'unsupported_or_unavailable')
+            self.assertNotIn('/private/serena',str(startup))
+            with patch.object(serena_tools,'supported',return_value=True), \
+                 patch.object(serena_tools.subprocess,'Popen',side_effect=OSError('private path')):
+                self.assertEqual(serena_tools.main(),2)
+            startup=serena_tools.usage_summary(self.root)['startup']['claude']
+            self.assertEqual(startup['status'],'spawn_failed')
+            self.assertNotIn('private path',str(startup))
+
     def test_role_contract_requires_delegation_even_without_serena(self):
         brief=eng.lead_runtime_brief()
         self.assertIn('even without Serena',brief)
