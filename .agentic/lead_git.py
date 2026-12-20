@@ -149,7 +149,7 @@ def inspect(root: Path, project: dict | None = None, *, repository: str | None =
                               'builder_reported_paths':reported[:MAX_FILES],
                               'currently_visible_as_uncommitted':sorted(set(reported) & visible),
                               'not_currently_visible_as_uncommitted':sorted(set(reported) - visible),
-                              'preexisting_change_overlaps':_read('existing-change-overlaps.json').get('changed_by_builder',[]),
+                              'preexisting_change_overlaps':_read('existing-change-overlaps.json').get('observed_in_scope',_read('existing-change-overlaps.json').get('changed_by_builder',[])),
                               'attribution_note':'Builder reports intent; Git shows current tree, not guaranteed historical ownership. A missing diff may be committed, removed, or outside Git.'}
         return result
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:

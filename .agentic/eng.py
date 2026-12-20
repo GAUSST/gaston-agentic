@@ -1128,8 +1128,9 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
         existing,before,rotation=ti.begin_builder(SESSIONS,ROOT,'codex',existing,path,role=session_role)
         permissions = (codex_lead_permission_args(interactive=False) if session_role == 'reviewer'
                        else codex_builder_permission_args(sandbox, interactive=False))
+        effort_args=codex_effort_args('codex',session_role)
         cmd = ['codex', 'exec', '--json', *permissions,
-               *codex_effort_args('codex',session_role),
+               *effort_args,
                *(codex_lead_mcp_args() if session_role=='reviewer' else []), *serena_tools.codex_args(ROOT)]
         # Codex exec requires an explicit opt-out when the workspace itself is not a Git repo.
         git_root = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--is-inside-work-tree'],
@@ -1151,6 +1152,9 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
         # lose prior paths or be mistaken for a successful structured result.
         if rotation is not None and path.is_file():
             shutil.copy2(path,path.with_name(path.stem+'-previous-'+uuid.uuid4().hex+'.json'))
+        requested_options={'model':model or None,'sandbox':sandbox,'approval_policy':'never',
+                           'reasoning_effort':next((json.loads(arg.split('=',1)[1]) for arg in effort_args
+                               if arg.startswith('model_reasoning_effort=')),None)}
         result=None; observed=None
         try:
             from task_runtime import BUILDER_PROVIDER_TIMEOUT_SECONDS
@@ -1170,7 +1174,7 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             if not existing and observed:
                 SESSIONS.bind('codex', observed, status='initializing',role=session_role)
             if rotation is not None and not mismatch:
-                try:ti.finish_builder(ROOT,'codex',observed or (existing or {}).get('id'),path,before,rotation,returncode=result.returncode if result is not None else None)
+                try:ti.finish_builder(ROOT,'codex',observed or (existing or {}).get('id'),path,before,rotation,returncode=result.returncode if result is not None else None,requested_options=requested_options)
                 except (OSError,ValueError,TypeError,KeyError) as exc:print('Token telemetry unavailable: '+type(exc).__name__,flush=True)
         if mismatch:
             fail('Codex resumed a DIFFERENT session. Refusing to rebind; inspect CLI version and logs.')
@@ -1503,7 +1507,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
       'Report only actual changed files and remaining implementation risks. '
-      'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
+      'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. For a blocked result, state the exact failed operation, concrete error or missing prerequisite; do not return an unexplained no-op. If already satisfied, cite concrete source and test evidence. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'Reply only with JSON conforming to the provided schema.\n\nTASK:\n'
       + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2)
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')

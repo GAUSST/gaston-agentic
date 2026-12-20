@@ -1827,7 +1827,7 @@ def wait_for_builder(task_id, timeout_seconds=BUILDER_WAIT_SECONDS, *, cancel_ev
         outcome=build.get('builder_outcome')
         if isinstance(outcome,dict):
             waited['implementation_outcome']=outcome
-            if outcome.get('classification')=='no_change' and orch.read_record(folder/'state.json').get('blocker')=='builder_no_change':
+            if outcome.get('classification') in ('no_change','no_reported_implementation_with_observed_delta') and orch.read_record(folder/'state.json').get('blocker')=='builder_no_change':
                 waited.update(status='blocked',next_action='Inspect the actual provider log and requirement. Do not count this as implementation or abandon Builder for other tasks. Correct a diagnosed blocker or verify the requested behavior was already satisfied; no blind retries.')
     wait_guard.finish(folder, lease, attempt, waited, cancelled=cancel_event is not None and cancel_event.is_set())
     trace('settled',status=waited.get('status'),builder_finished=waited.get('builder_finished'),elapsed=waited.get('elapsed_wait_seconds'),attempt=attempt)
