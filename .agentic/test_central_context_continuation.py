@@ -159,6 +159,33 @@ class ContextContinuationTests(unittest.TestCase):
              patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue until finished.\nStop now.'}}):
             self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
 
+    def test_step_completion_and_french_unfinished_reports_trigger_reconciliation(self):
+        examples=[
+            ('Continue Step 6. Complete outstanding verification.', 'Ce qui reste :\n- Reconcile all matrices.'),
+            ('Complete the remaining work without a redesign.', 'Ce que je n’ai pas pu confirmer\n- Evidence missing.'),
+            ('continue', 'Reste à faire\n- Complete final review.'),
+        ]
+        for number,(instruction,report) in enumerate(examples):
+            with self.subTest(instruction=instruction), \
+                 patch.object(ti,'last_user_fingerprint',return_value=f'continue-{number}'), \
+                 patch.object(ti,'last_developer_event',return_value={'message':{'content':instruction}}):
+                self.assertTrue(ti.explicit_scope_continuation('claude','sid'))
+                reason=ef.native_report_reason(self.root,'claude','sid',report)
+                self.assertIn('delegate a concrete slice to Builder',reason)
+                self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+        with patch.object(ti,'last_user_fingerprint',return_value='explicit-stop'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue Step 6.\nstop'}}):
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid','Ce qui reste : tests'))
+
+    def test_false_serena_blocker_requires_real_builder_diagnosis_on_continuation(self):
+        report='Le Builder est inutilisable dans ce projet (Serena manque).'
+        with patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue Step 6.'}}):
+            self.assertIn('attempt actual delegation',ef.native_report_reason(self.root,'claude','sid',report))
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+        with patch.object(ti,'last_user_fingerprint',return_value='status-only'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'Is Builder working?'}}):
+            self.assertIsNone(ef.native_report_reason(self.root,'claude','sid',report))
+
     def test_no_implicit_stop_reason(self):
         with self.assertRaisesRegex(ValueError,'specific|requires'):
             ti.record_lead_checkpoint(self.root,'claude','sid',summary='Context large',decisions=[],next_steps=['Next'],task_ids=[],plan_ids=[self.plan],safe_to_rotate=True,continue_work=False)

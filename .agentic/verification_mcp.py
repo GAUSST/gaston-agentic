@@ -153,7 +153,7 @@ _schema('record_code_review','Record actual independent review of changed files.
 _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null']},'content':{'type':['string','null'],'description':'Full new file text; null removes an existing manifest-owned toolkit file'},'replacements':{'type':'array','items':{'type':'object','properties':{'old_text':_str,'new_text':_str},'required':['old_text','new_text'],'additionalProperties':False},'description':'Ordered unique exact text replacements against the hash-verified existing file; use instead of content'}},'required':['path','before_sha256'],'oneOf':[{'required':['content']},{'required':['replacements']}],'additionalProperties':False}
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
-_schema('runtime_recovery_status','Inspect native recovery and durable toolkit repair incidents. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
+_schema('runtime_recovery_status','Inspect Builder launch prerequisites, native recovery and durable toolkit repair incidents. Serena is optional; absence is not a Builder blocker. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
 _schema('resume_builder','Resume an interrupted Builder task with original specification and correction count, or continue current fully answered Builder clarifications within the already authorized task. Interrupted manual resume requires developer request; scheduled quota callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
 _schema('quota_recovery_decision','ONLY after asking developer whether to schedule one-time recovery for the current quota interruption. Record explicit yes/no; if approved provide verified future timezone-aware ISO retry timestamp. On approval schedules exactly one local deterministic Builder-only wakeup; no provider-native cron or Lead fork.',{'task_id':_str,'approved':{'type':'boolean'},'user_request':_str,'retry_at':_str},['task_id','approved','user_request'])
 _schema('record_quota_recovery_job','Legacy record lookup only; new recoveries are scheduled directly by quota_recovery_decision. Never create a provider-native job.',{'task_id':_str,'recovery_token':_str,'job_id':_str},['task_id','recovery_token','job_id'])
@@ -2587,7 +2587,31 @@ def _evolution(action,args):
 def _runtime_recovery_status():
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import runtime_recovery
-    return response('ready', recovered=runtime_recovery.recover(ROOT), incidents=runtime_recovery.incidents(ROOT))
+    import eng
+    import serena_tools
+    recovered=runtime_recovery.recover(ROOT)
+    setup_error=None
+    prefs={}
+    try:
+        eng.require_setup_complete()
+        prefs=eng.load_config().get('preferences',{})
+    except SystemExit as exc:
+        setup_error=str(exc)
+    builder=prefs.get('builder')
+    reviewer=prefs.get('reviewer')
+    configured=builder in ('claude','codex') and reviewer in ('claude','codex')
+    semantic_binary=serena_tools.executable(ROOT)
+    executable=bool(configured and eng.command_exists(builder))
+    enrolled=bool(configured and eng.SESSIONS.get(reviewer,'reviewer'))
+    return response('ready', recovered=recovered, incidents=runtime_recovery.incidents(ROOT),
+        builder={'provider':builder if configured else None,'setup_error':setup_error,
+                 'native_executable_available':executable,'lead_enrolled':enrolled,
+                 'launch_prerequisites_present':bool(configured and not setup_error and executable and enrolled),
+                 'serena_available':bool(semantic_binary), 'serena_required':False,
+                 'serena_cli_supported':serena_tools.supported(semantic_binary),
+                 'serena_usage':serena_tools.usage_summary(ROOT),
+                 'active_builder_tasks':orch.active_builders(ROOT),
+                 'note':'Local prerequisites only; authentication, quota and actual provider invocation require real delegation evidence.'})
 
 
 def quota_decision_tool(args, *, job=False):
