@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.4.1
+
+- Make same-task Builder revision the default for defects found in Builder-owned implementation, including small defects. Align the Lead runtime, native startup/resume/compaction guidance and MCP tool descriptions. Preserve explicit developer Builder-only constraints across revisions and remaining work; independent review and test setup remain Lead-owned. Legitimate authorized takeover is still available and recorded, with no new permission gate. This corrects contradictory guidance, not a proven provider no-op cause.
+
 ## v2.4.0
 
 - Record the explicitly requested Codex model, reasoning effort, sandbox and approval policy, plus independently observed safe fields from a new native turn record when available. Missing native evidence remains unknown, not an inferred provider configuration. A blocked response with no claimed edits preserves concurrent in-scope observations separately from Builder implementation credit. A Lead-requested correction after a no-op can start one fresh task-scoped Codex context without changing models, automatically retrying, or dropping the original requirements.
