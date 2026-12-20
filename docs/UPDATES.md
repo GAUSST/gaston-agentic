@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## v2.3.10
+
+- Show configured Builder CLI and optional Serena executable discovery at Lead launch. Extend the existing runtime recovery diagnostic with local Builder launch prerequisites and Serena CLI compatibility and usage evidence; none of these independently establish provider login, live MCP availability, or successful delegation.
+- Make substantial implementation Builder-first in the live Lead and Builder contracts. Missing Serena is not a delegation blocker. A real failed operation and concrete diagnosis are required before justified native takeover; small Lead-owned edits and independent acceptance remain native.
+- Recognize explicit continuation of a numbered step, remaining work and plain continuation, and common French unfinished-report headings. Reconcile a reported false Serena blocker under explicit continuation once per developer turn; respect explicit stops, real recorded blockers, and unrelated status-only messages.
+
 ## v2.3.9
 
 - Share one native Builder completion subscription across duplicate requests. Each attached client request receives the real outcome; cancelling one does not cancel the others, and a replacement waits for the cancelled subscription to settle.
