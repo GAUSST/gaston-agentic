@@ -216,6 +216,8 @@ def process(task_id):
         if clarifications:task_prompt+='\nRecorded Lead clarification answers: '+json.dumps(clarifications.get('answers',{}),ensure_ascii=False)
         if revision.get('root_cause'):task_prompt+='\nRoot cause: '+revision['root_cause']
         if revision.get('reproduction'):task_prompt+='\nReproduction/evidence: '+revision['reproduction']
+        if revision.get('builder_test_paths'):
+            task_prompt+='\nBuilder implementation self-tests to correct: '+json.dumps(revision['builder_test_paths'],ensure_ascii=False)+'. Correct the erroneous test or expectation using the approved behavior; do not weaken independent acceptance or discard coverage merely to pass.'
         if revision.get('specifications'):
             task_prompt+='\nCORRECTION SPECIFICATIONS: Read each snapshot_path completely.\n'+json.dumps(revision['specifications'],ensure_ascii=False)
     else:
