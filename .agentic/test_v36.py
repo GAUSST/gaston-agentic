@@ -270,6 +270,51 @@ class CoordinationTests(unittest.TestCase):
             self.assertEqual(self.call('plan_work',goal='no',items=[self.item('audit','lead')])['status'],'blocked')
             self.assertEqual(self.call('inspect_workspace_files',files=[{'path':self.source}])['status'],'blocked')
 
+    def test_empty_builder_response_is_not_implementation_and_survives_takeover(self):
+        tid=self.delegate()['task_id'];folder=self.runs/tid
+        def run(provider,prompt,schema,path,cfg,role):
+            path.with_suffix('.log').write_text(
+                '\n'.join(json.dumps(e) for e in [
+                    {'type':'thread.started','thread_id':'fixture'},
+                    {'type':'item.completed','item':{'type':'command_execution','exit_code':1,'aggregated_output':'private text'}},
+                    {'type':'turn.completed'}]))
+            return {'status':'done','questions':[],'changed_files':[],
+                    'summary':'No changes made','remaining_risks':[]}
+        with patch.object(eng,'provider_structured',side_effect=run), \
+             patch.object(eng.workspace_git,'existing_changes',return_value={}), \
+             patch.object(eng.workspace_git,'changed_existing_files',return_value=[]):
+            worker.process(tid)
+            state=orch.read_record(folder/'state.json')
+            self.assertEqual(state['stage'],'needs_lead_decision')
+            self.assertEqual(state['blocker'],'builder_no_change')
+            build=orch.read_record(folder/'build.json')
+            self.assertEqual(build['status'],'blocked')
+            self.assertEqual(build['builder_outcome']['provider_status'],'done')
+            self.assertEqual(build['builder_outcome']['native_log_observations']['events']['command_execution_failed'],1)
+            self.assertNotIn('private text',str(build['builder_outcome']))
+            orch.put(folder/'revision-request.json',{'number':1,'feedback':'Inspect denial','correction_round':1})
+            worker.process(tid)
+            self.assertEqual(len(list(folder.glob('builder-outcome-*.json'))),2)
+            self.assertEqual(task_runtime.task_metrics(folder)['builder_outcomes'],{'no_change':2})
+        # A completion subscription must not report the empty implementation ready.
+        with patch.object(task_runtime,'wait_worker',return_value={'status':'ready','builder_finished':True,'stage':'needs_lead_decision'}), \
+             patch('runtime_recovery.recover',return_value=[]),patch('wait_guard.attach',return_value='fixture'),patch('wait_guard.finish'):
+            result=vm.wait_for_builder(tid)
+            self.assertEqual(result['status'],'blocked')
+            self.assertEqual(result['implementation_outcome']['classification'],'no_change')
+        # The independent record survives a later cumulative build report.
+        orch.put(folder/'build.json',{'status':'done','changed_files':[self.source],'implementation_owner':'lead'})
+        self.assertEqual(task_runtime.task_metrics(folder)['builder_outcomes'],{'no_change':2})
+
+    def test_builder_delta_distinguishes_missing_observation_and_clarification(self):
+        folder=self.runs/'fixture-outcome';folder.mkdir()
+        built={'status':'done','changed_files':[],'questions':[]}
+        args={'provider':'codex','revision':0,'attempt':'local','elapsed':0}
+        self.assertEqual(worker.implementation_outcome(folder,built,{},None,[],**args)['classification'],'observation_unavailable')
+        self.assertEqual(worker.implementation_outcome(folder,{**built,'questions':['Clarify scope']},{},{},[],**args)['classification'],'clarification_or_blocker')
+        self.assertEqual(worker.implementation_outcome(folder,built,{}, {self.source:'new'},[self.source],**args)['classification'],'implementation_reported')
+        self.assertEqual(worker.implementation_outcome(folder,built,{}, {self.source2:'new'},[self.source],**args)['classification'],'outside_scope_delta_requires_reconciliation')
+
     def test_delta_prompt_no_repeated_full_requirements(self):
         tid=self.delegate()['task_id'];f=self.finish_worker(tid);task=orch.read_record(f/'task.json');task['goal']='UNIQUE-ORIGINAL-REQUIREMENT '*500;orch.put(f/'task.json',task)
         orch.put(f/'revision-request.json',{'number':1,'feedback':'FIX-THIS-ONE-BRANCH','correction_round':1,'root_cause':'Boundary'});prompts=[]
