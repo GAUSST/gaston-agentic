@@ -306,6 +306,22 @@ class CoordinationTests(unittest.TestCase):
         orch.put(folder/'build.json',{'status':'done','changed_files':[self.source],'implementation_owner':'lead'})
         self.assertEqual(task_runtime.task_metrics(folder)['builder_outcomes'],{'no_change':2})
 
+    def test_blocked_provider_does_not_claim_concurrent_in_scope_edit(self):
+        tid=self.delegate()['task_id'];folder=self.runs/tid
+        response={'status':'blocked','questions':[],'changed_files':[],
+                  'summary':'I did not implement the change','remaining_risks':[]}
+        with patch.object(eng,'provider_structured',return_value=response), \
+             patch.object(eng.workspace_git,'existing_changes',side_effect=[{}, {self.source:'new'}]), \
+             patch.object(eng.workspace_git,'changed_existing_files',return_value=[self.source]):
+            worker.process(tid)
+        build=orch.read_record(folder/'build.json')
+        self.assertEqual(build['builder_outcome']['classification'],'no_reported_implementation_with_observed_delta')
+        self.assertEqual(build['builder_outcome']['observed_scope_paths'],[self.source])
+        self.assertEqual(build['changed_files'],[])
+        self.assertEqual(orch.read_record(folder/'state.json')['blocker'],'builder_no_change')
+        self.assertEqual(worker.changed_paths(self.root,folder,build,after={self.source:'new'}),[])
+        self.assertEqual(orch.read_record(folder/'existing-change-overlaps.json')['observed_in_scope'],[self.source])
+
     def test_builder_delta_distinguishes_missing_observation_and_clarification(self):
         folder=self.runs/'fixture-outcome';folder.mkdir()
         built={'status':'done','changed_files':[],'questions':[]}

@@ -51,6 +51,23 @@ class UsageTests(Fixture):
         self.assertIsNone(ti.delta(None,after));self.assertIsNone(ti.delta(after,before))
         self.assertEqual(ti.delta(None,after,new_session=True)['tokens']['input_tokens'],1700)
 
+    def test_turn_settings_are_observed_not_inferred_from_usage(self):
+        path=self.root/'native.jsonl'
+        ctx={'type':'turn_context','payload':{'model':'gpt-6-luna','effort':'medium',
+             'approval_policy':'never','sandbox_policy':{'type':'workspace-write','secret':'PRIVATE'},
+             'instructions':'PRIVATE'}}
+        write_lines(path,[ctx,event(100,100)])
+        snap=ti.snapshot('codex',SID,path=path)
+        expected={'model':'gpt-6-luna','reasoning_effort':'medium','approval_policy':'never','sandbox':'workspace-write'}
+        self.assertEqual(snap['last_turn_metadata']['settings'],expected)
+        self.assertNotIn('PRIVATE',json.dumps(snap))
+        with patch.object(ti,'snapshot',return_value=snap):
+            ti.finish_builder(self.root,'codex',SID,self.folder/'build.json',None,'new_session',returncode=0,requested_options=expected)
+            usage=orch.read_record(self.folder/'build.usage.json')
+            self.assertEqual(usage['observed_turn_options'],expected)
+            ti.finish_builder(self.root,'codex',SID,self.folder/'build.json',snap,'same_task',returncode=0,requested_options=expected)
+            self.assertIsNone(orch.read_record(self.folder/'build.usage.json')['observed_turn_options'])
+
     def test_claude_streaming_usage_deduplicates(self):
         path=self.root/'claude.jsonl'
         e=lambda mid,usage:{'type':'assistant','message':{'id':mid,'usage':usage}}
@@ -94,6 +111,16 @@ class LifecycleTests(Fixture):
         with self.store.locked('codex','builder'),patch.object(ti,'snapshot',return_value={'last_context_tokens':130000}):
             existing,_,reason=ti.begin_builder(self.store,self.root,'codex',entry,self.folder/'build.json',role='builder')
         self.assertIsNone(existing);self.assertEqual(reason,'context_budget');self.assertEqual(self.store.get('claude','reviewer')['id'],SID2);self.assertEqual(self.store.load()['archive'][0]['id'],SID)
+
+    def test_only_new_explicit_revision_rotates_once_after_noop(self):
+        entry={'id':SID}
+        orch.put(self.root/'.agentic/local/builder-context-codex.json',{'session_id':SID,'task_id':self.folder.name})
+        orch.put(self.folder/'build.json',{'builder_outcome':{'classification':'no_change','revision':0}})
+        self.assertEqual(ti.builder_rotation(self.root,'codex',entry,self.folder.name),'same_task')
+        orch.put(self.folder/'revision-request.json',{'number':1})
+        self.assertEqual(ti.builder_rotation(self.root,'codex',entry,self.folder.name),'fresh_after_no_change')
+        orch.put(self.folder/'build-revision-1.usage.json',{'rotation':'fresh_after_no_change'})
+        self.assertEqual(ti.builder_rotation(self.root,'codex',entry,self.folder.name),'same_task')
 
     def test_actual_codex_invocation_fresh_then_same_task_and_preserves_previous_result(self):
         self.store.bind('codex',SID,role='builder');calls=[]
