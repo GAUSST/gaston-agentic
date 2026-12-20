@@ -66,6 +66,28 @@ class ContextContinuationTests(unittest.TestCase):
             self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
             self.assertEqual(ef.bound_plan_context(self.root,'claude','sid'),'')
 
+    def test_explicit_addendum_retains_existing_scope_but_unrelated_turn_does_not(self):
+        ef.bind_plan(self.root,'claude','sid',self.plan)
+        self.checkpoint()
+        with patch.object(ti,'last_user_fingerprint',return_value='addendum'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':"Cette exigence s’ajoute à la mission précédente sans modifier son périmètre."}}):
+            self.assertIn('Continue migration',ti.checkpoint_context(self.root,'claude','sid'))
+            self.assertIn('/next',ef.continuation_reason(self.root,'claude','sid'))
+            other=orch.create_plan(self.root,'Added requirement',[{'id':'extra','owner':'lead','kind':'inspect','goal':'Inspect added requirement'}])['plan_id']
+            ef.bind_plan(self.root,'claude','sid',other)
+            self.assertEqual(set(ef.bound_plans(self.root,'claude','sid','addendum')),{self.plan,other})
+        with patch.object(ti,'last_user_fingerprint',return_value='new-question'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'What is the current status?'}}):
+            self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+            self.assertEqual(ti.checkpoint_context(self.root,'claude','sid'),'')
+    
+    def test_addendum_does_not_revive_explicitly_paused_scope(self):
+        ef.bind_plan(self.root,'claude','sid',self.plan)
+        self.checkpoint(False)
+        with patch.object(ti,'last_user_fingerprint',return_value='new-turn'), \
+             patch.object(ti,'last_developer_event',return_value={'message':{'content':'Continue the existing mission.\nStop now.'}}):
+            self.assertIsNone(ef.continuation_reason(self.root,'claude','sid'))
+
     def test_explicit_pause_suppresses_bound_plan(self):
         ef.bind_plan(self.root,'claude','sid',self.plan)
         self.checkpoint(False)

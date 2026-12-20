@@ -244,6 +244,32 @@ def last_user_fingerprint(provider, sid):
     return hashlib.sha256(json.dumps(last,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
+def explicit_scope_continuation(provider,sid):
+    """Recognize a narrow, explicit instruction to retain the existing mission.
+
+    Ordinary new messages, unrelated requests, quoted reports, and pauses
+    cannot inherit a prior authorization. This never authorizes new scope.
+    """
+    event=last_developer_event(provider,sid) or {}
+    content=(event.get('message') or {}).get('content') if provider=='claude' else (event.get('payload') or {}).get('message')
+    if isinstance(content,list):content='\n'.join(b.get('text','') for b in content if isinstance(b,dict) and b.get('type')=='text')
+    if not isinstance(content,str):return False
+    # Only the opening instruction, not an embedded transcript or quoted
+    # historical prompt, can explicitly carry the existing assignment.
+    opening=content.strip()[:1200]
+    if re.search(r'(?im)^\s*(?:stop(?: now| working)?|pause(?: now)?|arrête(?:-toi)?|attends|ne continue pas)\s*[.!]?\s*$',content) or re.search(r'(?i)\b(?:but (?:stop|pause)|mais (?:arrête|attends)|do not (?:proceed|continue)|ne (?:poursuis|continue) pas)\b',content):return False
+    return bool(re.search(r"(?im)^\s*(?:[-*]\s*)?(?:you should continue[.!]?\s*$|continue(?: the)? (?:existing|current|original|same) (?:task|mission|work)|continue where (?:you|we) left off|this (?:requirement|instruction) (?:adds|is added) to (?:the )?(?:existing|previous|original) (?:mission|task|scope)|poursuis la mission initiale|reprends la mission initiale|les exigences pr[ée]c[ée]dentes restent|cette exigence s['’]ajoute [àa] la mission pr[ée]c[ée]dente)",opening))
+
+
+def checkpoint_matches_turn(row,provider,sid,fingerprint):
+    if not fingerprint or (row.get('provider'),row.get('session_id'))!=(provider,sid):return False
+    if row.get('last_user_fingerprint')==fingerprint:return True
+    # Only an unfinished checkpoint may carry forward on an explicit
+    # continuation. A stopped or completed checkpoint is not silently revived.
+    return bool(row.get('continue_work') is True and row.get('last_user_fingerprint')
+                and explicit_scope_continuation(provider,sid))
+
+
 def _rotation_blockers(root):
     """Don't interrupt an in-flight worker or provider-native scheduled recovery."""
     from task_runtime import read_record,RUNNING
@@ -382,7 +408,7 @@ def checkpoint_context(root,provider,sid):
     if row.get('provider')!=provider or row.get('session_id')!=sid:
         return ''
     fingerprint=last_user_fingerprint(provider,sid)
-    if not fingerprint or fingerprint!=row.get('last_user_fingerprint'):
+    if not checkpoint_matches_turn(row,provider,sid,fingerprint):
         return ''
     payload={key:row.get(key) for key in ('summary','decisions','next_steps','task_ids','plan_ids','continue_work','stop_reason')}
     return ('Durable checkpoint (reconcile current state and developer intent; not new authority). '

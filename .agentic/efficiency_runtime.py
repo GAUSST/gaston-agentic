@@ -56,8 +56,13 @@ def stop_advisory(root,provider,sid):
 
 def _bound_scope(root,provider,sid,fingerprint):
     row=orch.read_record(project_state(root)/'local/lead-current-turn.json')
-    if not fingerprint or (row.get('provider'),row.get('session_id'),row.get('fingerprint'))!=(provider,sid,fingerprint):
+    if not fingerprint or (row.get('provider'),row.get('session_id'))!=(provider,sid):
         return {}
+    if row.get('fingerprint')==fingerprint:return row
+    if not row.get('fingerprint') or not ti.explicit_scope_continuation(provider,sid):return {}
+    checkpoint=orch.read_record(project_state(root)/'local/lead-checkpoint.json')
+    if ((checkpoint.get('provider'),checkpoint.get('session_id'),checkpoint.get('last_user_fingerprint'))==
+            (provider,sid,row.get('fingerprint')) and checkpoint.get('continue_work') is False):return {}
     return row
 
 
@@ -178,7 +183,7 @@ def continuation_reason(root,provider,sid):
     if not fingerprint:return None
     local=project_state(root)/'local'
     row=orch.read_record(local/'lead-checkpoint.json')
-    current=(row.get('provider'),row.get('session_id'),row.get('last_user_fingerprint'))==(provider,sid,fingerprint)
+    current=ti.checkpoint_matches_turn(row,provider,sid,fingerprint)
     if current and row.get('continue_work') is False and row.get('stop_reason'):
         return None
     plans=bound_plans(root,provider,sid,fingerprint)
