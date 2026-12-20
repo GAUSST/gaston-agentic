@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## v2.4.0
+
+- Distinguish each live Builder attempt's reported output from observed changes during that attempt. An empty structured response with no observed edits and no clarification no longer counts as completed implementation, even if earlier revisions changed files. Preserve private attempt records through correction and Lead takeover; expose no-op classifications and recognized native Codex event counts in the existing completion and task metrics APIs. Missing observations, out-of-scope changes and genuine clarifications remain distinct.
+- Diagnose a no-change result from actual task and provider evidence. Do not blindly retry, infer a provider access failure, or stop delegating unrelated tasks because one task produced no edits. A verified already-satisfied requirement is not a fabricated implementation.
+
 ## v2.3.10
 
 - Show configured Builder CLI and optional Serena executable discovery at Lead launch. Record bounded Serena proxy startup, initialization and early-exit outcomes so an executable that fails to start is distinguishable from a working semantic server. Extend the existing runtime recovery diagnostic with local Builder launch prerequisites and Serena CLI compatibility and usage evidence; none of these independently establish provider login, live MCP availability, or successful delegation.

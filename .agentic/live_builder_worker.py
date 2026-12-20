@@ -50,6 +50,83 @@ def changed_paths(root, rd, previous, reported=(), *, after=None):
         except (ValueError,TypeError):continue
     return sorted(normalized)
 
+def codex_log_observations(path):
+    """Summarize structured native events without copying prompts or tool output."""
+    import hashlib
+    from collections import Counter
+    counts=Counter()
+    digest=hashlib.sha256()
+    try:
+        with path.open('rb') as f:
+            for raw in f:
+                digest.update(raw)
+                try:event=json.loads(raw)
+                except (ValueError,UnicodeError):continue
+                if not isinstance(event,dict):continue
+                kind=event.get('type')
+                if kind in ('thread.started','thread.resumed','turn.completed','turn.failed','error'):
+                    counts[kind]+=1
+                if kind=='item.completed':
+                    item=event.get('item')
+                    if not isinstance(item,dict):continue
+                    item_kind=item.get('type')
+                    if item_kind in ('command_execution','file_change','mcp_tool_call'):
+                        counts[item_kind]+=1
+                        code=item.get('exit_code')
+                        if item.get('status') in ('failed','declined') or (type(code) is int and code!=0):
+                            counts[item_kind+'_failed']+=1
+    except OSError:return {'available':False}
+    return {'available':True,'sha256':digest.hexdigest(),'events':dict(counts),
+            'note':'Recognized JSON event counts only. Zero observed events do not establish permissions or the absence of native activity.'}
+
+
+def implementation_outcome(rd, built, before, after, scope, *, provider, revision, attempt, elapsed):
+    """Record this attempt's observed delta separately from cumulative task files.
+
+    A structured response is not proof of implementation. Scope-less tasks can
+    have concurrent edits, so observed paths are evidence for review, never
+    attribution or proof of a particular cause.
+    """
+    observable=isinstance(before,dict) and isinstance(after,dict)
+    reported=[p for p in (built.get('changed_files') or []) if isinstance(p,str)
+              and not eng.workspace_git.is_excluded_path(p)]
+    observed=None
+    if observable:
+        observed=sorted(p for p in set(before)|set(after)
+                        if not eng.workspace_git.is_excluded_path(p)
+                        and before.get(p)!=after.get(p)
+                        and (not scope or orch.within(p,scope)))
+    outside_observed=observable and any(not eng.workspace_git.is_excluded_path(p)
+                        and before.get(p)!=after.get(p) and scope and not orch.within(p,scope)
+                        for p in set(before)|set(after))
+    if observed==[] and outside_observed:
+        classification='outside_scope_delta_requires_reconciliation'
+    elif observed==[] and not reported and not built.get('questions'):
+        classification='no_change'
+    elif not observable:
+        classification='observation_unavailable'
+    elif observed==[] and reported:
+        classification='reported_without_observed_scope_delta'
+    elif built.get('questions'):
+        classification='clarification_or_blocker'
+    elif built.get('status')!='done':
+        classification='provider_reported_blocked'
+    else:
+        classification='implementation_reported'
+    log_name=('build-revision-'+str(revision) if revision else 'build')+'.log'
+    record={'provider':provider,'revision':revision,'attempt':attempt,
+            'elapsed_seconds':round(elapsed,2),'classification':classification,
+            'provider_status':built.get('status'),'reported_paths':reported,
+            'observed_scope_paths':observed,'provider_summary':built.get('summary',''),
+            'provider_questions':built.get('questions',[]),
+            'provider_remaining_risks':built.get('remaining_risks',[]),
+            'provider_log':log_name,
+            'native_log_observations':codex_log_observations(rd/log_name) if provider=='codex' else None,
+            'note':'A no-change response may be a genuine already-satisfied request, a model no-op, or a blocker; inspect the provider evidence and actual requirement before deciding. Native Lead edits are not proof of Builder work.'}
+    orch.put(rd/f'builder-outcome-{revision}-{attempt}.json',record)
+    return record
+
+
 def interrupted(task_id, exc):
     rd=eng.run_dir(task_id)
     prior=eng.load_json(rd/'build.json') if (rd/'build.json').is_file() else {}
@@ -149,6 +226,7 @@ def process(task_id):
     # Scope helper and native edit guard to this exact active worker attempt.
     keys={'GASTON_BUILDER_TASK_ID':task_id,'GASTON_BUILDER_ATTEMPT':attempt}
     old_env={key:os.environ.get(key) for key in keys};os.environ.update(keys)
+    invoked=time.monotonic()
     try:built=eng.provider_structured(builder,task_prompt,eng.BUILD_SCHEMA,build_file,cfg,'build')
     finally:
         for key,value in old_env.items():
@@ -158,7 +236,15 @@ def process(task_id):
     outside=sorted(p for p in reported if isinstance(p,str) and not eng.workspace_git.is_excluded_path(p) and scope and not orch.within(p,scope) and p not in orch.lead_paths(rd))
     try:after=eng.workspace_git.existing_changes(eng.ROOT,cfg.get('project'))
     except (OSError,ValueError):after=None
-    built={**built,'revision_changed_files':reported,'changed_files':changed_paths(eng.ROOT,rd,previous,reported,after=after)}
+    outcome=implementation_outcome(rd,built,prior_files,after,scope,
+                    provider=builder,revision=revision.get('number',0) if revision else 0,
+                    attempt=attempt,elapsed=time.monotonic()-invoked)
+    built={**built,'revision_changed_files':reported,'changed_files':changed_paths(eng.ROOT,rd,previous,reported,after=after),
+           'builder_outcome':outcome}
+    # No reported or observed changes in this specific attempt cannot close a
+    # new implementation or correction. Prior task changes do not count twice.
+    if outcome['classification']=='no_change':
+        built['status']='blocked'
     built=orch.merge_lead_paths(rd,built)
     # Read sandbox-local compile preflight receipts. Never execute newly written
     # project build plugins on the host before the Lead has reviewed them.
@@ -190,9 +276,10 @@ def process(task_id):
     else:
         eng.save_state(rd,'needs_lead_decision',
                        questions=built.get('questions',[]),
-                       clarification_only=bool(built.get('questions') and not built.get('revision_changed_files') and not built.get('changed_files')), 
+                       clarification_only=bool(built.get('questions') and not built.get('revision_changed_files') and not built.get('changed_files')),
                        revision=revision.get('number') if revision else 0,
-                       verification_owner='reviewer')
+                       verification_owner='reviewer',
+                       **({'blocker':'builder_no_change','reason':'Builder returned without reporting or making an observed scoped edit. Inspect attempt outcome and native provider log before deciding on a correction or takeover.'} if outcome['classification']=='no_change' else {}))
     # No eng.verify(), no build-worker tests, no automatic repair. The Lead
     # independently runs relevant tests and directs any further edits.
     eng.write_summary(rd)
