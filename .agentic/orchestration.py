@@ -325,6 +325,8 @@ def plan_status(root,key):
             blockers.append('active_builder')
         if running and v['owner']=='lead' and v['kind']=='implement' and any(not r.get('scope') or overlaps(v['paths'],r['scope']) for r in running):
             blockers.append('overlapping_builder_scope')
+        if verification and v.get('requires_idle_workspace',False):
+            blockers.append('active_verification')
         if verification and v['kind']=='implement' and resource_overlaps(v.get('paths'),verification.get('read_scope')):
             blockers.append('overlapping_verification_scope')
         result.append({**v,'status':statuses[k],'ready':ready,'dependency_ready':ready,
@@ -338,7 +340,10 @@ def select_item(root, key, name, owner, kind):
     if not item or item['owner']!=owner or item['kind']!=kind:raise ValueError('Work item owner or kind mismatch')
     if item_status(root,item)!='pending' or item.get('task_id'):raise ValueError('Work item already started; resume its existing task')
     if any(item_status(root,plan['items'][d])!='done' for d in item['depends_on']):raise ValueError('Complete prerequisite work items first')
-    if item.get('requires_idle_workspace') and active_builders(root):raise ValueError('Work item requires an idle workspace; collect Builder completion first')
+    if item.get('requires_idle_workspace'):
+        if active_builders(root):raise ValueError('Work item requires an idle workspace; collect Builder completion first')
+        from verification_coordination import active
+        if active(root):raise ValueError('Work item requires an idle workspace; collect active verification completion first')
     return plan,item
 
 

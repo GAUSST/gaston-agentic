@@ -28,6 +28,26 @@ class CoordinationTests(unittest.TestCase):
                 with self.assertRaises(c.Busy): 
                     with c.reserve(self.root,'backend','backend'):pass
             self.assertIsNone(c.active(self.root))
+    def test_live_cleanup_blocks_competing_checks_not_independent_review(self):
+        plan=orch.create_plan(self.root,'Independent and runtime work',[
+            {'id':'read','owner':'lead','kind':'inspect','goal':'Inspect contracts'},
+            {'id':'runtime','owner':'lead','kind':'inspect','goal':'Run browser suite','requires_idle_workspace':True}])
+        pid=plan['plan_id']
+        with c.reserve(self.root,'api','backend'):
+            status=orch.plan_status(self.root,pid)
+            rows={row['id']:row for row in status['items']}
+            self.assertTrue(rows['read']['executable'])
+            self.assertFalse(rows['runtime']['executable'])
+            self.assertIn('active_verification',rows['runtime']['execution_blockers'])
+            with self.assertRaisesRegex(ValueError,'verification completion'):
+                orch.select_item(self.root,pid,'runtime','lead','inspect')
+            with self.assertRaises(c.Busy) as blocked:
+                with c.reserve(self.root,'backend','backend'):pass
+            self.assertFalse(blocked.exception.fields['recovery_confirmation_possible'])
+            self.assertIn('still live',str(blocked.exception))
+            orch.inspection(self.root,pid,'read','Reviewed actual contract')
+        self.assertTrue(next(row for row in orch.plan_status(self.root,pid)['items'] if row['id']=='runtime')['executable'])
+
     def test_conflicting_and_integrated_gates_blocked(self):
         with patch.object(orch,'active_builders',return_value=[{'task_id':'worker','scope':['backend/service.java']}]):
             with self.assertRaises(c.Busy):

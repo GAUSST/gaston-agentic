@@ -256,6 +256,33 @@ class EvidenceEfficiencyTests(unittest.TestCase):
             self.assertTrue(rows[-1]['evidence']['docker_allowed'])
             self.assertEqual(run.call_count,3)
 
+    def test_task_linked_browser_reuses_original_receipt_and_force_runs(self):
+        passed={'status':'pass','project':'dashboard','network_allowed':False,'network_enforced':True,
+                'managed_application':True,'process_cleanup':'complete','endpoint_cleanup':'confirmed_closed',
+                'browser':{'status':'pass','visible':False,'evidence':{'exit_code':0}}}
+        with patch.object(efficient,'standalone_context',return_value='exact-web-runtime') as context, \
+             patch.object(vm,'run_project_web_tests',return_value=passed) as run:
+            task='task-one-0001'
+            args=(task,'web','dashboard')
+            first=vm.run_task_acceptance_check(*args,browser_project='dev')
+            repeat=vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertTrue(repeat['reused'],repeat)
+            self.assertEqual(first['check_id'],repeat['check_id'])
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(len(audit.current(self.folders[task])),1)
+            fresh=vm.run_task_acceptance_check(*args,browser_project='dev',force=True)
+            self.assertNotEqual(fresh['check_id'],first['check_id'])
+            self.assertEqual(run.call_count,2)
+            context.return_value='changed-runtime'
+            vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertEqual(run.call_count,3)
+            run.return_value={**passed,'status':'fail'}
+            vm.run_task_acceptance_check(*args,browser_project='responsive')
+            run.return_value=passed
+            again=vm.run_task_acceptance_check(*args,browser_project='dev')
+            self.assertNotIn('reused',again)
+            self.assertEqual(run.call_count,5)
+
     def test_unchanged_web_and_api_are_not_cached(self):
         with patch.object(vm,'run_project_web_tests',return_value={'status':'pass','runner':'playwright'}) as run:
             vm.run_task_acceptance_check('task-one-0001','web','backend')
@@ -350,14 +377,27 @@ class EvidenceEfficiencyTests(unittest.TestCase):
         if os.name=='posix':self.assertEqual(stat.S_IMODE(log_path.stat().st_mode),0o600)
 
     def test_environment_fingerprint_detects_toolchain_change(self):
-        wrapper=self.project/'mvnw';wrapper.write_text('v1');wrapper.chmod(0o755)
-        java=self.root/'java';java.write_text('java');java.chmod(0o755)
-        with patch.object(efficient.shutil,'which',side_effect=lambda cmd:str(java) if cmd=='java' else None):
+        wrapper=self.project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
+        wrapper.write_text('v1');wrapper.chmod(0o755)
+        homes=[self.root/'jdk17',self.root/'jdk25']
+        suffix='.exe' if os.name=='nt' else ''
+        for home in homes:
+            (home/'bin').mkdir(parents=True)
+            for name in ('java','javac'):
+                binary=home/'bin'/(name+suffix);binary.write_text(name);binary.chmod(0o755)
+        jdk17={'home':str(homes[0]),'version':17}
+        jdk25={'home':str(homes[1]),'version':25}
+        with patch.object(backend_runner,'installed_jdks',return_value=[jdk17,jdk25]), \
+             patch.object(backend_runner,'select_jdk',return_value=jdk17) as select:
             initial=REAL_ENV_FINGERPRINT(self.root,'backend')
             self.assertIsNotNone(initial)
-            wrapper.write_text('v2-compiler')
+            select.return_value=jdk25
             changed=REAL_ENV_FINGERPRINT(self.root,'backend')
             self.assertNotEqual(initial,changed)
+            wrapper.write_text('v2-compiler')
+            self.assertNotEqual(changed,REAL_ENV_FINGERPRINT(self.root,'backend'))
+            select.return_value=None
+            self.assertIsNone(REAL_ENV_FINGERPRINT(self.root,'backend'))
 
     def test_backend_html_fixture_is_not_web_app(self):
         areas,_=verification_planner.infer_path_areas(['backend/src/test/resources/fixtures/sample.html'])
