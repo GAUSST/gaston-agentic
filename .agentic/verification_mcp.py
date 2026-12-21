@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread, Lock, Event
+from threading import Thread, Lock, Event, Timer
 from task_runtime import BUILDER_WAIT_SECONDS
 import documentation_review
 import code_quality
@@ -2077,7 +2077,9 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
                 return response('pass',task_id=task_id,check_id=linked['id'],kind=kind,
                                 evidence=linked['evidence'],reused=True,
                                 note='Reused the current actual browser execution on identical isolated inputs; use force for a fresh run.')
-        prior=None if force else evidence_efficiency.matching_standalone(ROOT,kind,project,selection,context,current)
+        checkpoint=(evidence_efficiency.matching_checkpoint_web(ROOT,folder,project,selection,context,current)
+                    if kind=='web' and not force else None)
+        prior=checkpoint[1] if checkpoint else None if force else evidence_efficiency.matching_standalone(ROOT,kind,project,selection,context,current)
         if (prior and not (cancel_event and cancel_event.is_set())
                 and _authorized_delegate() and acceptance_audit.revision_fingerprint(folder)==before
                 and evidence_efficiency.standalone_context(ROOT,kind,project)==context):
@@ -2086,10 +2088,11 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
             if evidence_fingerprints is not None:
                 params['verification_scope_fingerprints']=evidence_fingerprints
                 if evidence_context:params['scoped_task_context']=evidence_context
-            source={'standalone_check_id':prior['id'],'recorded_at':prior['recorded_at']}
+            source=({'task_id':checkpoint[0],'check_id':prior['id'],'recorded_at':prior['recorded_at']} if checkpoint
+                    else {'standalone_check_id':prior['id'],'recorded_at':prior['recorded_at']})
             entry=acceptance_audit.record(folder,kind,prior['evidence'],parameters=params,reused_from=source)
             return response('pass',task_id=task_id,check_id=entry['id'],kind=kind,evidence=prior['evidence'],
-                            reused=True,reused_from=source,note='Actual isolated standalone execution reused on matching inputs; no test rerun.')
+                            reused=True,reused_from=source,note='Actual isolated execution reused on matching inputs; no test rerun.')
     if kind=='backend' and not reservation['parallel_with']:
         env_digest=evidence_efficiency.environment_fingerprint(ROOT,project)
         try:
@@ -2193,6 +2196,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if (kind=='web' and context and result.get('project')==project
             and evidence_efficiency.standalone_context(ROOT,kind,project)==context):
         params['isolated_receipt_context']=context
+    if cancel_event is not None and cancel_event.is_set():
+        result={**result,'status':'blocked','reason':'Verification cancelled or deadline exceeded; no acceptance claim'}
     entry=acceptance_audit.record(folder,kind,result,parameters=params)
     return response(result.get('status','blocked'),task_id=task_id,
                     check_id=entry['id'],kind=kind,evidence=result,parallel_with=reservation['parallel_with'],verification_read_scope=reservation['read_scope'],
@@ -3038,6 +3043,32 @@ def handle(request, *, cancel_event=None, progress=None):
     return {'error':{'code':-32601,'message':f'Method not found: {method}'}}
 
 
+def verification_reply_deadline(req):
+    """Bound the complete managed call, not just its test subprocess.
+
+    Browser execution already has a 300s startup allowance and native
+    PostgreSQL can add 120s. Reserve a further 120s for cleanup/reporting.
+    Do not change Builder subscriptions or their native completion behavior.
+    """
+    params=req.get('params',{})
+    name=OFFLINE_MCP_ALIASES.get(params.get('name'),params.get('name'))
+    args=params.get('arguments') or {}
+    if not isinstance(args,dict):return None
+    if name=='run_task_acceptance_check':
+        kind=args.get('kind')
+    else:
+        kind={'run_project_web_tests':'web','run_backend_tests':'backend',
+              'run_native_project_tests':'native','inspect_web_application':'visual_web'}.get(name)
+    limit=args.get('timeout_seconds',600)
+    if type(limit) is not int or limit<1 or limit>MAX_BROWSER_TIMEOUT_SECONDS:return None
+    if kind=='web':return limit+540
+    if kind=='backend':return 2*min(limit,1200)+300
+    if kind=='api':return 1800
+    if kind=='native':return min(limit,1200)+540
+    if kind in ('visual_web','web_verify','flutter_tests','flutter_analyze','mobile'):return 3600
+    return None
+
+
 def main():
     global LIVE_SERVER
     LIVE_SERVER=True
@@ -3062,6 +3093,37 @@ def main():
 
     def reply(req, cancel_event=None):
         token=req.get('params',{}).get('_meta',{}).get('progressToken')
+        response_lock=Lock()
+        finished=Event()
+        deadline=verification_reply_deadline(req) if cancel_event is not None else None
+        def log_deadline():
+            try:
+                from platform_compat import persist_verification_log
+                args=req.get('params',{}).get('arguments') or {}
+                task_id=args.get('task_id') if isinstance(args,dict) else None
+                persist_verification_log(LOCAL/'verification-logs',json.dumps({
+                    'event':'verification_deadline','tool':req.get('params',{}).get('name'),
+                    'task_id':task_id if isinstance(task_id,str) and re.fullmatch(r'[a-z0-9-]{8,120}',task_id) else None,
+                    'deadline_seconds':deadline,'recorded_at':time.time()}),'')
+            except (OSError,ValueError,RuntimeError):pass
+        def expired():
+            with response_lock:
+                if finished.is_set() or cancel_event.is_set():return
+                cancel_event.set()
+                finished.set()
+                outcome=response('blocked',reason='Managed verification exceeded its end-to-end deadline; cancellation requested. Owned cleanup may still be running; do not clear the reservation or accept this result.',
+                                 reason_code='VERIFICATION_DEADLINE',deadline_seconds=deadline,
+                                 cleanup='unconfirmed')
+                # Send independently of a blocked verification/cleanup thread.
+                # Never emit a second response when the underlying call returns.
+                # A stalled MCP transport must not prevent local diagnostics.
+                Thread(target=log_deadline,daemon=True).start()
+                send({'jsonrpc':'2.0','id':req['id'],'result':{
+                    'content':[{'type':'text','text':json.dumps(outcome)}],'isError':True}})
+        timer=Timer(deadline,expired) if deadline is not None else None
+        if timer:
+            timer.daemon=True
+            timer.start()
         def progress(elapsed, stage):
             if token is not None and (cancel_event is None or not cancel_event.is_set()):
                 evolution=req.get('params',{}).get('name')=='validate_evolution'
@@ -3071,10 +3133,20 @@ def main():
                     'progressToken':token,'progress':elapsed,
                     'message':('Evolution validation: ' if evolution else 'Builder: ')+stage+
                               f' (waiting {int(elapsed)}s; completion unknown)'}})
-        out=handle(req,cancel_event=cancel_event,progress=progress if token is not None else None)
-        if 'error' in out:result={'jsonrpc':'2.0','id':req['id'],**out}
-        else:result={'jsonrpc':'2.0','id':req['id'],'result':out}
-        if cancel_event is None or not cancel_event.is_set():send(result)
+        try:
+            if deadline is not None:
+                import network_isolation
+                cancel_token=network_isolation.VERIFICATION_CANCEL.set(cancel_event)
+                try:out=handle(req,cancel_event=cancel_event,progress=progress if token is not None else None)
+                finally:network_isolation.VERIFICATION_CANCEL.reset(cancel_token)
+            else:out=handle(req,cancel_event=cancel_event,progress=progress if token is not None else None)
+            if 'error' in out:result={'jsonrpc':'2.0','id':req['id'],**out}
+            else:result={'jsonrpc':'2.0','id':req['id'],'result':out}
+            with response_lock:
+                if not finished.is_set() and (cancel_event is None or not cancel_event.is_set()):send(result)
+                finished.set()
+        finally:
+            if timer:timer.cancel()
 
     def background_wait(req, event):
         try:reply(req,event)

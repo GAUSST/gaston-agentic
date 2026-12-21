@@ -2,7 +2,7 @@
 
 Never synthesizes a successful check. Reuse requires actual recorded passes
 on matching inputs; standalone isolated runner receipts can also be transferred.
-Managed HTTP evidence is not shared by this cache. A checkpoint may reuse an identical actual backend receipt only from its own plan.
+Managed HTTP evidence is not shared by this cache. A checkpoint may reuse identical actual backend or eligible browser receipts from its own plan.
 """
 from __future__ import annotations
 from project_layout import project_state, project_state_name, project_root
@@ -261,6 +261,40 @@ def matching_task_web(root,project,selection,context,current):
            and row.get('result')!='pass' and row.get('recorded_at',0)>=recorded
            for row in standalone_rows(root)):return None
     return last
+
+
+def matching_checkpoint_web(root, target_folder, project, selection, context, current):
+    """Reuse an actual prior checkpoint browser receipt from the same plan.
+
+    The existing isolated context checks remain authoritative. Docker, unknown
+    runtime inputs and receipts without confirmed cleanup remain ineligible.
+    """
+    if not context:return None
+    import orchestration
+    from acceptance_audit import read
+    from task_runtime import read_record
+    task=read_record(target_folder/'task.json')
+    if not task.get('checkpoint_acceptance') or (target_folder/'recovery-generation.json').exists():return None
+    try:plan=orchestration.get_plan(root,task.get('work_plan_id'))
+    except (ValueError,OSError,TypeError):return None
+    if plan.get('checkpoint_task_id')!=target_folder.name:return None
+    rows=list(current);sources={}
+    for tid in plan.get('previous_checkpoint_tasks',[]):
+        if not isinstance(tid,str) or not re.fullmatch(r'[a-z0-9-]{8,120}',tid):continue
+        folder=project_state(root)/'runs'/tid
+        if folder.is_symlink() or (folder/'recovery-generation.json').exists():continue
+        source_task=read_record(folder/'task.json')
+        if source_task.get('work_plan_id')!=task.get('work_plan_id'):continue
+        for entry in read(folder):
+            if not isinstance(entry,dict) or entry.get('kind')!='web':continue
+            if entry.get('result')=='pass' and entry.get('reused_from'):continue
+            rows.append(entry)
+            sources[entry.get('id')]=folder.name
+    rows.sort(key=lambda row:row.get('recorded_at') or 0)
+    found=matching_task_web(root,project,selection,context,rows)
+    if found and found.get('id') in sources:
+        return sources[found['id']],found
+    return None
 
 
 def focused_test_selector(root: Path, folder: Path, project: str | None) -> str | None:
