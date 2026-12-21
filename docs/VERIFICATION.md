@@ -29,3 +29,33 @@ Documentation review attestations are per-file: an unchanged document with the s
 Reproduce a known toolkit defect across all affected call sites in a disposable candidate, add a failing baseline and passing candidate regression, review the exact changes and validate compatibility plus package integrity. Queue activation only for idle startup; verify changed files, manifest and regression survive, then test rollback. Preserve configured model, local learning, session and task evidence. Check the shared contract and docs contain no contradictory old instructions. Scanners identify candidates, not proof of dead code or semantic readability. Do not delete dynamic registrations or intentional historical evidence merely to improve metrics.
 
 Use `task_metrics` and `work_plan_usage` to compare measured durations, correction rounds, actual provider tokens and tests for matched work. Missing provider usage is unknown, not zero. No efficiency guarantee follows from offline tests.
+
+### UI/UX reviews
+
+For meaningful interface changes, use the managed `gaston-ui-ux` skill and
+actual platform tooling. Read project design decisions and component conventions;
+use `record_ui_design` to save source-backed project-specific rules in private
+working context, which is scoped into subsequent Builder prompts;
+for new design, establish the direction first. Builder performs scoped visual
+self-review, Lead independently reviews the current rendered result. Use
+`review_work_slice` and `finalize_delegated_task` with `ui_review`: a list of
+surfaces (surface, state, viewport, observations, workspace-relative evidence
+paths or concrete evidence_gap) and explicit findings (surface, severity
+material/minor, observed, expected). A material finding requires a correction;
+final review must have actual current evidence. Integrated UI checkpoints
+reuse appropriate existing evidence rather than repeat unchanged checks.
+
+`inspect_web_application` accepts `full_page: true` and up to eight widths,
+captures actual local screens, and reports horizontal overflow, potentially
+undersized controls and controls outside the viewport as diagnostic hints;
+intentional scroll containers and dense layouts may produce legitimate hints.
+If project-owned `gaston-web-e2e.json` specifies `visual_ready_selector`, each
+capture waits for that selector. Its existing `visual_setup` module may
+additionally export `prepareCapture({page, context, route, width, height})` for
+deterministic test-state preparation after navigation at each width. Use existing
+E2E specs for actual interaction assertions, keyboard navigation and visual
+baseline comparisons in a normalized browser environment. Optional local
+axe-core reports WCAG A/AA rule findings, not compliance certification.
+Review screenshot content and the reported final route; redirects, skeletons,
+and other mismatched states are not meaningful proof. Screenshots and reports
+remain private.

@@ -36,8 +36,10 @@ const { chromium } = require(cfg.module);
     const page = await context.newPage();
     page.on('pageerror', err => errors.push(String(err).slice(0, 500)));
     page.on('requestfailed', req => failed.push({ url: req.url().split('?')[0], reason: req.failure()?.errorText }));
+    let prepareCapture;
     if (cfg.setup) {
-      const { setup } = await import(pathToFileURL(cfg.setup).href);
+      const { setup, prepareCapture: prepare } = await import(pathToFileURL(cfg.setup).href);
+      if (typeof prepare === 'function') prepareCapture = prepare;
       if (typeof setup !== 'function') throw new Error('visual_setup must export async setup');
       await setup({ page, context, baseURL: cfg.base, apiBaseURL: cfg.api });
     }
@@ -50,10 +52,44 @@ const { chromium } = require(cfg.module);
           throw new Error('Application navigation failed: ' + route + ' / HTTP ' + (response?.status() ?? 'none'));
         }
         await page.locator('body').waitFor({ state: 'visible', timeout: 10000 });
+        if (prepareCapture) await prepareCapture({page, context, route, width, height: cfg.height});
+        if (cfg.readySelector) await page.locator(cfg.readySelector).first().waitFor({state:'visible',timeout:15000});
         await page.evaluate(() => document.fonts.ready);
+        const diagnostics = await page.evaluate(() => {
+          const root = document.documentElement;
+          const controls = [...document.querySelectorAll('button, a[href], input, select, textarea, [role=button], [role=tab], [role=checkbox], [role=switch]')].filter(el => {
+            const r=el.getBoundingClientRect(), style=getComputedStyle(el);
+            return r.width > 0 && r.height > 0 && style.visibility === 'visible' && style.display !== 'none' && !el.closest('[inert],[aria-hidden="true"]');
+          });
+          // Hint only: intentional horizontal scrollers and dense controls may be valid.
+          const small = controls.filter(el => {const r=el.getBoundingClientRect();return r.width<24 || r.height<24;});
+          const outside = controls.filter(el => {const r=el.getBoundingClientRect();return r.right>root.clientWidth+1 || r.left< -1;});
+          const describe = el => ({tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), ...(() => {
+            const r=el.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)};
+          })()});
+          return {viewportWidth:root.clientWidth,documentWidth:root.scrollWidth,
+            horizontalOverflow:Math.max(0,root.scrollWidth-root.clientWidth),
+            visibleControlCount:controls.length,smallControlCount:small.length,
+            outsideViewportCount:outside.length,smallControls:small.slice(0,20).map(describe),
+            outsideControls:outside.slice(0,20).map(describe)};
+        });
+        let accessibility = {status:'not_available'};
+        if (cfg.axe) {
+          try {
+            if (!await page.evaluate(() => Boolean(window.axe))) await page.addScriptTag({path:cfg.axe});
+            accessibility = await page.evaluate(async () => {
+              const result=await Promise.race([
+                window.axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}}),
+                new Promise((_,reject)=>setTimeout(()=>reject(new Error('axe timeout')),10000))
+              ]);
+              return {status:'completed',violations:result.violations.map(v=>({id:v.id,impact:v.impact,count:v.nodes.length})),
+                incompleteCount:result.incomplete.length};
+            });
+          } catch (_) {accessibility={status:'failed'};}
+        }
         const file = 'route-' + cfg.routes.indexOf(route) + '-' + width + '.png';
-        await page.screenshot({ path: cfg.output + '/' + file, animations: 'disabled', timeout: 15000 });
-        results.push({ route, width, height: cfg.height, file, finalPath: new URL(page.url()).pathname, status: response.status() });
+        await page.screenshot({ path: cfg.output + '/' + file, animations: 'disabled', fullPage: cfg.fullPage, timeout: 15000 });
+        results.push({ route, width, height: cfg.height, file, finalPath: new URL(page.url()).pathname, status: response.status(), diagnostics, accessibility });
       }
     }
     await context.close();
@@ -161,8 +197,8 @@ def _contract(root, project, routes, widths, height, visible):
     for route in routes:
         if not isinstance(route, str) or not route.startswith('/') or route.startswith('//') or '\\' in route or urlsplit(route).netloc or any(ord(ch) < 32 for ch in route):
             raise ValueError('Only local application routes are supported')
-    if not isinstance(widths, list) or not 1 <= len(widths) <= 5 or len(set(widths)) != len(widths) or any(type(x) is not int or not 300 <= x <= 2400 for x in widths):
-        raise ValueError('Supply one to five distinct widths from 300 to 2400')
+    if not isinstance(widths, list) or not 1 <= len(widths) <= 8 or len(set(widths)) != len(widths) or any(type(x) is not int or not 300 <= x <= 2400 for x in widths):
+        raise ValueError('Supply one to eight distinct widths from 300 to 2400')
     if type(height) is not int or not 400 <= height <= 1800:
         raise ValueError('height must be from 400 to 1800')
     node = shutil.which('node')
@@ -197,12 +233,20 @@ def _contract(root, project, routes, widths, height, visible):
     return folder,node,vite,module,backend,setup,api_env
 
 
-def run(root,project,*,routes=None,widths=None,height=900,visible=False):
+def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_page=False):
     root=Path(root).resolve()
     routes=['/'] if routes is None else routes
     widths=[1440,820,390] if widths is None else widths
     try:
+        if type(full_page) is not bool:
+            raise ValueError('full_page must be boolean')
         folder,node,vite,module,backend,setup,api_env=_contract(root,project,routes,widths,height,visible)
+        descriptor=folder/'gaston-web-e2e.json'
+        ready_selector=json.loads(descriptor.read_text(encoding='utf-8')).get('visual_ready_selector') if descriptor.is_file() else None
+        if ready_selector is not None and (not isinstance(ready_selector,str) or not ready_selector.strip() or len(ready_selector)>500):
+            raise ValueError('visual_ready_selector must be a nonempty Playwright selector')
+        from ui_quality import axe_script
+        axe=axe_script(root,folder)
         local=project_state(root)/'local/visual-inspections'
         local.mkdir(mode=0o700,parents=True,exist_ok=True)
         if local.is_symlink() or not local.resolve().is_relative_to(project_state(root).resolve()):
@@ -261,7 +305,8 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
                     result['reason']='Owned local application did not become ready; inspect private frontend.log'
                     return result
                 cfg={'module':str(module.resolve()),'base':base,'api':api,'setup':str(setup) if setup else None,
-                     'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output)}
+                     'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output),
+                     'fullPage':full_page,'readySelector':ready_selector,'axe':str(axe) if axe else None}
                 with (output/'browser.log').open('wb') as blog:
                     browser=subprocess.Popen([node,'-e',SCRIPT,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
                     code=browser.wait(timeout=240)
@@ -269,10 +314,20 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False):
                 captures=report.get('results',[])
                 complete=len(captures)==len(routes)*len(widths) and all(
                     re.fullmatch(r'route-\d+-\d+\.png',x.get('file','')) and (output/x['file']).is_file() and (output/x['file']).stat().st_size>0 for x in captures)
+                summaries=[]
+                for capture in captures:
+                    if not re.fullmatch(r'route-\d+-\d+\.png',capture.get('file','')):
+                        continue
+                    summary={**capture,'path':(output/capture['file']).relative_to(root).as_posix()}
+                    # Full geometry is retained privately in report.json rather than
+                    # repeating up to forty DOM hints for every screenshot in model context.
+                    summary['diagnostics']={k:v for k,v in capture.get('diagnostics',{}).items()
+                                            if k not in ('smallControls','outsideControls')}
+                    summaries.append(summary)
                 result.update(status='pass' if code==0 and complete and not report.get('errors') else 'fail',
-                              screenshots=[{**x,'path':(output/x['file']).relative_to(root).as_posix()} for x in captures if re.fullmatch(r'route-\d+-\d+\.png',x.get('file',''))],
+                              screenshots=summaries,diagnostic_report=(output/'report.json').relative_to(root).as_posix(),
                               page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
-                              note='Actual application screenshots, not formal E2E acceptance. Inspect artifacts and real test contracts.')
+                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently.')
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Visual runner failed: '+type(exc).__name__+'; inspect private logs')
         finally:

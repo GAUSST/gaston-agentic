@@ -620,6 +620,7 @@ def lead_verification_mcp_config(*, include_maestro=False, include_browsers=True
 LEAD_NATIVE_APPROVAL_EXCLUSIONS=frozenset({
     'git_commit','workspace_preview','workspace_housekeeping','workspace_document',
     'validate_evolution','export_toolkit','recover_verification_reservation','run_native_project_tests',
+    'record_ui_design',  # New tool retains native approval; existing grants are unchanged.
 })
 
 
@@ -784,7 +785,7 @@ def lead_runtime_brief() -> str:
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
-            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE)
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE + ' ' + __import__('ui_quality').LEAD_GUIDANCE)
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -796,7 +797,7 @@ def builder_runtime_brief() -> str:
     return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. Serena is optional; if unavailable, use native source navigation and continue. '
             'Use the declared write scope as a coordination plan, not a file-edit permission list. Make necessary project changes, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
             'Run focused self-tests and correct discovered implementation defects for the authorized task before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. The Lead can use prepare_builder_dependencies for the managed cache when needed. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
-            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE)
+            'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + __import__('ui_quality').BUILDER_GUIDANCE)
 
 def claude_builder_mcp_args():
     semantic=serena_tools.config(ROOT,'claude')
@@ -1512,14 +1513,14 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '
-      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' ' +
+      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' ' + __import__('ui_quality').BUILDER_GUIDANCE + ' ' +
       'Never stage, commit, stash, create branches, reset, clean, merge, or push unless '
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
       'Report only actual changed files and remaining implementation risks. '
       'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. For a blocked result, state the exact failed operation, concrete error or missing prerequisite; do not return an unexplained no-op. If already satisfied, cite concrete source and test evidence. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'Reply only with JSON conforming to the provided schema.\n\nTASK:\n'
-      + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2)
+      + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2) + __import__('ui_quality').design_brief(ROOT,task.get('write_scope',[]))
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')
     )
 
@@ -2857,6 +2858,15 @@ def main(argv: list[str] | None = None) -> None:
     require_setup_complete()
     recover_before_lead_start()
     cfg=load_config()
+    if central_mode():
+        try:
+            import ui_quality
+            from setup_wizard import yesno
+            ui_quality.reconcile(ROOT, ask=(
+                lambda: yesno('Install optional project-local axe accessibility diagnostics?',default=True))
+                if sys.stdin.isatty() else None)
+        except (OSError, ValueError) as exc:
+            print('Gaston UI tooling setup incomplete: '+str(exc))
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
         fail('Engineering Lead is not configured. Run dev init.')

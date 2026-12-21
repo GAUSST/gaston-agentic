@@ -129,7 +129,7 @@ _schema('plan_work','Preserve the full authorized developer request in goal, inc
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
 _schema('supersede_work_item','Retire a pending or stopped unaccepted obsolete item with an auditable replacement and reason. Preserve partial edits, task history and unresolved review paths. Rewire pending dependents; never mark old work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
-_schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with optional project-owned authentication fixture. Does not substitute for formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'}},['project'])
+_schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with layout and optional axe diagnostics and project-owned authentication/state fixture. Use full_page for full-page captures. Inspect actual images; capture success does not establish UI quality or formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'},'full_page':{'type':'boolean'}},['project'])
 _schema('verification_reservation_status','Inspect the current managed verification reservation and process ownership; do not poll repeatedly.',{},[])
 _schema('recover_verification_reservation','Clear an interrupted reservation only after developer explicitly confirms all owned test processes have terminated. Never terminate arbitrary processes or mark evidence passed.',{'developer_confirmed':{'type':'boolean'}},['developer_confirmed'])
 _schema('work_plan_usage','Show observed per-slice and checkpoint usage, handoff bytes, corrections, tests and provider interruptions. Missing usage remains unknown.',{'plan_id':_str},['plan_id'])
@@ -141,8 +141,22 @@ _edit_schema={'type':'object','properties':{'path':_str,'before_sha256':{'type':
 _schema('take_over_builder_task','Take over a narrow existing Builder bug when the Lead judges it beneficial. Record findings and explicit local repair paths; only when Builder is stopped. No additional model invocation.',{'task_id':_str,'reason':_str,'paths':_strings},['task_id','reason','paths'])
 _schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration needs no implementation task and accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the developer already authorized this exact entry, set explicit_developer_approval=true immediately, including earlier authorization; no extra question, quote, task or transcript replay is required. If authorization is actually missing, ask a normal secret-free question and accept any clear affirmative reply. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: enrolled Lead attests actual developer authorization for this exact entry, including prior consent'},'approval_quote':{'type':'string','description':'Deprecated optional compatibility field for local_configuration; no exact phrase or quote is required'}},['purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
-_schema('review_work_slice','Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures. No test or release pass is inferred. Verify the relevant combined work once implementation is complete.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings},['task_id','review_notes'])
+_ui_review_schema={'type':'object','properties':{
+    'surfaces':{'type':'array','items':{'type':'object','properties':{
+        'surface':_str,'state':_str,'viewport':_str,'observations':_str,
+        'evidence':_strings,'evidence_gap':_str},'required':['surface','state','viewport','observations'],'additionalProperties':False}},
+    'findings':{'type':'array','items':{'type':'object','properties':{
+        'surface':_str,'severity':{'type':'string','enum':['material','minor']},'observed':_str,'expected':_str},
+        'required':['surface','severity','observed','expected'],'additionalProperties':False}}},
+    'required':['surfaces','findings'],'additionalProperties':False}
+_schema('review_work_slice','Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema},['task_id','review_notes'])
+_schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
+# Final checkpoint can record the same current-surface visual attestation.
+for _entry in TOOLS:
+    if _entry['name']=='finalize_delegated_task':
+        _entry['inputSchema']['properties']['ui_review']=_ui_review_schema
+        _entry['description'] += ' For UI changes supply current ui_review evidence; material findings require correction.'
 # Evidence-backed local learning and isolated toolkit evolution.
 _schema('learning_report','Refresh local evidence signals and observed token usage from executed tasks. No extra model calls, no speculative savings. Inspect causes before proposing corrections.',{},[])
 _schema('record_engineering_lesson','Record deduplicated evidence-backed prevention after a finalized project task or a validated toolkit candidate. Keep project facts local; never record secrets. Not a permission or policy override.',{'trigger':_str,'cause':_str,'prevention':_str,'evidence':_str,'scope':{'type':'string','enum':['project','toolkit']},'candidate_id':_str},['trigger','cause','prevention','evidence'])
@@ -408,10 +422,10 @@ def run_web_smoke(visible=False):
                         note='Temporary HTML/spec cleaned up; application files untouched',evidence=result)
 
 
-def inspect_web_application(project,routes=None,widths=None,height=900,visible=False):
+def inspect_web_application(project,routes=None,widths=None,height=900,visible=False,full_page=False):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import visual_web
-    return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible))
+    return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible,full_page=full_page))
 
 
 def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600,docker_fixture_contract=None):
@@ -1669,7 +1683,7 @@ def git_commit(repository,paths,message,explicit_user_request=False,requested_by
 
 
 def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths=None,
-                            project=None,test_filter=None,supersedes_task_id=None,documentation_reviews=None,documentation_gaps=None):
+                            project=None,test_filter=None,supersedes_task_id=None,documentation_reviews=None,documentation_gaps=None,ui_review=None):
     """Record actual Lead review for a deletion or other completed Builder task.
 
     Reuses only task-linked, post-Builder passing verification or runs a focused
@@ -1687,7 +1701,7 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     if build.get('scope_review_required'):return response('blocked',reason='Reconcile pending scope observations before finalization')
     if state.get('stage')=='ready_for_human_release_review' and state.get('lead_verified') and state.get('acceptance_policy') in (35,36,38):
         coverage=task_acceptance_report(task_id)
-        if coverage.get('acceptance',{}).get('status')=='pass' and documentation_reviews is None and documentation_gaps is None:
+        if coverage.get('acceptance',{}).get('status')=='pass' and documentation_reviews is None and documentation_gaps is None and ui_review is None and not (folder/'ui-review.json').exists():
             return response('ready',task_id=task_id,task_stage=state['stage'],note='Current required gates already verified; no tests rerun')
     if state.get('stage') in task_runtime.RUNNING or state.get('stage') in ('lead_implementing','lead_takeover_required') or orch.active_builders(ROOT):
         return response('blocked',reason='Implementation not finished; complete implementation first')
@@ -1717,6 +1731,22 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     if docs['status']=='incomplete':return response('blocked',reason='Review final documentation and resolve gaps before acceptance',documentation_review=docs)
     quality=code_quality.report(folder)
     if quality['status']=='incomplete':return response('blocked',reason='Complete current source code review before acceptance',code_review=quality)
+    if ui_review is not None:
+        try:
+            visual=__import__('ui_quality').review_record(ROOT,folder,ui_review,acceptance_audit.revision_fingerprint(folder))
+        except (ValueError,OSError) as exc:
+            return response('blocked',reason=str(exc))
+        if visual['status']!='reviewed':
+            return response('blocked',reason='Resolve UI/UX findings and evidence gaps before final acceptance',ui_review=visual)
+    else:
+        prior=orch.read_record(folder/'ui-review.json')
+        if prior and not __import__('ui_quality').review_is_current(ROOT,prior,acceptance_audit.revision_fingerprint(folder)):
+            return response('blocked',reason='Re-review previously recorded UI/UX scope with current evidence')
+        if not prior:
+            source_tasks=orch.read_record(folder/'task.json').get('source_tasks',[])
+            if any(isinstance(t,str) and re.fullmatch(r'[a-z0-9-]{8,120}',t)
+                   and (folder.parent/t/'ui-review.json').is_file() for t in source_tasks):
+                return response('blocked',reason='Record integrated UI/UX review for the changed surfaces; reuse valid current evidence without unnecessary reruns')
     # A deletion-only task may legitimately leave no source file to inspect.
     # Review notes assert the Lead inspected the remaining sources and paths.
     if project is not None and (not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts):
@@ -1764,6 +1794,15 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
                     verification_source=evidence_source,confirmed_deleted_paths=deleted_paths,
                     superseded_task=superseded,acceptance=coverage.get('acceptance',{}),
                     note='Independent review and all selected current-revision acceptance gates passed; human release approval remains separate')
+
+
+def _ui_design(args):
+    if not _authorized_delegate():
+        return response('blocked',reason='Lead MCP authorization missing')
+    try:
+        return response('ready',**__import__('ui_quality').design_context(ROOT,args.get('project'),args.get('decisions')))
+    except (TypeError,ValueError,OSError) as exc:
+        return response('blocked',reason=str(exc))
 
 
 def _task_folder(task_id):
@@ -2520,6 +2559,14 @@ def review_work_slice(args):
     if failures:return response('blocked',reason='Resolve known current test failures; do not start another full suite',failed_checks=failures)
     revision=acceptance_audit.revision_fingerprint(f)
     if not revision:return response('blocked',reason='Cannot bind implementation review to current changed inputs')
+    import ui_quality
+    visual=ui_quality.review_record(ROOT,f,args.get('ui_review'),revision)
+    if visual and visual['status']=='changes_required':
+        return response('blocked',reason='Resolve material UI/UX findings with Builder before slice review',ui_review=visual)
+    if not visual:
+        prior=orch.read_record(f/'ui-review.json')
+        if prior.get('status')=='changes_required':
+            return response('blocked',reason='Re-review previously identified material UI/UX defects using current evidence')
     orch.put(f/'slice-review.json',{'reviewed_at':time.time(),'review_notes':args['review_notes'],
                                    'evidence_ids':[e['id'] for e in evidence],'revision_fingerprint':revision,
                                    'release_verified':False,'verification_deferred':True})
@@ -2885,7 +2932,7 @@ CALLS={
        'workspace_database':lambda args:_workspace_op('database',args.get('action','connectivity'),args.get('schema','public'),args.get('table',''),args.get('columns'),args.get('limit',20)),
        'git_inspect':lambda args:git_inspect(args.get('repository'),args.get('diff',False),args.get('task_id')),
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
-       'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps')),
+       'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps'),args.get('ui_review')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'),local_check=args.get('local_check')),
@@ -2898,9 +2945,10 @@ CALLS={
        'request_builder_revision':lambda args:_orchestrate('revision',args),
        'verify_delegated_backend_task':lambda args:verify_delegated_backend_task(args.get('task_id'),args.get('project'),args.get('test_filter'),args.get('reviewed',False),args.get('review_notes',''),args.get('reviewed_files'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'environment_status':lambda args:status(),
+       'record_ui_design':_ui_design,
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
-       'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False)),
+       'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False),args.get('full_page',False)),
        'run_project_web_tests':_standalone_web_call,
        'start_existing_emulator':lambda args:start_existing_emulator(args.get('name','')),
        'run_maestro_tests':lambda args:run_maestro_tests(args.get('relative_path','.maestro')),
