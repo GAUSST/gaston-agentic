@@ -426,13 +426,16 @@ class PublicIsolationBoundaryTests(unittest.TestCase):
             with patch.object(network_isolation.sys, 'platform', 'linux'), \
                  patch.object(network_isolation, '_host_socket_paths', return_value=[]), \
                  patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
-                 patch.object(network_isolation.subprocess, 'run',
-                              return_value=subprocess.CompletedProcess(['isolator'], 1, '', 'setup failed')) as launch, \
+                 patch.object(network_isolation.subprocess, 'Popen') as launch, \
                  patch.object(backend_runner, '_run') as backend:
+                launch.return_value.wait.return_value=1
+                launch.return_value.returncode=1
                 result = backend_runner.run(Path(tmp), 'backend')
                 self.assertEqual(result['status'], 'blocked')
                 self.assertIsNone(result['network_enforced'])
                 launch.assert_called_once()
+                self.assertEqual(launch.call_args.args[0],['isolator'])
+                self.assertTrue(launch.call_args.kwargs['start_new_session'])
                 backend.assert_not_called()
 
 
