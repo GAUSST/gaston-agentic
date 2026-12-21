@@ -17,6 +17,23 @@ import network_isolation
 import verification_mcp as vm
 
 class GatewayPolicyTests(unittest.TestCase):
+    def test_cleanup_does_not_wait_indefinitely_for_broker_lock(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            broker=dg.Broker('unused',tmp);broker.network_id='owned'
+            entered=threading.Event();release=threading.Event()
+            def hold():
+                with broker.lock:
+                    entered.set();release.wait(5)
+            worker=threading.Thread(target=hold);worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                with patch.object(broker,'call') as call:
+                    with self.assertRaisesRegex(dg.GatewayError,'cleanup lock deadline'):
+                        broker.cleanup(timeout=.05)
+                    call.assert_not_called()
+            finally:release.set();worker.join(2)
+
     def test_api_stream_idle_budget_covers_full_browser_worker_budget(self):
         from web_acceptance import MAX_BROWSER_TIMEOUT_SECONDS
         self.assertGreaterEqual(dg.API_STREAM_IDLE_SECONDS,MAX_BROWSER_TIMEOUT_SECONDS+300)

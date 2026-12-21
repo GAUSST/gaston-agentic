@@ -1028,35 +1028,45 @@ class Broker:
         if not ip or not isinstance(ipaddress.ip_address(ip),ipaddress.IPv4Address):
             raise GatewayError('No isolated IPv4 address')
         return ip,port
-    def cleanup(self):
+    def cleanup(self, *, timeout=120):
+        deadline=time.monotonic()+timeout
+        def remaining():
+            left=deadline-time.monotonic()
+            if left<=0:raise GatewayError('Owned Docker cleanup deadline exceeded; cleanup unconfirmed')
+            return left
+        def call(method,path,**kwargs):
+            return self.call(method,path,timeout=min(30,remaining()),**kwargs)
         self.closing=True
         for server in self.servers:server.shutdown();server.server_close()
         if not self.network_id:return
         # Include any container created immediately before a lost API response.
         query=urlencode({'all':'1','filters':json.dumps({'label':[LABEL+'='+self.token]})})
-        with self.lock:
-            rows=self.call('GET','/containers/json?'+query)
+        if not self.lock.acquire(timeout=remaining()):
+            raise GatewayError('Owned Docker cleanup lock deadline exceeded; cleanup unconfirmed')
+        try:
+            rows=call('GET','/containers/json?'+query)
             # A container sharing the relay namespace must be removed before
             # the relay. Ownership is still checked for every deletion.
             for row in sorted(rows,key=lambda row:row.get('Id')==self.sidecar):
                 cid=row.get('Id')
                 if not ID_RE.fullmatch(cid or '') or row.get('Labels',{}).get(LABEL)!=self.token:
                     raise GatewayError('Unverifiable disposable cleanup target')
-                self.call('DELETE','/containers/'+cid+'?force=1&v=1',ok=(204,404))
-            if self.call('GET','/containers/json?'+query):raise GatewayError('Disposable containers remain')
+                call('DELETE','/containers/'+cid+'?force=1&v=1',ok=(204,404))
+            if call('GET','/containers/json?'+query):raise GatewayError('Disposable containers remain')
             if self.fixture_specs:
                 volume_query=urlencode({'filters':json.dumps({'label':[LABEL+'='+self.token]})})
                 volume_path='/volumes?'+volume_query
-                for volume in self.call('GET',volume_path).get('Volumes') or []:
+                for volume in call('GET',volume_path).get('Volumes') or []:
                     name=volume.get('Name','')
                     if (not re.fullmatch('gaston-fixture-'+self.token+r'-[0-9]+',name) or
                         volume.get('Labels',{}).get(LABEL)!=self.token or volume.get('Driver')!='local'):
                         raise GatewayError('Unverifiable fixture volume cleanup target')
-                    self.call('DELETE','/volumes/'+name,ok=(204,404))
-                if self.call('GET',volume_path).get('Volumes'):raise GatewayError('Disposable fixture volumes remain')
-            actual=self.call('GET','/networks/'+self.network_id)
+                    call('DELETE','/volumes/'+name,ok=(204,404))
+                if call('GET',volume_path).get('Volumes'):raise GatewayError('Disposable fixture volumes remain')
+            actual=call('GET','/networks/'+self.network_id)
             if actual.get('Labels',{}).get(LABEL)!=self.token:raise GatewayError('Unverifiable network ownership')
-            self.call('DELETE','/networks/'+self.network_id,ok=(204,404))
+            call('DELETE','/networks/'+self.network_id,ok=(204,404))
+        finally:self.lock.release()
 
 def _attach_flags(query):
     """Only output streaming; no interactive stdin or arbitrary query relay."""

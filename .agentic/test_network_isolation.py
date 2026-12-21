@@ -13,6 +13,27 @@ from unittest.mock import patch
 import network_isolation
 
 class IsolationTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='linux','Isolated launcher is Linux-only')
+    def test_isolated_process_cancel_and_timeout(self):
+        import threading,time
+        event=threading.Event()
+        token=network_isolation.VERIFICATION_CANCEL.set(event)
+        timer=threading.Timer(.1,event.set);timer.start()
+        start=time.monotonic()
+        try:
+            with self.assertRaises(InterruptedError):
+                network_isolation._execute_isolated([sys.executable,'-c','import time; time.sleep(60)'],
+                    cwd='.',env=os.environ.copy(),timeout=60)
+            self.assertLess(time.monotonic()-start,5)
+        finally:
+            timer.cancel();network_isolation.VERIFICATION_CANCEL.reset(token)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            network_isolation._execute_isolated([sys.executable,'-c','import time; time.sleep(60)'],
+                cwd='.',env=os.environ.copy(),timeout=.1)
+        result=network_isolation._execute_isolated([sys.executable,'-c','print("ready")'],
+                cwd='.',env=os.environ.copy(),timeout=3)
+        self.assertEqual((result.returncode,result.stdout.strip()),(0,'ready'))
+
     def test_browser_run_context_preserves_result_and_observed_host_load(self):
         original={'status':'fail','network_allowed':False,'evidence':{'exit_code':1}}
         with patch.object(network_isolation,'_run_worker_request',return_value=original) as run, \

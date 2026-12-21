@@ -207,6 +207,7 @@ def process(task_id):
                      + '\nRead the task/specification snapshots when needed to preserve all original requirements. '
                        'Stay within the requested task; the initial write scope coordinates work rather than restricting necessary edits. Run appropriate self-tests and fix discovered implementation defects before handoff. Independent acceptance belongs to the Lead. '
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
+                     + eng.BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
                      + '\nPreviously changed paths: '+json.dumps(prior_paths,ensure_ascii=False)
                      + ('\nContinuation: ' if revision.get('continuation')=='clarification' else '\nCurrent correction and observed failure: ')+revision['feedback'])
