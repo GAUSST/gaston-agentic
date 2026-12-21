@@ -11,6 +11,50 @@ import time
 import unittest
 
 class MCPParallelTests(unittest.TestCase):
+    def test_deadline_returns_once_even_when_verification_cleanup_is_stuck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            code="""import sys,time
+from pathlib import Path
+import verification_mcp as vm
+vm.LOCAL=Path(sys.argv[1])
+vm._recover_abandoned_emulator=lambda:None
+vm._cleanup_on_exit=lambda:None
+vm.verification_reply_deadline=lambda req:.2
+def handle(req,**kwargs):
+    if req.get('method')=='tools/call':
+        event=kwargs['cancel_event']
+        assert event.wait(3), 'deadline did not request cancellation'
+        time.sleep(.4)
+        (vm.LOCAL/'returned').touch()
+        return {'late':True}
+    return {'responsive':True}
+vm.handle=handle
+vm.main()
+"""
+            proc=subprocess.Popen([sys.executable,'-c',code,tmp],stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            def send(req):
+                proc.stdin.write(json.dumps({'jsonrpc':'2.0',**req})+'\n');proc.stdin.flush()
+            lines=queue.Queue()
+            threading.Thread(target=lambda:[lines.put(json.loads(line)) for line in proc.stdout],daemon=True).start()
+            try:
+                send({'id':1,'method':'tools/call','params':{'name':'run_task_acceptance_check','arguments':{'kind':'web'}}})
+                reply=lines.get(timeout=5)
+                self.assertEqual(reply['id'],1)
+                self.assertEqual(json.loads(reply['result']['content'][0]['text'])['reason_code'],'VERIFICATION_DEADLINE')
+                self.assertFalse((root/'returned').exists())
+                send({'id':2,'method':'ping'})
+                self.assertEqual(lines.get(timeout=5)['id'],2)
+                proc.stdin.close()
+                proc.wait(timeout=5)
+                self.assertTrue((root/'returned').exists())
+                with self.assertRaises(queue.Empty):lines.get(timeout=.2)
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait(timeout=5)
+                for stream in (proc.stdin,proc.stdout,proc.stderr):
+                    if stream and not stream.closed:stream.close()
+
     def test_ping_and_inspection_while_verification_in_flight(self):
         td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
         root=Path(td.name);entered=root/'entered';release=root/'release'

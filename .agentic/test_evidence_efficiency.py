@@ -283,6 +283,41 @@ class EvidenceEfficiencyTests(unittest.TestCase):
             self.assertNotIn('reused',again)
             self.assertEqual(run.call_count,5)
 
+    def test_prior_checkpoint_browser_receipt_requires_identical_runtime_and_plan(self):
+        import orchestration
+        first=self.folders['task-one-0001'];target=self.folders['checkpoint-0003']
+        passed={'status':'pass','project':'dashboard','network_allowed':False,'network_enforced':True,
+                'managed_application':True,'process_cleanup':'complete','endpoint_cleanup':'confirmed_closed',
+                'browser':{'status':'pass','visible':False,'evidence':{'exit_code':0}}}
+        plan={'checkpoint_task_id':target.name,'previous_checkpoint_tasks':[first.name]}
+        with patch.object(efficient,'standalone_context',return_value='exact-web-runtime') as context, \
+             patch.object(vm,'run_project_web_tests',return_value=passed) as run:
+            original=vm.run_task_acceptance_check(first.name,'web','dashboard',browser_project='dev')
+            with patch.object(orchestration,'get_plan',return_value=plan), \
+                 patch.object(orchestration,'plan_status',return_value={'checkpoint_task_id':target.name,'all_items_resolved':True}):
+                reused=vm.run_task_acceptance_check(target.name,'web','dashboard',browser_project='dev')
+                self.assertTrue(reused.get('reused'),reused)
+                self.assertEqual(reused['reused_from']['check_id'],original['check_id'])
+                self.assertEqual(run.call_count,1)
+                context.return_value='different-runtime'
+                fresh=vm.run_task_acceptance_check(target.name,'web','dashboard',browser_project='dev')
+                self.assertFalse(fresh.get('reused',False))
+                self.assertEqual(run.call_count,2)
+                context.return_value='exact-web-runtime'
+                vm.run_task_acceptance_check(target.name,'web','dashboard',browser_project='responsive')
+                self.assertEqual(run.call_count,3)
+
+    def test_cancelled_browser_returning_pass_is_not_accepted(self):
+        import threading
+        event=threading.Event()
+        def late_pass(*args,**kwargs):
+            event.set()
+            return {'status':'pass','project':'dashboard','network_enforced':True,'network_allowed':False}
+        with patch.object(vm,'run_project_web_tests',side_effect=late_pass):
+            result=vm.run_task_acceptance_check('task-one-0001','web','dashboard',cancel_event=event)
+        self.assertEqual(result['status'],'blocked')
+        self.assertEqual(audit.read(self.folders['task-one-0001'])[-1]['result'],'blocked')
+
     def test_unchanged_web_and_api_are_not_cached(self):
         with patch.object(vm,'run_project_web_tests',return_value={'status':'pass','runner':'playwright'}) as run:
             vm.run_task_acceptance_check('task-one-0001','web','backend')

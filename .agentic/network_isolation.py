@@ -20,6 +20,10 @@ import json
 import tempfile
 import stat
 import time
+from contextvars import ContextVar
+
+# Set by the managed MCP request, never by application test code.
+VERIFICATION_CANCEL = ContextVar('isolated_verification_cancel', default=None)
 
 class IsolationUnavailable(RuntimeError):
     pass
@@ -346,20 +350,26 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
             fixtures=docker_gateway.requested_fixtures(root,relative_path,operation,**declaration)
             hosted=docker_gateway.requested_hosted_compatibility(root,relative_path,operation,**declaration)
             trace.record('contract_ready',fixture_count=len(fixtures),hosted=bool(hosted))
+            trace_result()  # Retain preflight even if broker startup never returns.
             with docker_gateway.session(directory_parent=local,trace=trace, **({'fixtures':fixtures} if fixtures else {}),
                                         **({'hosted_compatibility':hosted} if hosted else {})) as broker:
                 trace.record('worker_started')
+                trace_result()
                 result = _run_worker(operation, root, relative_path, options, timeout, None, None,
                                      docker_directory=str(broker.directory), docker_backend_host=broker.backend_host)
                 trace.record('worker_returned',status=result.get('status') if result.get('status') in ('pass','fail','blocked') else 'unknown')
+                trace_result()  # Distinguish worker execution from broker cleanup.
                 images=sorted(broker.image_ids)
-                with broker.lock:
+                if not broker.lock.acquire(timeout=30):
+                    raise docker_gateway.GatewayError('Owned Docker result lock deadline exceeded')
+                try:
                     issues=[{'code':code,'message':docker_gateway.CONTRACT_ISSUES[code]}
                             for code in sorted(broker.contract_issues)]
                     hosted_used=broker.hosted_container is not None
                     hosted_port=next(iter(broker.hosted_ports.values()),None)
                     hosted_backend_port=broker.hosted_backend_port
                     fixture_staged_count=len(broker.fixture_staged)
+                finally:broker.lock.release()
             return {**result,'docker_allowed':True,'docker_scope':'cached owned containers on isolated internal bridge',
                     'docker_images':images,'docker_cleanup':'complete','docker_trace':trace_result(),
                     'docker_fixture_count':len(fixtures),'docker_fixture_staged_count':fixture_staged_count,
@@ -405,6 +415,40 @@ def _no_directory():
     return nullcontext(None)
 
 
+def _execute_isolated(argv, *, cwd, env, timeout, pass_fds=()):
+    """Use private file-backed output, cancellation and owned process cleanup.
+
+    Waiting on an inherited stdout/stderr pipe can outlive the worker. The
+    namespace launcher owns its child (--kill-child); never signal unrelated
+    host processes. Keep complete JSON output for the worker response.
+    """
+    from platform_compat import stop_owned
+    cancel=VERIFICATION_CANCEL.get()
+    deadline=time.monotonic()+timeout
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError('Isolated verification cancelled before launch')
+        proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,
+                              stdout=out,stderr=err,start_new_session=True,pass_fds=pass_fds)
+        try:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError('Isolated verification cancelled')
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise subprocess.TimeoutExpired(argv,timeout)
+                try:
+                    proc.wait(timeout=min(remaining,.25))
+                    break
+                except subprocess.TimeoutExpired:continue
+        except BaseException:
+            # A confirmed process-group shutdown is required before returning.
+            stop_owned(proc,isolated_group=True,grace_seconds=1)
+            raise
+        out.seek(0);err.seek(0)
+        return subprocess.CompletedProcess(argv,proc.returncode,out.read().decode('utf-8','replace'),
+                                           err.read().decode('utf-8','replace'))
+
+
 def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):
     root = Path(root).resolve()
     from contextlib import ExitStack
@@ -438,10 +482,9 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
                 }:
                     env.pop(key, None)
             env.update(TMPDIR='/tmp', TMP='/tmp', TEMP='/tmp')
-            result = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
-                                    capture_output=True, encoding='utf-8', errors='replace',
-                                    timeout=timeout + (120 if database else 0),
-                                    **({'pass_fds':(display_spec['fd'],)} if display_spec else {}))
+            result = _execute_isolated(argv,cwd=root,env=env,
+                                       timeout=timeout + (120 if database else 0),
+                                       pass_fds=(display_spec['fd'],) if display_spec else ())
             if viewer is not None:viewer_exit=viewer.poll()
     except isolated_display.DisplayUnavailable as exc:
         return {**blocked(str(exc)), 'reason_code':'VISIBLE_DISPLAY_UNAVAILABLE'}
@@ -449,6 +492,9 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
         return blocked(str(exc))
     except subprocess.TimeoutExpired:
         return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
+    except InterruptedError:
+        return {**blocked('Isolated verification cancelled; no unrestricted retry',unknown=True),
+                'reason_code':'VERIFICATION_CANCELLED'}
     except OSError as exc:
         return blocked('Could not start isolated verification: ' + type(exc).__name__)
     if result.returncode != 0:
