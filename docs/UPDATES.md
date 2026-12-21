@@ -1,5 +1,12 @@
 # Publishing and updating Gaston
 
+## v2.4.2
+
+- Add an end-to-end deadline to managed verification MCP calls, separate from the subprocess test budget. On expiry, request cancellation, report a single blocked outcome, and retain local timeout diagnostics even when the original worker or transport stalls. Do not release a live verification reservation prematurely or accept a cancelled result. Isolated worker output is file-backed and cancellation stops its owned process group.
+- Bound Docker broker result and cleanup lock waits and cumulative cleanup request budgets. Preserve metadata-only phase traces before worker launch and cleanup. Unconfirmed cleanup is not a passing result.
+- Reuse eligible actual isolated non-Docker browser receipts from previous checkpoints in the same plan only when runtime and workspace identity, selection, freshness and cleanup evidence match. Force, later failures, uncertain inputs and Docker still require fresh verification.
+- Include project-independent guidance to preserve developer-authored authoritative requirements and acceptance documents in initial Builder handoffs and targeted revisions. Allow explicitly authorized reference edits and ordinary implementation documentation. No new filesystem, tool or provider permissions.
+
 ## v2.4.1
 
 - Distinguish repairs to Builder-authored implementation self-tests from independent Lead acceptance fixtures. Test-fixture corrections can be returned to the same Builder when explicit exact paths have prior reported and observed Builder attempt evidence, without rewriting the failure category or forcing a Lead repair. Preserve independent acceptance and actual verification. This does not establish the cause of provider no-op responses.

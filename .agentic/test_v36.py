@@ -367,5 +367,39 @@ class CoordinationTests(unittest.TestCase):
             worker.process(tid)
         self.assertEqual(len(prompts),1);self.assertIn('FIX-THIS-ONE-BRANCH',prompts[0]);self.assertNotIn('UNIQUE-ORIGINAL-REQUIREMENT',prompts[0]);self.assertIn('task.json',prompts[0]);self.assertGreater(task_runtime.task_metrics(f)['handoff_prompt_bytes'],0)
 
+    def test_reference_document_guidance_in_actual_delegation_and_revision_prompts(self):
+        tid=self.delegate()['task_id'];folder=self.runs/tid
+        revision_file=folder/'revision-request.json'
+        policy=eng.BUILDER_REFERENCE_DOCUMENT_GUIDANCE
+        for provider in ('codex','claude'):
+            cfg={'preferences':{'builder':provider,'reviewer':'claude' if provider=='codex' else 'codex'},
+                 'project':{},'checks':[]}
+            for mode,revision in (
+                ('initial',None),
+                ('revision',{'number':1,'feedback':'Fix implementation and its tests'}),
+                ('clarification',{'number':2,'feedback':'The approved behavior is unchanged',
+                                  'continuation':'clarification'}),
+            ):
+                with self.subTest(provider=provider,mode=mode):
+                    if revision is None:
+                        revision_file.unlink(missing_ok=True)
+                    else:
+                        orch.put(revision_file,revision)
+                    result={'status':'blocked','questions':[],'changed_files':[],
+                            'summary':'Fixture only','remaining_risks':[]}
+                    with patch.object(eng,'load_config',return_value=cfg), \
+                         patch.object(eng,'provider_structured',return_value=result) as invoke, \
+                         patch.object(eng.workspace_git,'existing_changes',return_value={}), \
+                         patch.object(eng.workspace_git,'changed_existing_files',return_value=[]):
+                        worker.process(tid)
+                    invoke.assert_called_once()
+                    actual_provider,prompt,*_=invoke.call_args.args
+                    self.assertEqual(actual_provider,provider)
+                    self.assertEqual(prompt.count(policy),1)
+                    self.assertIn('unless the developer explicitly authorized',prompt)
+                    self.assertIn('Create or update implementation documentation normally',prompt)
+                    if revision:
+                        self.assertIn(revision['feedback'],prompt)
+
 
 if __name__=='__main__':unittest.main(verbosity=2)
