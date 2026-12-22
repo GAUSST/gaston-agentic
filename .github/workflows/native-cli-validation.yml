@@ -111,7 +111,7 @@ jobs:
           PYTHONPATH: .agentic
       - name: Install live browser fixture dependencies
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
-        timeout-minutes: 13
+        timeout-minutes: 16
         shell: bash
         run: |
           timeout --kill-after=10s 120s npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 vite@6 @playwright/test@1.51.1 axe-core@4.14.0
@@ -128,10 +128,20 @@ jobs:
             browser_probe
           fi
           if ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffplay >/dev/null; then
-            sudo timeout --kill-after=10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-            # FFmpeg can require ~94 MB of packages on a fresh hosted image.
-            # Allow a slow mirror to finish, without installing recommended extras.
-            sudo timeout --kill-after=10s 300s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends xvfb xauth ffmpeg
+            # The hosted Azure mirror repeatedly throttled FFmpeg downloads.
+            # Use the official Ubuntu archive only for this signed-package fixture.
+            # Do not change the runner's global sources or relax signature checks.
+            sources="$RUNNER_TEMP/gaston-ubuntu.sources"
+            printf '%s\n' 'Types: deb' \
+              'URIs: https://archive.ubuntu.com/ubuntu' \
+              'Suites: noble noble-updates noble-security' \
+              'Components: main universe restricted multiverse' \
+              'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > "$sources"
+            apt_options=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- \
+              -o APT::Get::List-Cleanup=0 -o Acquire::Retries=2 \
+              -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+            sudo timeout --kill-after=10s 180s apt-get "${apt_options[@]}" update
+            sudo timeout --kill-after=10s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends xvfb xauth ffmpeg
           fi
           command -v Xvfb xauth ffmpeg ffplay
       - name: Real Vite and Chromium integration
