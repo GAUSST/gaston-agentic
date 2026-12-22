@@ -39,6 +39,9 @@ Gaston design working record. Read these decisions before future UI changes.
 Implement complete journeys with meaningful loading, empty, filtered-empty, error,
 permission, success and disabled states where relevant. Avoid redundant copy,
 technical jargon, arbitrary cards/badges, default styling and gratuitous motion.
+Use concise, natural product language rather than stock AI phrasing or habitual
+long dashes; prefer ordinary keyboard punctuation where natural. Preserve approved
+literal content, local typography, accessibility and language conventions.
 Use appropriate hierarchy, alignment, semantic color, contrast, consistent icons,
 accessible names and keyboard/focus behavior. Keep controls visible and reachable
 at relevant widths, including intermediate widths; don't simply hide necessary

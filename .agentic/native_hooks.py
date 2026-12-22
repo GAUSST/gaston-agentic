@@ -437,8 +437,9 @@ def command_line():
                 role=registered_role(args.provider,event)
                 if role in ('reviewer','builder') and (central_mode() or
                         (args.provider=='claude' and role=='reviewer')):
-                    from context_brief import PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE
-                    guidance=PROJECT_INSTRUCTION_GUIDANCE
+                    from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
+                                               LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE)
+                    guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + (LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else BUILDER_ENGINEERING_GUIDANCE)
                     if role=='reviewer':
                         guidance+=' '+LEAD_TOOL_GUIDANCE
                         if args.provider=='claude':

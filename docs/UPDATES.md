@@ -300,6 +300,13 @@ authenticated provider or application behavior; certify those separately.
   a project-owned readiness selector, a per-capture fixture hook, basic layout
   diagnostics, and axe scans when available. A successful screenshot is never
   evidence that visual quality or functional acceptance passed.
+- Engineering quality applies across initial delegation, revisions, planning,
+  independent review and registered session startup/resume/compaction. Lead owns
+  architecture and independent human-verifiable quality, Builder owns scoped
+  implementation and self-review. Review concrete complexity, naming, logic,
+  test evidence and natural product copy; return material defects for correction
+  rather than silently taking over. No new permissions, arbitrary style gates,
+  model changes or blanket punctuation restrictions.
 - This release does not automatically install third-party Claude or Codex
   plugins, require external design platforms, change model selection or
   introduce new provider permissions.
