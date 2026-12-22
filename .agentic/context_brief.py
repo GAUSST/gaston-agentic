@@ -18,6 +18,47 @@ PROJECT_INSTRUCTION_GUIDANCE = (
     'For explicitly developer-authorized Git writes, use the developer’s commit conventions and existing author identity. Never add unsolicited AI co-author trailers, provider promotion or session links; preserve genuine requested attribution. Do not rewrite existing commits.'
 )
 
+# Shared across providers, initial tasks, revisions and resumed sessions.
+ENGINEERING_DESIGN_GUIDANCE = (
+    'Make the system human-verifiable: identify responsibilities, data and interface contracts, '
+    'invariants, dependencies and important failure modes. Prefer clear names, readable control flow, '
+    'cohesive modules and explicit business rules. Avoid gratuitous indirection, clever compression, '
+    'speculative abstractions and repeated business logic; share logic when justified, not by arbitrary '
+    'size or duplication targets. Preserve project conventions and avoid unrelated refactors. '
+    'Explain non-obvious decisions and invariants, not obvious mechanics. Tests must express '
+    'observable behavior with clear setup, action and assertions, including real negative paths; '
+    'never count empty assertions or weakened expectations as proof. '
+    'For UI and documentation use concise, natural audience-appropriate language; avoid stock AI '
+    'phrasing, exaggerated claims, filler and habitual long dashes. Prefer ordinary keyboard punctuation '
+    'where natural, while preserving locale conventions, approved literal copy, Unicode data and code syntax. '
+)
+
+LEAD_ENGINEERING_GUIDANCE = (
+    ENGINEERING_DESIGN_GUIDANCE +
+    'The Lead owns architecture, product quality and human-verifiable independent acceptance. '
+    'Set proportionate design direction and acceptance criteria before substantial delegation; '
+    'inspect actual source, contracts, tests and rendered product when relevant. Challenge material '
+    'design debt, unclear logic and misleading copy even when tests pass. Return concrete file or '
+    'screen references, impact and expected correction to the Builder; require fresh evidence for '
+    'material findings. Do not turn subjective style preferences into blockers or implement substantial '
+    'Builder work yourself merely because you can. Use existing scoped revision and takeover rules. '
+)
+
+BUILDER_ENGINEERING_GUIDANCE = (
+    ENGINEERING_DESIGN_GUIDANCE +
+    'The Builder owns substantial implementation and its self-review. Follow the Lead-approved '
+    'architecture; flag material conflicts with concrete alternatives rather than silently redesigning. '
+    'Before handoff inspect your own changes for clarity, integration, avoidable complexity and '
+    'meaningful tests; correct material problems and explain significant tradeoffs. '
+)
+
+INDEPENDENT_ENGINEERING_GUIDANCE = (
+    ENGINEERING_DESIGN_GUIDANCE +
+    'Independently assess whether a maintainer can understand, verify and safely change the system. '
+    'Cite concrete code and test evidence; distinguish material architectural or readability defects '
+    'from subjective style preferences. Require correction of material findings, not arbitrary metrics. '
+)
+
 
 LEAD_TOOL_GUIDANCE = (
     'Preserve the complete authorized developer request, including every explicitly numbered point, negative constraint, expected behavior and affected feature, in plan_work goal before decomposition. Do not replace the request with a narrower summary. Map each requirement to concrete work and acceptance criteria; compare the actual integrated behavior against that original goal, not only changed files or selected passing tests. If an authorized feature is missing or incorrectly implemented, extend the existing plan or revise the same task and continue without asking again. Do not finish a turn with a progress-only report while executable authorized work remains. For substantial native-only work without a Gaston work plan, checkpoint_lead_context with continue_work=true and concrete remaining steps before long operations and update it at meaningful progress boundaries. Keep going after a native task completion or scheduled resume; first reconcile outstanding work and execute the next safe action. A passing suite, archive, or status report does not close unverified requirements. Preserve exact per-requirement evidence and verify expected controls exist before counting any test as coverage; never silently skip absent or hidden expected elements or cap an explicitly exhaustive review. Run heavy shared-host suites sequentially if resource contention causes false failures; use time during managed verification for independent read-only review and evidence mapping, not competing full builds. Do not ask the developer to finish verification you can perform. '

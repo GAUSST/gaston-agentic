@@ -105,12 +105,16 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_engineering_quality_contract.py' -v
         env:
           PYTHONPATH: .agentic
+      - name: UI quality contract and managed skill lifecycle
+        run: python -m unittest discover -s .agentic -p 'test_ui_quality.py' -v
+        env:
+          PYTHONPATH: .agentic
       - name: Install live browser fixture dependencies
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         timeout-minutes: 7
         shell: bash
         run: |
-          timeout --kill-after=10s 120s npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 vite@6 @playwright/test@1.51.1
+          timeout --kill-after=10s 120s npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 vite@6 @playwright/test@1.51.1 axe-core@4.14.0
           cli="$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js"
           # Install the pinned browser, not the OS packages unconditionally.
           # Hosted runner images usually already contain its runtime libraries.

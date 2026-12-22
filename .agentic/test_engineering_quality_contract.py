@@ -43,6 +43,24 @@ class EngineeringQualityContractTests(unittest.TestCase):
         self.assertIn('architecturally coherent', build)
         self.assertIn('architectural coherence', review)
 
+    def test_human_verifiable_quality_reaches_all_role_prompts(self):
+        with patch.object(eng.workspace_git, 'repositories', return_value=[]), \
+             patch.object(eng, 'load_config', return_value={}):
+            lead = eng.lead_runtime_brief()
+            builder = eng.builder_runtime_brief()
+            plan = eng.planning_prompt({'goal': 'Implement feature'})
+            build = eng.build_prompt({'goal': 'Implement feature'}, {})
+            review = eng.review_prompt({'goal': 'Implement feature'}, self.root / '.agentic', {})
+        for prompt in (lead, builder, plan, build, review,
+                       eng.codex_bootstrap_prompt('builder'), eng.codex_bootstrap_prompt('reviewer')):
+            self.assertIn(eng.ENGINEERING_DESIGN_GUIDANCE, prompt)
+            self.assertIn('never count empty assertions', prompt)
+            self.assertIn('preserving locale conventions, approved literal copy', prompt)
+        self.assertIn(eng.LEAD_ENGINEERING_GUIDANCE, lead)
+        self.assertIn(eng.BUILDER_ENGINEERING_GUIDANCE, builder)
+        self.assertIn(eng.BUILDER_ENGINEERING_GUIDANCE, build)
+        self.assertIn(eng.INDEPENDENT_ENGINEERING_GUIDANCE, review)
+
     def test_missing_project_instructions_are_not_a_setup_requirement(self):
         with tempfile.TemporaryDirectory(prefix='gaston source-free ') as td:
             root = Path(td)
@@ -95,6 +113,7 @@ class EngineeringQualityContractTests(unittest.TestCase):
                             context=json.loads(terminal.getvalue())['hookSpecificOutput']
                             self.assertEqual(context['hookEventName'],'SessionStart')
                             self.assertIn('not a blocker',context['additionalContext'])
+                            self.assertIn(eng.LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else eng.BUILDER_ENGINEERING_GUIDANCE, context['additionalContext'])
                             self.assertNotRegex(context['additionalContext'].lower(),r'\b(?:agents?|claude)\.md\b')
                             self.assertIn('supersedes earlier Gaston guidance',context['additionalContext'])
                             self.assertIn('Do not search for, request or create',context['additionalContext'])

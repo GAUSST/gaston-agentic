@@ -1,10 +1,9 @@
 """Signed global Gaston engine updates and managed provider-hook refresh.
 
-The updater changes only the global version store and active-version pointer.
-When run from a central project, it may retarget recognized Gaston hook
-commands in that project's Claude/Codex settings. No project state or
-installed project files are migrated, archived or deleted; those two provider
-settings are changed only to refresh recognized Gaston hook commands.
+The updater changes the global version store and active-version pointer.
+In a central project it also refreshes recognized provider hook commands and
+reconciles Gaston-owned UI skills and consented private dependencies. It never
+migrates application data, modifies developer-owned skills or alters models.
 """
 from __future__ import annotations
 
@@ -252,8 +251,31 @@ def _refresh_project_hooks(root: Path | None, engine_script: Path, *, output=pri
     return refreshed
 
 
+def _refresh_ui_tools(root, engine_script, *, output=print):
+    """Execute only the activated release's signed project-local reconciler."""
+    if root is None or not (Path(root)/'.gaston/project.json').is_file():
+        return
+    engine = Path(engine_script).resolve().parent
+    script = engine/'ui_quality.py'
+    if not script.is_file() or script.is_symlink():
+        return  # Old signed releases do not supply the capability.
+    try:
+        result = subprocess.run(
+            [sys.executable, '-I', '-c',
+             'import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); '
+             'import ui_quality; ui_quality.reconcile(Path(sys.argv[2]), retry_dependencies=True)',
+             str(engine), str(Path(root).resolve())],
+            cwd=engine, capture_output=True, text=True, timeout=240, check=False)
+        if result.stdout:
+            output(result.stdout.strip())
+        if result.returncode:
+            output('Gaston UI tooling refresh incomplete; engine remains installed. Run dev init to repair.')
+    except (OSError, subprocess.TimeoutExpired):
+        output('Gaston UI tooling refresh incomplete; engine remains installed. Run dev init to repair.')
+
+
 def command(args: list[str], *, root: Path | None = None, confirm=input, output=print) -> int:
-    """Update the global engine; optionally refresh this central project's hooks."""
+    """Update the global engine and refresh managed project tooling when applicable."""
     parser = argparse.ArgumentParser(prog="dev update")
     parser.add_argument("--rollback", action="store_true")
     parsed = parser.parse_args(args)
@@ -303,7 +325,9 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
     tag = release["tag"]
     if version(tag) <= version(current):
         output("Gaston is current: " + current)
-        _refresh_project_hooks(root, _current_hook_script(folder), output=output)
+        script = _current_hook_script(folder)
+        _refresh_project_hooks(root, script, output=output)
+        _refresh_ui_tools(root, script, output=output)
         return 0
 
     output("Gaston update available: " + current + " to " + tag)
@@ -328,6 +352,7 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
         root, folder / "versions" / tag / "gaston_engine" / "native_hooks.py",
         output=output
     )
+    _refresh_ui_tools(root, folder / "versions" / tag / "gaston_engine" / "native_hooks.py", output=output)
     return 0
 
 def main(args: list[str], *, root: Path | None = None) -> int:

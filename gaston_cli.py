@@ -222,8 +222,9 @@ def main():
             if arguments == ['init', '--setup']:
                 raise ValueError('`dev init --setup` is unnecessary; run `dev init` in an interactive terminal.')
             # The installed updater always updates the global engine. When
-            # invoked inside a central project, it also refreshes managed hooks.
-            # It never moves, archives, deletes or migrates project files.
+            # invoked inside a central project, it also refreshes managed hooks
+            # and reconciles Gaston-owned UI tooling. Application sources and
+            # developer-owned files are never migrated or removed.
             # Explicit legacy mode continues using the legacy local updater.
             if arguments and arguments[0] == 'update':
                 update_root, update_kind = find_project(start, allow_new=True)

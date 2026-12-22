@@ -278,3 +278,35 @@ repository and its signing keys. No update may implicitly initialize projects,
 overwrite application files or silently discard project context. Do not rename
 or change the established CLI commands. Cross-platform CI does not establish
 authenticated provider or application behavior; certify those separately.
+
+### UI/UX quality and managed design tooling
+
+- Gaston ships an original provider-neutral UI/UX skill for Claude and Codex. On
+  configured UI projects, init and current-version update reconcile only the
+  known Gaston-owned skill; preserve custom content, model/effort settings and
+  other plugins. Updating from an engine predating reconciliation installs the
+  skill at the next normal `dev` startup as the older updater cannot execute
+  this release's new reconciliation feature. No additional initialization is
+  needed to obtain the built-in guidance. Optional axe-core installation uses a
+  separate private workspace, an exact version, disabled lifecycle scripts and
+  explicitly saved opt-in (offered on first upgraded interactive launch or init);
+  existing project installations are reused. Missing
+  optional tooling is reported, not a reason to block ordinary development.
+- Lead and Builder guidance covers design direction, approved project patterns,
+  real rendering, interaction and accessibility; a UI review can record
+  current local evidence and material findings during slice review and final
+  checkpoint acceptance. No numerical visual quality score is inferred.
+- Local web inspection supports up to eight widths, full-page screenshots,
+  a project-owned readiness selector, a per-capture fixture hook, basic layout
+  diagnostics, and axe scans when available. A successful screenshot is never
+  evidence that visual quality or functional acceptance passed.
+- Engineering quality applies across initial delegation, revisions, planning,
+  independent review and registered session startup/resume/compaction. Lead owns
+  architecture and independent human-verifiable quality, Builder owns scoped
+  implementation and self-review. Review concrete complexity, naming, logic,
+  test evidence and natural product copy; return material defects for correction
+  rather than silently taking over. No new permissions, arbitrary style gates,
+  model changes or blanket punctuation restrictions.
+- This release does not automatically install third-party Claude or Codex
+  plugins, require external design platforms, change model selection or
+  introduce new provider permissions.

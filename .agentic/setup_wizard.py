@@ -1485,6 +1485,20 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # with a generic sandbox harness test command.
     current, _ = workspace_checks.refresh(root, current)
 
+    # Local signed skills are part of normal setup, not a network plugin install.
+    from project_layout import central_mode
+    if central_mode():
+        import ui_quality
+        try:
+            ui_report = ui_quality.reconcile(root, ask=(
+                lambda: yesno(tr(lang, 'Install optional local axe accessibility diagnostics?',
+                                 'Installer les diagnostics d’accessibilité axe locaux facultatifs ?'),
+                              default=True, interactive=interactive, lang=lang)) if interactive else None)
+            for provider, status in ui_report.get('skills', {}).items():
+                mark('UI/UX skill '+provider, status=='ready',
+                     'Managed skill unavailable or customized; runtime guidance remains available', optional=True)
+        except (OSError, ValueError) as exc:
+            print('Gaston UI tooling setup incomplete: '+str(exc))
     checkpoint('web_testing')
     ui.section(tr(lang, 'Native chat integration', 'Intégration des chats natifs'))
     from native_hooks import (hook_configuration_issues, install_native_hooks,

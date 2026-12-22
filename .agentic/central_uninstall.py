@@ -98,6 +98,8 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
     # Refuse unsafe ownership changes while the user answers prompts.
     _state(root)
     _assert_no_active_workers(data)
+    from .ui_quality import remove_owned_skills
+    remove_owned_skills(Path(root), output=output)
     if erase:
         _assert_no_links(data)
         shutil.rmtree(data)
