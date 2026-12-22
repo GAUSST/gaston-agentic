@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## v2.7.0
+
+- Add opt-in performance and capacity engineering for Claude and Codex, including workload modeling, bounded local k6 scenarios, measured benchmark evidence and comparisons, PostgreSQL/MySQL diagnostics and provider-independent resource sizing. No automatic load, hosting prices, production traffic or global dependency installation. Optional pinned k6 installation requires explicit approval.
+
 ## v2.4.2
 
 - Add an end-to-end deadline to managed verification MCP calls, separate from the subprocess test budget. On expiry, request cancellation, report a single blocked outcome, and retain local timeout diagnostics even when the original worker or transport stalls. Do not release a live verification reservation prematurely or accept a cancelled result. Isolated worker output is file-backed and cancellation stops its owned process group.

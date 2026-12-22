@@ -228,3 +228,50 @@ During interactive Java backend setup, choose PostgreSQL, MySQL or no database. 
 ### Hosted and browser failure diagnostics
 
 Scoped Docker runs include a bounded, timestamped `docker_trace` timeline (contract preflight, private relay readiness, fixture staging, daemon operation/status, container startup, port registration and cleanup). The full bounded timeline is retained in a private verification log when possible; the result includes a short tail and the last recorded failure. No command arguments, request bodies, environment values or raw daemon output are recorded in that timeline. Isolated Playwright runs retain a trace on failed tests in a unique private `local/browser-traces` directory, with the directory and trace count in `browser_diagnostics`. Open a retained `trace.zip` with the project's installed Playwright trace viewer to inspect actions, DOM snapshots, requests and screenshots. These files may contain sensitive test data; keep them local. A startup failure before tests run can produce no browser trace: inspect Docker events, managed-backend readiness and the subprocess log instead. Neither trace collection nor a successful synthetic test is evidence that a downstream layout assertion has passed.
+
+## On-demand performance and capacity engineering
+
+Ask the Lead for load, stress, spike, soak, scalability or deployment-sizing
+analysis. This is not an automatic acceptance gate and does not generate load
+during normal development checks. The Claude and Codex native
+`gaston-performance` skills are installed/reconciled by the existing init,
+update/launch lifecycle; existing customized skill files are preserved.
+
+- `performance_environment` discovers local tooling and the configured
+  database. PostgreSQL and MySQL diagnostics follow their own native tooling.
+- `estimate_capacity_workload` converts peak active users, actions per minute
+  (expressed as requests), and explicit headroom into a target request rate.
+  Registered users, concurrent sessions, and active users are distinct.
+- `prepare_performance_tools` reuses an installed k6, or requests explicit
+  developer approval to download a pinned, SHA-256-verified Grafana k6 asset
+  privately on supported platforms. No global install, automatic download,
+  or change to project dependency files.
+- `run_performance_benchmark` runs a generated k6 HTTP workload against an
+  explicitly confirmed isolated local origin and downstream integrations. Set
+  route weights and expected statuses, request-rate stages, p95/p99 and error
+  objectives, VU limit and request budget. Redirects and inherited k6 output
+  configuration are disabled. The tool supports GET/HEAD only, a literal
+  HTTP loopback address, up to 2,000 RPS/VUs, 30 minutes and one million
+  requests per run. Use project-owned scenarios for authenticated, write,
+  non-HTTP or larger/longer workloads, with separately authorized fixtures.
+- `compare_performance_benchmarks` compares saved benchmarks with matching
+  scenarios, generator hardware and k6 versions, and explicitly declared
+  environment, workload and dataset; build labels are recorded separately.
+  Local evidence is stored under Gaston's private project state.
+
+Interpret throughput, p50/p95/p99, errors, dropped iterations, per-route
+thresholds, and optional CPU/RSS measurements of explicitly selected target
+processes. Process samples do not measure entire hosts or database I/O.
+Inspect actual target observability and database diagnostics (PostgreSQL:
+pg_stat_statements, locks and plans; MySQL: Performance Schema, InnoDB and
+plans), rather than treating microbenchmarks as application capacity. Native
+project-specific instruments and benchmarks remain necessary for storage IOPS,
+network, GC, pool contention, background jobs, scaling and failover.
+
+Recommend vCPU, RAM, storage/IOPS, network, pools and replica count only from
+repeated representative stable-load runs, actual target limits and explicit
+headroom. Ramp aggregates alone are not a sustainable capacity measurement;
+do not infer that a local test proves a production deployment can serve
+100,000 users. Distinguish measurements, estimates and missing evidence.
+No cost estimates or cloud-provider selection. No production load or paid
+external integrations.
