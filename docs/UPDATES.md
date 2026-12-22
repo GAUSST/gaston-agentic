@@ -307,6 +307,10 @@ authenticated provider or application behavior; certify those separately.
   test evidence and natural product copy; return material defects for correction
   rather than silently taking over. No new permissions, arbitrary style gates,
   model changes or blanket punctuation restrictions.
+- Linux stale-session recovery now uses the same narrow Codex background
+  daemon recognition as normal startup. Only verified detached packaged
+  services are excluded; real clients, unknown ownership and live leases
+  continue to block competing sessions. Session identity is preserved.
 - This release does not automatically install third-party Claude or Codex
   plugins, require external design platforms, change model selection or
   introduce new provider permissions.

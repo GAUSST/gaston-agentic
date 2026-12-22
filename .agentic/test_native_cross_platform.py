@@ -304,10 +304,30 @@ class NativePlatformTests(unittest.TestCase):
                         children[2].pid:None,children[3].pid:None})
                     with self.assertRaisesRegex(RuntimeError,'Unmanaged native AI chat'):
                         session_store.Store(root).assert_no_unmanaged_native()
+                    self.assertTrue(session_store.possible_native_chat(root,'codex',None))
+                    store=session_store.Store(root)
+                    # Recovery must use the same narrow service recognition as
+                    # normal startup, even with an abandoned hook marker.
+                    import json, uuid
+                    sid=str(uuid.uuid4())
+                    store.bind('codex',sid,role='reviewer')
+                    marker=store.marker('codex','reviewer')
+                    marker.parent.mkdir(parents=True,exist_ok=True)
+                    marker.write_text(json.dumps({'root':str(root),'session_id':sid,
+                        'started_at':'2000-01-01T00:00:00+00:00'}))
+                    with self.assertRaisesRegex(RuntimeError,'A native provider chat may still be active'):
+                        store.reconcile('codex','reviewer')
+                    self.assertTrue(marker.exists())
                     for child in children[2:]:
                         child.terminate();child.wait(timeout=5)
-                    session_store.Store(root).assert_no_unmanaged_native()
+                    store.assert_no_unmanaged_native()
                     self.assertTrue(all(child.poll() is None for child in children[:2]))
+                    self.assertFalse(session_store.possible_native_chat(root,'codex',sid))
+                    self.assertEqual(store.reconcile('codex','reviewer'),'cleared stale activity')
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(store.get('codex','reviewer')['id'],sid)
+                    with store.locked('codex','reviewer'):
+                        self.assertTrue(all(child.poll() is None for child in children[:2]))
             finally:
                 for child in children:
                     if child.poll() is None:child.terminate()

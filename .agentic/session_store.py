@@ -287,6 +287,11 @@ def possible_native_chat(root, provider, session_id):
             continue
         if session_id and os.fsencode(session_id) in argv:
             return True
+        # Match the normal native-process ownership check: a proven detached
+        # Codex infrastructure daemon is not itself an interactive session.
+        # Unknown binaries/arguments, terminals and actual clients still block.
+        if provider == 'codex' and _linux_codex_service(entry, argv, root):
+            continue
         try:
             cwd = (entry / 'cwd').resolve(strict=True)
             if cwd == root or root in cwd.parents:
