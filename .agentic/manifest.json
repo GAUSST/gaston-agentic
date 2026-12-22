@@ -90,7 +90,7 @@
     ".agents/skills/e2e-feature/SKILL.md": "58d574ef5dbfd24cf74725fb5618b0ab67d69af74fbb9656ce07e1bde40e6786",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",
     ".claude/skills/independent-review/SKILL.md": "864c743da48ac2e051b1788494074f24d53ab374f3108dfc4b15521d74e2ddb9",
-    ".github/workflows/native-cli-validation.yml": "05abdc20bc490f2adaee1bedca96aa1688e7746861cc2a6e51b7f7fd6d6732ef",
+    ".github/workflows/native-cli-validation.yml": "b102922d005433a4065682aebd1c21cb120d61fb3f21a1296bd7a140821b7d7a",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
     "AGENTS.md": "876e98ca36658e8224e457372b12fb1edd93eca524b6769330841422e29d55df",
     "CLAUDE.md": "34426130e873c0ed5fcacf867459b8c0390a2a03cfc4e642ff4821ea726b451e",
