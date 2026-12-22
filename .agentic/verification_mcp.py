@@ -163,6 +163,14 @@ _schema('record_engineering_lesson','Record deduplicated evidence-backed prevent
 _schema('code_health','Read-only advisory static hints: Python and Java dead-code candidates, complexity and difficult-logic comment review (Python/brace languages), historical release documents. No automatic deletion or quality score. Inspect runtime usage and actual code.',{'relative_path':_str,'max_files':{'type':'integer'}},[])
 _schema('task_code_review','List exact changed source files requiring independent Lead review, and current revision status. Inspect each actual file (including tests and deletion effects); static hints do not replace semantic review.',{'task_id':_str},['task_id'])
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
+_schema('prepare_performance_tools','Reuse native k6, or install the pinned checksum-verified official Grafana release asset privately in this project. No global package changes, telemetry or test traffic. A missing tool returns a concrete approval question; present it and pass only the genuine developer approval quote. No automatic download.',{'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},[])
+_schema('performance_environment','Discover optional performance executables and configured database. No benchmark or server capacity is inferred.',{},[])
+_schema('estimate_capacity_workload','Convert peak active users and requests per active user per minute into estimated RPS and explicit headroom. Model only; not measured capacity or a hosting price.',{'peak_active_users':{'type':'integer','minimum':1},'requests_per_user_minute':{'type':'number','exclusiveMinimum':0},'headroom_percent':{'type':'number','minimum':0,'maximum':400}},['peak_active_users','requests_per_user_minute','headroom_percent'])
+_schema('run_performance_benchmark','Run a bounded, explicitly authorized k6 read-only benchmark against an already running isolated literal loopback origin. Confirm target and downstream isolation, representative fixture and explicit request budget; never target production. Provide RPS stages, per-route expected 2xx statuses, p95/p99 and error thresholds, optional explicit resource process IDs. Private evidence only; not task acceptance or production capacity. Project-native suites required for writes, authenticated workflows or larger workloads.',{
+ 'project':_str,'target':_str,'routes':{'type':'array','items':{'type':'object','properties':{'path':_str,'method':{'type':'string','enum':['GET','HEAD']},'weight':{'type':'integer'},'expected_status':{'type':'integer'}},'required':['path'],'additionalProperties':False},'minItems':1,'maxItems':20},
+ 'stages':{'type':'array','items':{'type':'object','properties':{'rps':{'type':'integer'},'seconds':{'type':'integer'}},'required':['rps','seconds'],'additionalProperties':False},'minItems':1,'maxItems':12},
+ 'max_vus':{'type':'integer','minimum':1,'maximum':2000},'p95_ms':{'type':'number'},'p99_ms':{'type':'number'},'error_percent':{'type':'number'},'isolated_target_confirmed':{'type':'boolean'},'request_budget':{'type':'integer','minimum':1,'maximum':1000000},'resource_pids':{'type':'array','items':{'type':'integer'},'maxItems':12},'context':{'type':'object','properties':{'build':_str,'target_environment':_str,'dataset':_str,'workload':_str},'required':['build','target_environment','dataset','workload'],'additionalProperties':False}},['project','target','routes','stages','max_vus','p95_ms','p99_ms','error_percent','isolated_target_confirmed','request_budget'])
+_schema('compare_performance_benchmarks','Compare private completed performance receipts only when recorded workload, environment, dataset, generator and scenario match. No implied statistical significance, guaranteed capacity or cost estimate.',{'baseline_id':_str,'candidate_id':_str},['baseline_id','candidate_id'])
 _schema('record_code_review','Record actual independent review of changed files. Use one concise factual note per file or one consolidated review_summary with reviewed_paths. Legacy four-dimension records also work. Address architecture, correctness, security and maintainability where relevant; evaluate human-verifiable names, control flow, justified abstractions, business rules, meaningful tests and natural product copy. Cite concrete defects and list unresolved material findings; distinguish subjective preferences. Byte-identical reviewed files can be reused after corrections.',{'task_id':_str,'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str},['task_id','findings'])
 _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null']},'content':{'type':['string','null'],'description':'Full new file text; null removes an existing manifest-owned toolkit file'},'replacements':{'type':'array','items':{'type':'object','properties':{'old_text':_str,'new_text':_str},'required':['old_text','new_text'],'additionalProperties':False},'description':'Ordered unique exact text replacements against the hash-verified existing file; use instead of content'}},'required':['path','before_sha256'],'oneOf':[{'required':['content']},{'required':['replacements']}],'additionalProperties':False}
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
@@ -1796,6 +1804,33 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
                     note='Independent review and all selected current-revision acceptance gates passed; human release approval remains separate')
 
 
+def _prepare_performance_tools(args):
+    if not _authorized_delegate():
+        return response('blocked',reason='Lead MCP authorization missing')
+    try:
+        return __import__('performance_engineering').prepare_tools(ROOT,**args)
+    except (OSError,ValueError,RuntimeError,TypeError) as exc:
+        return response('blocked',reason=str(exc))
+
+
+def _performance_benchmark(args, *, cancel_event=None):
+    if not _authorized_delegate():
+        return response('blocked',reason='Lead MCP authorization missing')
+    import performance_engineering as perf
+    import verification_coordination as coordination
+    try:
+        plan=perf.validate_plan(**{k:args.get(k) for k in (
+            'target','routes','stages','max_vus','p95_ms','p99_ms','error_percent',
+            'isolated_target_confirmed','request_budget')})
+        with coordination.reserve(ROOT,'performance',args.get('project'),integrated=True):
+            return perf.run(ROOT,args.get('project'),plan,resource_pids=args.get('resource_pids'),
+                            context=args.get('context'),cancel_event=cancel_event)
+    except coordination.Busy as exc:
+        return response('blocked',reason=str(exc),blocker='verification_active')
+    except (OSError,ValueError,TypeError) as exc:
+        return response('blocked',reason=str(exc))
+
+
 def _ui_design(args):
     if not _authorized_delegate():
         return response('blocked',reason='Lead MCP authorization missing')
@@ -2946,6 +2981,11 @@ CALLS={
        'verify_delegated_backend_task':lambda args:verify_delegated_backend_task(args.get('task_id'),args.get('project'),args.get('test_filter'),args.get('reviewed',False),args.get('review_notes',''),args.get('reviewed_files'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'environment_status':lambda args:status(),
        'record_ui_design':_ui_design,
+       'prepare_performance_tools':_prepare_performance_tools,
+       'performance_environment':lambda args:__import__('performance_engineering').environment(ROOT),
+       'estimate_capacity_workload':lambda args:__import__('performance_engineering').estimate_workload(**args),
+       'run_performance_benchmark':_performance_benchmark,
+       'compare_performance_benchmarks':lambda args:__import__('performance_engineering').compare(ROOT,**args),
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
        'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False),args.get('full_page',False)),
@@ -3029,6 +3069,8 @@ def handle(request, *, cancel_event=None, progress=None):
                 out=response('blocked',reason=CENTRAL_EVOLUTION_REASON)
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
+            elif name=='run_performance_benchmark' and cancel_event is not None:
+                out=_performance_benchmark(args,cancel_event=cancel_event)
             elif name=='run_native_project_tests' and cancel_event is not None:
                 out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_project_web_tests' and cancel_event is not None:
@@ -3102,6 +3144,8 @@ def verification_reply_deadline(req):
     name=OFFLINE_MCP_ALIASES.get(params.get('name'),params.get('name'))
     args=params.get('arguments') or {}
     if not isinstance(args,dict):return None
+    if name=='run_performance_benchmark':
+        return 1920  # 30-minute maximum plus process cleanup and receipt.
     if name=='run_task_acceptance_check':
         kind=args.get('kind')
     else:
@@ -3251,7 +3295,7 @@ def main():
                         elif entry:entry.set()
                     continue
                 if 'id' not in req:continue
-                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
+                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application','run_performance_benchmark'):
                     event=Event()
                     is_builder_wait=req.get('params',{}).get('name')=='wait_for_builder'
                     args=req.get('params',{}).get('arguments')

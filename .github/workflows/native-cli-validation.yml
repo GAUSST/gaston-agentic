@@ -109,6 +109,22 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_ui_quality.py' -v
         env:
           PYTHONPATH: .agentic
+      - name: Performance engineering contract and lifecycle
+        run: python -m unittest discover -s .agentic -p 'test_performance_engineering.py' -v
+        env:
+          PYTHONPATH: .agentic
+      - name: Install pinned k6 for real loopback fixture
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: '1.3.0'
+      - name: Real k6 loopback benchmark
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        timeout-minutes: 3
+        run: python -m unittest discover -s .agentic -p 'test_performance_engineering.py' -v
+        env:
+          PYTHONPATH: .agentic
+          GASTON_REAL_K6: '1'
       - name: Install live browser fixture dependencies
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         timeout-minutes: 16

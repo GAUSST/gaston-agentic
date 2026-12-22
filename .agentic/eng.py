@@ -623,6 +623,7 @@ LEAD_NATIVE_APPROVAL_EXCLUSIONS=frozenset({
     'git_commit','workspace_preview','workspace_housekeeping','workspace_document',
     'validate_evolution','export_toolkit','recover_verification_reservation','run_native_project_tests',
     'record_ui_design',  # New tool retains native approval; existing grants are unchanged.
+    'run_performance_benchmark','performance_environment','estimate_capacity_workload','compare_performance_benchmarks','prepare_performance_tools',
 })
 
 

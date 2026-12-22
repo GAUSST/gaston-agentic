@@ -6,6 +6,7 @@ Claude/Codex native context management with a misleading generated 'memory'.
 from __future__ import annotations
 import json
 import re
+from performance_engineering import GUIDANCE as PERFORMANCE_GUIDANCE
 
 
 PROJECT_INSTRUCTION_GUIDANCE = (
@@ -35,6 +36,7 @@ ENGINEERING_DESIGN_GUIDANCE = (
 
 LEAD_ENGINEERING_GUIDANCE = (
     ENGINEERING_DESIGN_GUIDANCE +
+    PERFORMANCE_GUIDANCE +
     'The Lead owns architecture, product quality and human-verifiable independent acceptance. '
     'Set proportionate design direction and acceptance criteria before substantial delegation; '
     'inspect actual source, contracts, tests and rendered product when relevant. Challenge material '
@@ -46,6 +48,7 @@ LEAD_ENGINEERING_GUIDANCE = (
 
 BUILDER_ENGINEERING_GUIDANCE = (
     ENGINEERING_DESIGN_GUIDANCE +
+    PERFORMANCE_GUIDANCE +
     'The Builder owns substantial implementation and its self-review. Follow the Lead-approved '
     'architecture; flag material conflicts with concrete alternatives rather than silently redesigning. '
     'Before handoff inspect your own changes for clarity, integration, avoidable complexity and '
