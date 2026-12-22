@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.5.0",
+  "release": "v2.6.0",
   "files": {
     ".agentic/hook_review_terminal.py": "dbc3683aaf77e68a0e0d111c726c7fefedbdcec844150aa8eb4fe5e35fd0997d",
     ".agentic/isolated_display.py": "d7757fdb1467fa2eccdb88b3f1581a1acd870ed5a689cb18cfd3e57823e58389",
@@ -101,7 +101,7 @@
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "docs/VERIFICATION.md": "36b7c2161508625ef5db67083d49b6f1e0cf7f1783e96880adf115579a612899",
     "gaston_cli.py": "1bff1eceeb242daf368ab1d0a4f91071869c8d0b0f2de69c9b8c9bb058326eea",
-    "pyproject.toml": "d500921bcf582c8f8d5f133096a9c84395fdcf073d8b148bfcc1f2737e1fa88c",
+    "pyproject.toml": "41b084b724504be72cff69c7a67a260f8502254480a6443a276206bb74cbfa7d",
     ".agentic/updater.py": "416c0aebd552f3ef6c48e34e595d18a57f701fffbd8016bd34297b664cc33b6b",
     ".agentic/test_updater.py": "32a51fc452ac02ae5ce03727c366708e055ea74ad82a3f5e030fa8b843ffa2eb",
     ".github/workflows/release.yml": "f507b16300e3bd47ce062ed6e55f2f6c3c6a68f4ab68ccfe8039dd28c37dfecc",
@@ -156,5 +156,5 @@
     ".agentic/ui_quality.py": "840f0f6750fd077387736336b9f95de9d8c44d2ab181e862daade2601bf9a19a",
     ".agentic/test_ui_quality.py": "e2ccc7f3dbd7b9fc8e332a1bb26316bb06644bcfdcdabe2d2af6d6a4d9086f91"
   },
-  "build": "2.5.0"
+  "build": "2.6.0"
 }
