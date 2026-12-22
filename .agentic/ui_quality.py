@@ -1,0 +1,389 @@
+"""Provider-neutral UI quality guidance and signed, project-local skill lifecycle."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+SKILL_NAME = 'gaston-ui-ux'
+AXE_VERSION = '4.14.0'
+SKILL = """---
+name: gaston-ui-ux
+description: Design, implement and critically review professional user interfaces and journeys, including web, desktop and mobile; use for meaningful UI changes, not backend-only tasks.
+---
+
+# Gaston UI/UX quality workflow
+
+Start with the user's goal, audience, actual content, constraints and existing design language.
+Inspect representative current screens, shared components, tokens and established
+interaction conventions. Discover native frontend design skills and use relevant
+available capabilities (Claude frontend-design, Codex frontend app builder, local
+design critique tools); do not install or invoke unavailable external services,
+send private data, or assume a CLI integration exists. No tool is mandatory for
+ordinary progress. Use real reference imagery only when useful.
+
+For a new visual direction or substantial redesign establish a coherent concept
+before coding: hierarchy, density, typography, palette, spacing, responsive layout,
+component variants and key states. Use supplied references or available image
+generation when appropriate; preserve approved designs. For existing products,
+infer and reuse established components and tokens. Do not replace the visual
+identity, introduce new dependencies or redesign unrelated surfaces for a small fix.
+Keep approved decisions and canonical component paths in existing design docs
+(with explicit authorization for authoritative specifications), or a project-local
+Gaston design working record. Read these decisions before future UI changes.
+
+Implement complete journeys with meaningful loading, empty, filtered-empty, error,
+permission, success and disabled states where relevant. Avoid redundant copy,
+technical jargon, arbitrary cards/badges, default styling and gratuitous motion.
+Use concise, natural product language rather than stock AI phrasing or habitual
+long dashes; prefer ordinary keyboard punctuation where natural. Preserve approved
+literal content, local typography, accessibility and language conventions.
+Use appropriate hierarchy, alignment, semantic color, contrast, consistent icons,
+accessible names and keyboard/focus behavior. Keep controls visible and reachable
+at relevant widths, including intermediate widths; don't simply hide necessary
+information. Check actual content, long labels and realistic data. Use native
+platform conventions for mobile and desktop, not web styling rules indiscriminately.
+
+Builder: inspect the actual running changed surfaces with native browser/device tools
+when available, including relevant states and viewports; compare against references
+and adjacent screens. Self-correct real findings before handoff; record exact
+screens, checks and evidence gaps. Do not claim visual acceptance from code or
+passing unit tests. Do not call the private Lead verifier. If browser/device tools
+cannot run, report the concrete missing prerequisite and let Lead verify.
+
+Lead: independent UX review must examine actual screenshots/interactions or record
+a concrete blocker, not just the diff. Apply the same principles to related screens
+when a shared defect is found. Use project-native visual baselines where available;
+do not automatically approve new screenshots. Check visual hierarchy, craftsmanship,
+consistency, interaction, access, responsiveness, and copy. Record observable
+findings with route/state/viewport, severity, evidence and expected behavior; return
+material defects to Builder for revision. Finish with current evidence tied to the
+changed build. Distinguish machine diagnostics from human/agent visual judgement.
+Avoid redundant browser runs: reuse current relevant evidence, batch shared checks,
+and defer full suites to the integrated checkpoint. Keep required acceptance distinct
+from provisional slice review. Do not invent results or require new product decisions
+for previously approved changes.
+"""
+LEAD_GUIDANCE = (
+    'For any user-visible UI change apply gaston-ui-ux (bundled design workflow); '
+    'discover existing tokens/components and approved visual decisions before delegation. '
+    'Plan relevant design, UI states, responsive and interaction criteria; check actual '
+    'rendering independently, including related shared-component consumers. Inspect the '
+    'screenshots, not merely a successful capture status. Record concrete UX findings in the ui_review field of review_work_slice or finalize_delegated_task, and '
+    'send material defects to Builder for revision; reuse valid evidence. Keep design '
+    'decisions in existing authorized project docs or record_ui_design, not the '
+    'original developer requirements. For substantial new design, establish the visual '
+    'direction first; small fixes preserve established styling. Missing optional skills '
+    'are not a blocker. '
+)
+BUILDER_GUIDANCE = (
+    'For user-visible work apply gaston-ui-ux and relevant installed native design skills. '
+    'Reuse approved design tokens and components; preserve visual direction and prior '
+    'decisions. Inspect rendered UI using available native browser/device tools, evaluate '
+    'hierarchy, alignment, responsiveness, states, accessibility and interactions, and fix '
+    'defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
+    'no claims based solely on build or unit tests. Never use the private Lead verifier. '
+)
+TARGETS = {'claude': '.claude/skills/gaston-ui-ux/SKILL.md',
+           'codex': '.agents/skills/gaston-ui-ux/SKILL.md'}
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe(root: Path, relative: str) -> Path:
+    p = root / relative
+    if not p.resolve().is_relative_to(root) or any(
+            x.is_symlink() for x in (p, *p.parents) if x != root and x.is_relative_to(root)):
+        raise ValueError('Linked or escaping managed path: ' + relative)
+    return p
+
+
+def _write(path: Path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix='.gaston-ui-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def _read(path):
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _providers(config):
+    pref = config.get('preferences', {})
+    mode = pref.get('provider_mode')
+    if mode == 'both':
+        return set(TARGETS)
+    if mode in TARGETS:
+        return {mode}
+    return {pref.get(k) for k in ('reviewer', 'builder')} & set(TARGETS)
+
+
+def axe_script(root, project=None):
+    """Reuse project dependency first; otherwise use Gaston's private package."""
+    root = Path(root).resolve()
+    candidates = []
+    if project is not None:
+        candidates.append(Path(project)/'node_modules/axe-core/axe.min.js')
+    candidates.append(root/'.gaston/local/ui-dependencies/node_modules/axe-core/axe.min.js')
+    for candidate in candidates:
+        if candidate.is_file() and candidate.resolve().is_relative_to(root):
+            return candidate.resolve()
+    return None
+
+
+def remove_owned_skills(root, *, output=print):
+    root=Path(root).resolve()
+    try:
+        state=_read(_safe(root,'.gaston/local/ui-tools.json'))
+    except (OSError,ValueError):
+        output('Preserved skills: optional ownership record unavailable')
+        return
+    owned=state.get('owned',{})
+    if not isinstance(owned,dict):
+        return
+    for relative in TARGETS.values():
+        try:
+            path=_safe(root,relative)
+            if path.is_file() and owned.get(relative)==_digest(path.read_bytes()):
+                path.unlink()
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+                output('Removed managed Gaston UI skill: '+relative)
+        except (OSError,ValueError):
+            output('Preserved unavailable or modified Gaston UI skill: '+relative)
+
+
+def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False, output=print):
+    """Never replace user-authored content; new optional downloads need consent."""
+    root = Path(root).resolve()
+    from project_layout import read_project_marker
+    read_project_marker(root)
+    state = _safe(root, '.gaston/local/ui-tools.json')
+    cfg = config if config is not None else _read(_safe(root, '.gaston/config.json'))
+    providers = _providers(cfg)
+    if not providers:
+        return {'status': 'not_configured', 'skills': {}, 'accessibility': 'not_checked'}
+    if web is None:
+        from workspace_checks import web_projects
+        web = web_projects(root)
+    if mobile is None:
+        mobile = bool(cfg.get('project', {}).get('flutter_root') is not None)
+    if not web and not mobile:
+        return {'status': 'not_applicable', 'skills': {}, 'accessibility': 'not_applicable'}
+    previous = _read(state)
+    owned = previous.get('owned', {})
+    if not isinstance(owned, dict):
+        owned = {}
+    owned = dict(owned)
+    data = SKILL.encode('utf-8')
+    expected = _digest(data)
+    statuses = {}
+    for provider in sorted(providers):
+        rel = TARGETS[provider]
+        try:
+            path = _safe(root, rel)
+            if path.exists():
+                current = _digest(path.read_bytes())
+                if current == expected:
+                    statuses[provider] = 'ready'
+                    # Do not adopt an identical, independently installed skill.
+                    continue
+                if owned.get(rel) != current:
+                    statuses[provider] = 'custom_preserved'
+                    continue
+            _write(path, data)
+            owned[rel] = expected
+            statuses[provider] = 'ready'
+        except (OSError, ValueError) as exc:
+            statuses[provider] = 'unavailable'
+            output(f'Gaston UI skill ({provider}): {exc}')
+    axe = 'not_applicable'
+    if web:
+        axe = 'available' if axe_script(root) or all(axe_script(root, root/p) for p in web) else 'missing_optional'
+        if axe != 'available' and install_dependencies and shutil.which('npm'):
+            try:
+                folder = _safe(root, '.gaston/local/ui-dependencies')
+                folder.mkdir(parents=True, exist_ok=True)
+                package = _safe(root, '.gaston/local/ui-dependencies/package.json')
+                if not package.exists():
+                    _write(package, b'{"name":"gaston-ui-dependencies","private":true}\n')
+                elif _read(package).get('name') != 'gaston-ui-dependencies':
+                    raise ValueError('Preserving existing dependency workspace')
+                # No application package changes, lifecycle scripts, or unpinned external installer.
+                result = subprocess.run(['npm','install','--save-exact','--ignore-scripts',
+                                         '--no-audit','--no-fund','axe-core@'+AXE_VERSION],
+                                        cwd=folder, timeout=180, check=False,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                axe = 'available' if result.returncode == 0 and axe_script(root) else 'install_failed'
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                axe = 'install_failed'
+    report = {'status': 'ready' if all(v == 'ready' for v in statuses.values()) else 'partial',
+              'skills': statuses, 'accessibility': axe, 'owned': owned,
+              'dependency_opt_in': bool(install_dependencies or previous.get('dependency_opt_in')),
+              'dependency_decided': bool(install_dependencies or previous.get('dependency_decided'))}
+    if report != previous:
+        _write(state, (json.dumps(report, indent=2, sort_keys=True)+'\n').encode())
+    if report != previous:
+        for provider, result in statuses.items():
+            output(f'Gaston UI skill ({provider}): {result}')
+        if web:
+            output('Gaston accessibility diagnostics: '+axe)
+    return report
+
+
+def reconcile(root, *, output=print, ask=None, retry_dependencies=False):
+    """First launch after an older updater and subsequent update repair."""
+    root = Path(root).resolve()
+    state = _read(_safe(root, '.gaston/local/ui-tools.json'))
+    approved = bool(state.get('dependency_opt_in'))
+    report = sync(root, install_dependencies=approved and (retry_dependencies or ask is not None), output=output)
+    if (ask is not None and report.get('accessibility') == 'missing_optional'
+            and not approved and not state.get('dependency_decided') and shutil.which('npm')):
+        if ask():
+            report = sync(root, install_dependencies=True, output=output)
+        else:
+            report['dependency_decided']=True
+            _write(_safe(root,'.gaston/local/ui-tools.json'),(json.dumps(report,indent=2,sort_keys=True)+'\n').encode())
+    return report
+
+
+
+def design_context(root, project, decisions=None):
+    """Persistent per-project working design decisions; never edit authoritative briefs."""
+    root=Path(root).resolve()
+    from project_layout import project_state
+    rel=Path(project)
+    if rel.is_absolute() or '..' in rel.parts or not (root/rel).is_dir() or not (root/rel).resolve().is_relative_to(root):
+        raise ValueError('Design context requires an existing workspace-relative project')
+    key=rel.as_posix()
+    local=project_state(root).relative_to(root).as_posix()
+    path=_safe(root,local+'/local/ui-design.json')
+    data=_read(path)
+    current=data.get(key,{})
+    if not isinstance(current,dict):
+        raise ValueError('Invalid existing design context')
+    if decisions is None:
+        return {'project':key,'decisions':current}
+    if not isinstance(decisions,dict) or not decisions or len(decisions)>40:
+        raise ValueError('Supply one to forty explicit design decisions keyed by stable identifiers')
+    for name,value in decisions.items():
+        if not isinstance(name,str) or not name.strip() or len(name)>80 or not isinstance(value,dict) or not all(
+                isinstance(value.get(k),str) and value[k].strip() and len(value[k])<=1500
+                for k in ('rule','source')):
+            raise ValueError('Each design decision requires a bounded rule and source')
+    # Merge only named entries. Source records identify owner-approved intent or established code.
+    updated={**current,**decisions}
+    if len(updated)>120:
+        raise ValueError('Consolidate existing design context instead of appending redundant decisions')
+    if updated!=current:
+        data[key]=updated
+        _write(path,(json.dumps(data,indent=2,sort_keys=True)+'\n').encode())
+    return {'project':key,'decisions':updated}
+
+
+def design_brief(root, scope):
+    """Include only overlapping design decisions, with bounded prompt cost."""
+    from project_layout import project_state
+    root=Path(root).resolve()
+    try:
+        data=_read(_safe(root,project_state(root).relative_to(root).as_posix()+'/local/ui-design.json'))
+    except (OSError,ValueError):
+        return ''
+    relevant={}
+    for key, decisions in data.items():
+        if not isinstance(decisions,dict):
+            continue
+        prefix=Path(key)
+        if any(isinstance(p,str) and (Path(p).is_relative_to(prefix) or prefix.is_relative_to(Path(p))) for p in scope):
+            relevant[key]=decisions
+    if not relevant:
+        return ''
+    raw=json.dumps(relevant,ensure_ascii=False,sort_keys=True)
+    if len(raw)>5000:
+        return '\nProject design context is available in the local ui-design.json record; read the relevant project entries before UI implementation.'
+    return '\nPROJECT DESIGN DECISIONS (working record; approved task requirements prevail):\n'+raw
+
+
+def review_is_current(root, record, revision):
+    if record.get('status') != 'reviewed' or record.get('revision_fingerprint') != revision:
+        return False
+    root=Path(root).resolve()
+    try:
+        surfaces=record.get('surfaces',[])
+        return bool(surfaces) and all(
+            bool(s['evidence_hashes']) and all(_digest(_safe(root,p).read_bytes())==h
+                for p,h in s['evidence_hashes'].items()) for s in surfaces)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def review_record(root, folder, review, revision):
+    """Validate a Lead's visual-review attestation; never infer quality from pixels.
+
+    Record is tied to the current task revision and existing local evidence bytes.
+    Missing evidence remains explicit; findings are not concealed by a numeric score.
+    """
+    if review is None:
+        return None
+    if not isinstance(review, dict) or not isinstance(revision, str) or not revision:
+        raise ValueError('UI review requires a current implementation revision')
+    root = Path(root).resolve()
+    surfaces = review.get('surfaces')
+    findings = review.get('findings')
+    if not isinstance(surfaces, list) or not surfaces or not isinstance(findings, list):
+        raise ValueError('UI review requires actual reviewed surfaces and an explicit findings list')
+    checked = []
+    for surface in surfaces:
+        if not isinstance(surface, dict) or not all(
+            isinstance(surface.get(k), str) and surface[k].strip()
+            for k in ('surface', 'state', 'viewport', 'observations')):
+            raise ValueError('Each surface requires state, viewport and factual observations')
+        evidence = surface.get('evidence', [])
+        if not isinstance(evidence, list):
+            raise ValueError('UI evidence must be a list of workspace-relative paths')
+        hashes = {}
+        for relative in evidence:
+            if not isinstance(relative, str) or Path(relative).is_absolute() or '..' in Path(relative).parts:
+                raise ValueError('UI evidence must be workspace-relative')
+            path = _safe(root, relative)
+            if not path.is_file() or path.stat().st_size == 0 or path.stat().st_size > 100*1024*1024:
+                raise ValueError('UI evidence is missing, empty, or too large: '+relative)
+            hashes[relative] = _digest(path.read_bytes())
+        if not hashes and not str(surface.get('evidence_gap','')).strip():
+            raise ValueError('Record actual evidence or a concrete evidence gap per surface')
+        checked.append({**surface, 'evidence_hashes': hashes})
+    for finding in findings:
+        if not isinstance(finding,dict) or finding.get('severity') not in ('material','minor') or not all(
+                isinstance(finding.get(k),str) and finding[k].strip() for k in ('surface','observed','expected')):
+            raise ValueError('UI findings require severity, surface, observed defect, expected behavior')
+    import time
+    record = {'revision_fingerprint': revision, 'reviewed_at': time.time(),
+              'surfaces': checked, 'findings': findings,
+              'status': 'changes_required' if any(f['severity']=='material' for f in findings)
+                        else 'evidence_gaps' if any(not s['evidence_hashes'] or s.get('evidence_gap') for s in checked) else 'reviewed',
+              'note': 'Lead attestation, not an automated quality score or formal E2E pass'}
+    _write(Path(folder)/'ui-review.json', (json.dumps(record,indent=2)+'\n').encode())
+    return record
+
+
+if __name__ == '__main__':
+    import sys
+    reconcile(Path(sys.argv[1]))

@@ -55,6 +55,9 @@ After a checkpoint or task is finalized and accepted, automatically remove only 
 - Flutter: distinct presentation/state/data responsibilities consistent with current app, semantic keys for E2E tests, loading/error/empty states where necessary.
 - Prefer comments about business *why*, concurrency/transaction invariants, and non-obvious tradeoffs. Good names and tests should explain basic mechanics.
 
+- **Human-verifiable engineering:** keep names, control flow, module responsibilities, contracts and tests understandable to a maintainer. Avoid unnecessary indirection, compressed clever code and duplicate business rules; justify abstractions without arbitrary size targets or unrelated refactors. Test observable behavior with meaningful assertions. Prefer natural, concise product copy and ordinary keyboard punctuation where appropriate; preserve locale conventions, approved literal copy, Unicode data and syntax.
+- **Lead owns system quality; Builder owns implementation:** Lead sets proportionate architecture and acceptance direction, independently inspects actual source, tests and product evidence, and sends concrete material findings back to Builder even when tests pass. Builder self-reviews and corrects implementation defects before handoff. Do not gate subjective preferences or alter existing takeover and scope rules.
+
 ## Verification
 - Test the invariant and realistic happy/failure paths. No tests that merely mirror implementation internals.
 - Engineering Lead selects a risk-based verification scope before delegation, including **related sections** (API ↔ clients, shared auth, DB ↔ services, contracts) whenever a change can affect them. Reuse meaningful existing tests; do not rerun the entire suite blindly or skip critical regressions.

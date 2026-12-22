@@ -76,6 +76,36 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(result['process_cleanup'],'complete')
         self.assertEqual({row['width'] for row in result['screenshots']},{390,1440})
 
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_layout_diagnostics_find_seeded_overflow_and_small_controls(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        (site/'index.html').write_text('<!doctype html><meta charset="utf-8"><div style="width:700px">Wide fixture</div><button style="width:12px;height:12px;padding:0">x</button>',encoding='utf8')
+        result=visual_web.run(self.root,'plain',widths=[390,1440],full_page=True)
+        self.assertEqual(result['status'],'pass',result)
+        narrow,wide=result['screenshots']
+        self.assertGreater(narrow['diagnostics']['horizontalOverflow'],0)
+        self.assertEqual(wide['diagnostics']['horizontalOverflow'],0)
+        self.assertGreater(narrow['diagnostics']['smallControlCount'],0)
+        self.assertEqual(narrow['diagnostics']['visibleControlCount'],1)
+        self.assertEqual(narrow['accessibility']['status'],'not_available')
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_axe_diagnostics_find_unlabelled_button(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        axe=self.root/'.gaston/local/ui-dependencies/node_modules/axe-core/axe.min.js'
+        axe.parent.mkdir(parents=True)
+        shutil.copyfile(modules/'axe-core/axe.min.js',axe)
+        (site/'index.html').write_text('<!doctype html><html lang="en"><head><title>Fixture</title></head><body><button style="width:40px;height:40px"></button></body></html>',encoding='utf8')
+        result=visual_web.run(self.root,'plain',widths=[390])
+        self.assertEqual(result['status'],'pass',result)
+        scan=result['screenshots'][0]['accessibility']
+        self.assertEqual(scan['status'],'completed',scan)
+        self.assertIn('button-name',{v['id'] for v in scan['violations']})
+
     def test_external_navigation_rejected(self):
         result=visual_web.run(self.root,'admin',routes=['//example.com'])
         self.assertEqual(result['status'],'blocked')
