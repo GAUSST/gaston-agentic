@@ -2,11 +2,13 @@
 
 This is a **plan and engineering contract**, not proof that any particular app has passed. Gaston Agentic's shipped toolkit does **not** include your Java project, database, APIs, test fixtures, credentials or running services. The Lead/Builder must inspect the real project and implement only justified checks.
 
+For a technology-independent overview and framework-specific managed/native boundaries, see [Technology compatibility](VERIFICATION.md#technology-and-product-compatibility). Java-specific managed commands below do not apply automatically to non-Java applications.
+
 ## What can run today
 
 `./dev init` detects a Java backend by Maven/Gradle files, then configures `backend_verify` for a Maven `verify` or Gradle `test` run. These commands execute in the project, when its build tools are installed. They say nothing about PostgreSQL integration coverage unless the app build itself includes those tests.
 
-`./dev init` can, with independent approvals, register Playwright MCP for the Engineering Lead and prepare an isolated Playwright Test harness. The test harness is created under `.agentic/local/playwright-tests/` (local/ignored). **No fabricated tests** are created. Once real `.spec.js/.spec.ts` tests exist, `web_e2e` is automatically included in the verification steps. The Builder and Engineering Lead run meaningful tests through the normal development/review workflow; no developer test command is needed. Set `PLAYWRIGHT_BASE_URL` for a local or sandbox app.
+`./dev init` can, with independent approvals, register Playwright MCP for the Engineering Lead and prepare an isolated Playwright Test harness. The test harness is created under `.gaston/local/playwright-tests/` (local/ignored). **No fabricated tests** are created. Once real `.spec.js/.spec.ts` tests exist, `web_e2e` is automatically included in the verification steps. The Builder and Engineering Lead run meaningful tests through the normal development/review workflow; no developer test command is needed. Set `PLAYWRIGHT_BASE_URL` for a local or sandbox app.
 
 Maestro remains responsible for **native mobile** E2E. Playwright tests may cover browser-based UI or sandbox API flows, not native Flutter screens.
 
@@ -14,7 +16,7 @@ Maestro remains responsible for **native mobile** E2E. Playwright tests may cove
 
 | Area | Concrete test/evidence | Implementation prerequisite |
 | --- | --- | --- |
-| Service/domain | Business invariant + failure-path unit tests | Java project + real requirements |
+| Service/domain | Business invariant + failure-path unit tests | Actual project + real requirements |
 | API contract | Authn/authz, status/error and request/response compatibility | Running sandbox API or controller integration tests |
 | PostgreSQL | Disposable Postgres test; constraints, migrations, rollback strategy | Testcontainers or authorized local DB |
 | Concurrency | Simultaneous requests cannot double-post or violate uniqueness | Real DB + deterministic fixture |
@@ -25,7 +27,7 @@ Maestro remains responsible for **native mobile** E2E. Playwright tests may cove
 
 ## Enabling project-specific gates
 
-Only add a gate to `.agentic/config.json` once a **real executable** test command exists. Example for an *existing* Java integration test profile:
+Only add a gate to `.gaston/config.json` once a **real executable** test command exists. Example for an *existing* Java integration test profile:
 
 ```json
 {
@@ -63,11 +65,11 @@ For Java projects, `mvn verify` or `gradle check` is a baseline, **not** proof o
 
 The **Engineering Lead** now plans verification before delegation. For each task it selects only meaningful checks based on the requested behavior, changed files, and likely knock-on effects. It runs a configured check only when relevant, **but follows dependencies beyond the edited module when necessary**: a controller or shared contract change can also run Flutter/widget and browser contract tests; a migration also prompts API checks when present; security/auth changes prompt permission and client checks. A financial operation can require backend + API + PostgreSQL + security evidence even if only one class changed.
 
-This avoids blanket reruns without mistaking a passing unit suite for proof that a multi-component workflow works. Existing configured checks remain the source of executable commands; duplicate commands in the same directory execute once per verification pass and the second gate is labeled as **shared evidence, not an independent test**. Important regression suites are retained and rerun when they can detect a relevant consequence. Unconfigured *required* checks become **blocked**, and the Lead authors or configures real tests/gates. The selection and rationale are stored in `.agentic/runs/<task-id>/verification_plan.json` and the final report.
+This avoids blanket reruns without mistaking a passing unit suite for proof that a multi-component workflow works. Existing configured checks remain the source of executable commands; duplicate commands in the same directory execute once per verification pass and the second gate is labeled as **shared evidence, not an independent test**. Important regression suites are retained and rerun when they can detect a relevant consequence. Unconfigured *required* checks become **blocked**, and the Lead authors or configures real tests/gates. The selection and rationale are stored in `.gaston/runs/<task-id>/verification_plan.json` and the final report.
 
 ### Focused curl API checks
 
-The Lead should prefer existing HTTP integration tests, but may write `.agentic/local/api-checks.json` when real local black-box endpoint verification is needed. Gaston automatically discovers this file as `api_integration`; there is no extra setup menu or command. Example (replace the paths and response assertions with **real project contracts**):
+The Lead should prefer existing HTTP integration tests, but may write `.gaston/local/api-checks.json` when real local black-box endpoint verification is needed. Gaston automatically discovers this file as `api_integration`; there is no extra setup menu or command. Example (replace the paths and response assertions with **real project contracts**):
 
 ```json
 {
@@ -82,7 +84,7 @@ To run, a real disposable/local API must be running and the Lead must set `AGENT
 
 A successful `curl` HTTP response **does not** independently prove database atomicity, idempotency, accounting invariants or performance. Those require actual appropriate project integration/concurrency tests, and the reviewer must inspect coverage and the persisted effects.
 
-**Java backend verification:** The Lead can invoke `gaston_verify.run_backend_tests` for a named Maven/Gradle project and optional test class. It uses `.agentic/local/backend-dependencies` instead of the developer’s `~/.m2`, records real exit codes and output, and reports dependency resolution issues as BLOCKED. Maven/Gradle plugins execute the trusted project’s build code; no arbitrary command or `pom.xml` modification is permitted through the verifier.  Gaston detects the project Java release, discovers installed JDKs, selects a compatible JAVA_HOME for the test process only, and can retry once if an inherited compiler release is revealed by Maven. Missing compatible JDKs are reported as BLOCKED; Gaston never installs a JDK or changes pom.xml without approval. A successful browser/API smoke test does not prove Maven tests ran.
+**Java backend verification:** The Lead can invoke `gaston_verify.run_backend_tests` for a named Maven/Gradle project and optional test class. It uses `.gaston/local/backend-dependencies` instead of the developer’s `~/.m2`, records real exit codes and output, and reports dependency resolution issues as BLOCKED. Maven/Gradle plugins execute the trusted project’s build code; no arbitrary command or `pom.xml` modification is permitted through the verifier.  Gaston detects the project Java release, discovers installed JDKs, selects a compatible JAVA_HOME for the test process only, and can retry once if an inherited compiler release is revealed by Maven. Missing compatible JDKs are reported as BLOCKED; Gaston never installs a JDK or changes pom.xml without approval. A successful browser/API smoke test does not prove Maven tests ran.
 
 ## Managed actual application HTTP checks
 
@@ -107,7 +109,7 @@ The main class must exist under `src/test/java`. The JSON cases use `path`, `met
 
 Managed API and browser launches share a default 240-second HTTP readiness budget, separate from the browser suite timeout. Readiness evidence records elapsed startup, last HTTP status, launcher exit and probe timeout counts before cleanup. A failed readiness or cleanup remains blocked.
 
-The runner selects an installed compatible JDK, runs Maven `test-compile spring-boot:test-run` with the reviewed test main and profile, waits for curl readiness, executes the actual curl suite and optional driver, then terminates its own application process group. The launched Java test fixture is responsible for application fixture cleanup. Inherited application secret environment variables are excluded. Offline workers cannot access the host Docker socket. Approved online launchers may use local Testcontainers, but online approval is not a workaround for offline database tests. This is a trusted-workspace test runner, not a security sandbox against project code or Maven plugins. Failed launch diagnostics are retained privately under `.agentic/local/managed-backend-failures`, not printed to the MCP response; they must contain synthetic fixtures only. The Lead inspects failures and corrects the fixture or directs scoped application corrections as appropriate. A missing fixture, unavailable runtime, readiness failure, scenario failure, or unconfirmed cleanup does not pass. The declarative suite must include JSON assertions and use actual endpoints; readiness or a toy response alone does not establish business coverage.
+The runner selects an installed compatible JDK, runs Maven `test-compile spring-boot:test-run` with the reviewed test main and profile, waits for curl readiness, executes the actual curl suite and optional driver, then terminates its own application process group. The launched Java test fixture is responsible for application fixture cleanup. Inherited application secret environment variables are excluded. Offline workers cannot access the host Docker socket. Approved online launchers may use local Testcontainers, but online approval is not a workaround for offline database tests. This is a trusted-workspace test runner, not a security sandbox against project code or Maven plugins. Failed launch diagnostics are retained privately under `.gaston/local/managed-backend-failures`, not printed to the MCP response; they must contain synthetic fixtures only. The Lead inspects failures and corrects the fixture or directs scoped application corrections as appropriate. A missing fixture, unavailable runtime, readiness failure, scenario failure, or unconfirmed cleanup does not pass. The declarative suite must include JSON assertions and use actual endpoints; readiness or a toy response alone does not establish business coverage.
 
 `task_acceptance_report` distinguishes planned gates from executed current-revision passes. Finalization refuses missing checks or documentation review. For complex checkpoints the Lead must demonstrate the actual business workflow, not just HTTP reachability. After upgrading, earlier test records remain historical; reopen security-sensitive checkpoints for the new checks if acceptance was incomplete. Do not retroactively fabricate evidence.
 
@@ -184,7 +186,7 @@ A Docker availability check only identifies a possible prerequisite. During inte
 
 ## Compact acceptance and evidence reuse
 
-`run_task_acceptance_check` returns compact backend summaries, not raw Maven console output. Full backend output is kept in ignored, access-restricted `.agentic/local/backend-logs/` files. `acceptance_evidence_detail(task_id, check_id, include_logs=true)` returns a bounded diagnostic excerpt on explicit request. A failed check never becomes a pass by hiding its logs.
+`run_task_acceptance_check` returns compact backend summaries, not raw Maven console output. Full backend output is kept in ignored, access-restricted `.gaston/local/backend-logs/` files. `acceptance_evidence_detail(task_id, check_id, include_logs=true)` returns a bounded diagnostic excerpt on explicit request. A failed check never becomes a pass by hiding its logs.
 
 Changed existing JUnit test classes can supply an exact selector for planned slice checks, with a conservative maximum of eight classes. No test-class guess is inferred from production code. Checks remain full when the selector cannot be established. Evidence is shared across tasks only for real passing backend runs with an identical committed/uncommitted workspace, project, test selector, and available toolchain/environment signature within 30 minutes; source task/check provenance is retained. Missing Git, environment or executed-test proof disables cross-task caching. Full integrated checkpoint backend checks and managed live HTTP checks are always fresh, even if earlier slices passed. Tool-result size and elapsed time telemetry is recorded without storing prompt arguments or source text.
 
