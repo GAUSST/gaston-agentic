@@ -139,7 +139,11 @@ def reconcile(root, *, output=print):
 
 
 def remove_owned_skills(root, *, output=print):
-    from ui_quality import _safe, _read, _digest
+    # The installed CLI calls uninstall before adding the engine to sys.path.
+    if __package__:
+        from .ui_quality import _safe, _read, _digest
+    else:
+        from ui_quality import _safe, _read, _digest
     root = Path(root).resolve()
     try:
         owned = _read(_safe(root, '.gaston/local/performance-tools.json')).get('owned', {})

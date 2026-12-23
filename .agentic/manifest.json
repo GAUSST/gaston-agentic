@@ -114,7 +114,7 @@
     ".agentic/test_central_dispatch.py": "5a311d8c03775fb30eedffbc4745ec69b91ebeb4c963f5b1afac436596068963",
     ".agentic/test_central_init.py": "4633d94fdd84c2f49779f33955a8791d4434bf2c47f3cb25cb694008d45c61a0",
     ".agentic/central_uninstall.py": "1f14bf51e332a2169a6cbc56a812ed0ff99f9715a235e60ec603b20de69d1def",
-    ".agentic/test_central_uninstall.py": "f3d6cbdd6f98afa2eba3f43321b4a75cd381a912b00b1a81f5e9b1fcb40754fb",
+    ".agentic/test_central_uninstall.py": "96d1591c542ae6461f95caab01c6d2411f9fc3f00def65f836eb596b46e20bb5",
     ".agentic/central_update.py": "23d629de34cc574f24c5e74fe8f0066cd4db4cbb1b5ec1d4449daa295cf6e119",
     ".agentic/test_central_runtime_acceptance.py": "2e2f4065be2dbd67fcb1d9a8401154b699a7309dd05a6f55f2725bedbe01028d",
     ".agentic/test_central_update.py": "62e247be466cd7926755c3b78324a040358a76214f5ff1593900b5a5a9fb7eb2",
@@ -155,7 +155,7 @@
     ".agentic/workspace_snapshot.py": "129a67b471b8d028ebee78dd5e36a1a913a4db3aa750f718e971498163fa9a54",
     ".agentic/ui_quality.py": "2dce7143667e2c4d01d74a04cf35e64e53002cdf1d99f10d555ca0c57eccb2a5",
     ".agentic/test_ui_quality.py": "e2ccc7f3dbd7b9fc8e332a1bb26316bb06644bcfdcdabe2d2af6d6a4d9086f91",
-    ".agentic/performance_engineering.py": "a8c787cd5020117848fddf007089f248ace971111e035476db7209a022d6662b",
+    ".agentic/performance_engineering.py": "f3ebab0eeafa5b178c0cc97133f74ced7d4f59b66d45f10db75f43d14673e89c",
     ".agentic/test_performance_engineering.py": "4c5a97c8550ac52073e3b567ce44e06b1a0c07e92f62d0a79058363cf469325d"
   },
   "build": "2.7.0"
