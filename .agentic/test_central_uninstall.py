@@ -1,6 +1,7 @@
 """Uninstall choices for source-free projects, across native platforms."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -52,6 +53,32 @@ class CentralUninstallTests(unittest.TestCase):
         self.assertEqual(self.app.read_text(),'class Main {}\n')
         self.assertEqual(self.dev('','init').returncode,0)
         self.assertEqual(self.memory.read_text(),'Product decision retained\n')
+
+    def test_installed_uninstall_removes_only_owned_performance_skill(self):
+        # The installed CLI must work without the flat source engine on PYTHONPATH.
+        import gaston_engine
+        from gaston_engine.performance_engineering import TARGETS, SKILL
+        owned = self.root / TARGETS['claude']
+        custom = self.root / TARGETS['codex']
+        for path, content in ((owned, SKILL), (custom, 'developer custom skill')):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(content.encode('utf-8'))
+        receipt = self.root / '.gaston/local/performance-tools.json'
+        receipt.parent.mkdir(parents=True)
+        digest = hashlib.sha256(SKILL.encode('utf-8')).hexdigest()
+        receipt.write_text(json.dumps({'owned': {rel: digest for rel in TARGETS.values()}}))
+        original = self.env.get('PYTHONPATH')
+        self.env['PYTHONPATH'] = str(Path(gaston_engine.__file__).resolve().parent.parent)
+        try:
+            result = self.dev('keep\nUNINSTALL\n', 'uninstall')
+        finally:
+            if original is None:
+                self.env.pop('PYTHONPATH', None)
+            else:
+                self.env['PYTHONPATH'] = original
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(owned.exists())
+        self.assertEqual(custom.read_text(), 'developer custom skill')
 
     def test_explicit_erase_requires_two_approvals(self):
         result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n','uninstall')
