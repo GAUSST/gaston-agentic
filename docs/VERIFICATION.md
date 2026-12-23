@@ -92,20 +92,20 @@ Expo projects with explicit web markers can be both mobile and web candidates.
 | Java / Maven / Gradle | Build manifests | Dedicated Java backend runner | Actual application dependency/fixture setup; managed HTTP launcher currently Maven Spring Boot. |
 | Flutter | Flutter pubspec | Flutter analysis and tests, supported Android debug APK + Maestro | iOS, custom flavors, Patrol and other device contracts need their real project tooling. |
 | Browser UI | Web manifests, Playwright config, static HTML | Playwright real application tests and visual inspection | Existing test specs, startup command and representative local data. |
-| React Native / Expo | Native package dependencies | Generic native test execution; no dedicated managed device acceptance | Jest/other unit tests, Expo/RN Android/iOS builds, Detox/Maestro/device checks as appropriate. |
-| Node.js backend | Recognized server dependency markers | Generic native test execution | Existing npm/pnpm/yarn test commands with JUnit reporting, isolated API launch and data. |
-| Django / FastAPI / Flask / Python | Local Python manifests and framework markers | Generic native test execution | Python environment, actual pytest (or other JUnit-capable suite), app startup, isolated test database. |
-| PHP / Laravel / Symfony | Composer/entrypoint markers | Generic native test execution | PHP/Composer environment, PHPunit/Pest JUnit output, app-specific API fixtures. |
+| React Native / Expo | Native package dependencies | Native unit gates + declared Android APK and Maestro device acceptance | Jest/other unit tests, Expo/RN Android/iOS builds, Detox/Maestro/device checks as appropriate. |
+| Node.js backend | Recognized server dependency markers | Managed native unit and integration gates | Existing npm/pnpm/yarn test commands with JUnit reporting, isolated API launch and data. |
+| Django / FastAPI / Flask / Python | Local Python manifests and framework markers | Managed native unit and integration gates | Python environment, actual pytest (or other JUnit-capable suite), app startup, isolated test database. |
+| PHP / Laravel / Symfony | Composer/entrypoint markers | Managed native unit and integration gates | PHP/Composer environment, PHPunit/Pest JUnit output, app-specific API fixtures. |
 | Other stacks | Native agents inspect actual source | Generic native test execution where JUnit XML is available | SDK, commands, reporting and application-specific acceptance. |
 
 The existing generic `run_native_project_tests` MCP operation can execute a
 trusted native command using an explicit argv list and fresh JUnit XML results.
 It validates real test cases and detects missing, stale or failing reports.
-It is not a universal build system, package installer, API launcher or
-device-test adapter. Native checks may be attached to supported backend
-acceptance contexts; not every framework has automatic task-gate selection
-or device/API acceptance integration. Missing managed coverage must remain
-visible. For example, project-owned commands may include:
+For recognized native stacks, Gaston selects separate unit and integration
+gates using the project-owned contract below. They do not substitute for
+browser or device tests. The tests must exercise actual application behavior;
+the Lead independently reviews the assertions and test isolation. Missing
+contracts or missing reports block acceptance. For example, project-owned commands may include:
 
 - Python: `python -m pytest --junitxml=reports/tests.xml`.
 - PHP: `vendor/bin/phpunit --log-junit reports/tests.xml` (use the actual native
@@ -123,10 +123,9 @@ meaningful tests, implement those tests as part of the authorized work.
 ### Databases and infrastructure
 
 PostgreSQL and MySQL have database-specific tooling; they are not tied
-conceptually to a Java service. The interactive automatic database setup is
-currently linked to detected Java backend roots. Other application stacks
-can use their existing test database and native integration tooling rather
-than needing a Java project. SQLite, MongoDB, Redis and other storage systems
+conceptually to a Java service. Interactive database setup is offered for detected Java and native server
+projects; select PostgreSQL, MySQL or none. Native integration commands must
+create/use isolated test data and manage the application's own startup. SQLite, MongoDB, Redis and other storage systems
 require project-specific configuration and verification; they are not relabeled
 as PostgreSQL or MySQL.
 
@@ -145,3 +144,90 @@ language-server availability, actual Android/iOS devices, or all framework
 versions. Make framework-specific claims only after running the corresponding
 application and real tests. Gaston reports absent dependencies, untested
 journeys and missing acceptance adapters as limitations, not successful checks.
+
+### Native project acceptance contracts
+
+Create `gaston-native-tests.json` at each affected React Native/Expo, Node.js,
+Python or PHP project root. Example for a Node application with existing scripts:
+
+```json
+{"version":1,"checks":{
+  "native_unit":{"argv":["npm","run","test:unit"],"reports":["reports/unit.xml"],"timeout_seconds":120},
+  "native_integration":{"argv":["npm","run","test:integration"],"reports":["reports/integration.xml"],"timeout_seconds":300}
+}}
+```
+
+Use real local scripts and report paths. Do not create empty or synthetic
+passing JUnit reports. Integration tests must cover relevant HTTP, database,
+authorization and failure behavior; use a distinct suite and report. Native
+unit checks are selected for affected projects; server checkpoints require
+integration coverage. Python applications can use a project-owned virtualenv,
+and PHP can use the project's PHPUnit/Pest runner. The Lead uses the suggested
+`run_native_project_tests` with the exact contract and task ID. Tests run
+offline and must have fresh reports with at least one passing case. The
+project owns framework-specific service startup and cleanup.
+
+Android React Native/Expo device acceptance additionally requires
+`gaston-android-e2e.json`, e.g.:
+
+```json
+{"version":1,"build_argv":["npm","run","android:test:apk"],"apk":"android/app/build/outputs/apk/release/app-release.apk"}
+```
+
+The script must produce a fresh self-contained APK using cached dependencies
+(no Metro or network dependency), matching the actual Maestro flow app ID.
+Use the actual local Android SDK, AVD and flows. Device acceptance is separate
+from Jest. iOS and custom device runners need their project-native verification.
+
+`dev init` inspects project manifests and offers missing applicable tooling and
+lockfile-native dependency installation. It displays install commands and
+requires interactive consent before running project package scripts. It does
+not select new frameworks, rewrite lockfiles or start an emulator. Existing
+dependency directories indicate presence, not passing tests. Re-run init after
+creating a project if its stack was not present initially.
+
+### End-to-end product qualification (live AI provider trials)
+
+Automated regression fixtures verify Gaston's routing and evidence contracts,
+not the quality of products generated by Claude or Codex. Run the following
+prompts individually in fresh disposable workspaces with `dev init` and
+`dev`. Keep provider/model/effort, tool version, actual Builder attempts,
+Lead review, token usage where available, tests and artifact evidence. Do not
+use production services or data. Do not mark a trial passed until its real
+acceptance checks and review pass.
+
+1. **React Native:** Build a TypeScript expense tracker with list, add/edit,
+   category filter, totals, persistent local data, input validation, empty
+   states and accessible controls. Add real component tests and a local
+   Android Maestro flow that creates and edits an expense, restarts the app
+   and verifies persistence. Show the fresh APK/device evidence. No backend.
+2. **Node.js:** Build an Express TypeScript task API with PostgreSQL, migrations,
+   authentication, per-user permissions, validation, pagination and errors.
+   Test CRUD, forbidden access, invalid payloads, persistence and concurrent
+   updates against isolated local data. Produce separate unit and HTTP
+   integration JUnit reports. No frontend.
+3. **Python:** Build a Django inventory API with MySQL, migrations, authentication,
+   role restrictions, search, pagination and stock adjustment transactions.
+   Verify model rules, real HTTP endpoints, rollback, forbidden actions,
+   boundary cases and database persistence with separate JUnit reports.
+4. **PHP:** Build a Laravel appointment API with PostgreSQL, migrations, role
+   permissions, validation, duplicate booking prevention and cancellation.
+   Use real PHPUnit/Pest unit and HTTP/database integration tests, including
+   authorization and concurrency failure paths.
+5. **Application UI/UX:** Build a desktop/mobile service-operations dashboard
+   using React/TypeScript with searchable paginated records, filters, charts,
+   detail drawer, create/edit forms, validation, loading/empty/error/disabled
+   states and keyboard navigation. Use an original visual system, no default
+   kit look or filler. Builder performs visual self-review; Lead independently
+   checks actual browser screenshots, focus, interaction, contrast, alignment,
+   overflow and layout at 390, 768, 1080 and 1440 px. Record findings and repair
+   before acceptance. Include real Playwright workflows and accessibility evidence.
+6. **Premium website:** Build an original responsive hospitality landing site
+   with editorial art direction, meaningful imagery, polished typographic
+   hierarchy, a restrained scroll animation sequence and an optimized local
+   video with poster/fallback (no autoplay audio). Provide reduced-motion and
+   keyboard alternatives, accessible mobile navigation, substantive content,
+   semantic HTML, page metadata, canonical URL configuration, robots and sitemap.
+   Verify responsive screenshots, actual scroll behavior, no layout overflow,
+   video size/format and fallback, reduced motion, links, SEO basics and
+   browser diagnostics. No Figma, external paid services or deployment.

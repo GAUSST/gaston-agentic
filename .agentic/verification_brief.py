@@ -77,10 +77,50 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     # Every affected Java project has its own backend gate. Changes to main
     # application behavior, migrations, build/runtime config and auth require
     # application HTTP checks, not a MockMvc or a generic smoke fixture.
+    import native_stack
+    native_rows=native_stack.components(root)
+    native_roots={r['path'] for r in native_rows}
+    all_component_roots=native_roots | {rel for group in projects.values() for rel in group}
+    def owns_native(path, rel):
+        return in_project(path,rel) and not any(other!=rel and in_project(other,rel) and in_project(path,other) for other in all_component_roots)
+    native_affected=[r for r in native_rows if any(owns_native(p,r['path']) and not verification_planner._documentation_only(p) for p in material_paths)]
+    if not paths:
+        native_affected=[r for r in native_rows if (explicit & {'backend','api','database','security'} and set(r['technologies']) & native_stack.BACKENDS)
+                         or ('mobile' in explicit and set(r['technologies']) & native_stack.MOBILE)]
+    native_backend=any(set(r['technologies']) & native_stack.BACKENDS for r in native_affected)
+    native_mobile=any(set(r['technologies']) & native_stack.MOBILE for r in native_affected)
+    native_api=False
+    for idx,row in enumerate(native_affected):
+        rel=row['path']; labels=set(row['technologies']); contracts=native_stack.gates(root,rel)
+        suffix='' if idx==0 else '__'+str(idx)
+        if labels & native_stack.BACKENDS:areas.add('backend')
+        if labels & native_stack.MOBILE:areas.add('mobile')
+        # Unit and integration are independent: never let a unit pass prove API behavior.
+        wanted=['native_unit']
+        local_areas,_=verification_planner.infer_path_areas([local_path(p,rel) for p in material_paths if owns_native(p,rel)])
+        if labels & native_stack.BACKENDS and ('native_integration' in contracts or (local_areas|explicit)&{'api','database','security'} or (labels & (native_stack.BACKENDS-{'Python'}) and task.get('checkpoint_acceptance'))):
+            wanted.append('native_integration');native_api=True;areas.add('api')
+        for kind in wanted:
+            name=kind+suffix
+            if kind not in contracts:
+                missing.add(name+':'+rel+' (gaston-native-tests.json)')
+                continue
+            contract=contracts[kind]
+            checks.append({'name':name,'cwd':rel,'command':contract['argv'],'native_contract':contract})
+        if labels & native_stack.MOBILE and (task.get('require_device_e2e') or 'mobile_e2e' in explicit_checks):
+            # Separate actual device acceptance, not the JS unit suite.
+            device_name='mobile_e2e'+('__native'+str(idx))
+            try:
+                from mobile_acceptance import android_contract
+                android_contract(root/rel)
+            except (OSError,ValueError,TypeError):
+                missing.add(device_name+':'+rel)
+            else:
+                add(device_name,rel,['managed_android','maestro'])
     java=projects.get('java',[])
     for i,rel in enumerate(java):
         local=[local_path(p,rel) for p in material_paths if in_project(p,rel)]
-        relevant=bool(local) or (len(java)==1 and bool(explicit&{'backend','api','database','security'}))
+        relevant=bool(local) or (len(java)==1 and not native_backend and bool(explicit&{'backend','api','database','security'}))
         if not relevant:continue
         suffix='' if i==0 else f'__{i}'
         name='backend_verify'+suffix
@@ -106,12 +146,13 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
             except (OSError,ValueError,AttributeError,TypeError):missing.add(gate)
     slice_only=bool(task.get('work_plan_id') and not task.get('checkpoint_acceptance'))
     web_roots=projects.get('web',[])
-    all_roots=set(rel for group in projects.values() for rel in group)
+    all_roots=all_component_roots
     def owns(path,rel):
         return in_project(path,rel) and not any(other!=rel and in_project(other,rel) and in_project(path,other) for other in all_roots)
     affected_web={rel for rel in web_roots if any(owns(p,rel) for p in material_paths)}
     affected_java=any(any(owns(p,rel) for p in material_paths) for rel in java)
     direct_web=affected_web or (set(web_roots) if 'web' in explicit and not paths else set())
+    if native_mobile and not direct_web and 'web' not in explicit:areas.discard('web')
     browser_required=set(explicit_checks)
     # Real client changes demand actual client checks. Backend changes alone
     # do not demand nonexistent mobile/web projects. Existing connected tests
@@ -157,14 +198,18 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
             if not any(c['name']==name for c in checks):missing.add(name)
     names={c['name'] for c in checks}
     for gate in explicit_checks:
-        if gate not in names:missing.add(gate)
+        if gate not in names and not (gate=='mobile_e2e' and any(n.startswith('mobile_e2e__native') for n in names)):missing.add(gate)
     # Separate unconfigured specialist coverage from the enforceable gates.
     # DB/security requirements are exercised by actual task-specific JUnit and
     # live HTTP scenarios; do not claim a separate audit/benchmark ran.
     for gate in selected['missing']:
         if gate in ('postgres_integration','security_checks','performance_benchmark') and gate not in explicit_checks:
             advisory.add(gate)
-        elif gate=='api_integration' and managed:continue
+        elif gate=='api_integration' and (managed or native_api):continue
+        elif gate=='backend_verify' and native_backend and not affected_java:continue
+        elif gate=='flutter_tests' and native_mobile and not any(any(owns(p,r) for p in material_paths) for r in projects.get('flutter',[])):continue
+        elif gate=='mobile_e2e' and any(n.startswith('mobile_e2e__native') for n in names):continue
+        elif gate=='web_e2e' and native_mobile and not direct_web and 'web' not in explicit:continue
         elif gate=='web_e2e' and direct_web and slice_only and gate not in explicit_checks:continue
         elif gate=='web_e2e' and direct_web and gate not in explicit_checks:continue # exact project coverage checked above
         elif gate in ('backend_verify','web_e2e','flutter_tests') and any(c['name'].startswith(gate) for c in checks):continue
