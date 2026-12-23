@@ -131,6 +131,9 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
           (', '.join(discovered['java']) if discovered['java'] else tr(lang, 'none', 'aucun')))
     print(tr(lang, '  Detected Flutter projects: ', '  Projets Flutter détectés : ') +
           (', '.join(discovered['flutter']) if discovered['flutter'] else tr(lang, 'none', 'aucun')))
+    from stack_inventory import discover as discover_inventory
+    for entry in discover_inventory(root):
+        print('  '+entry['path']+' : '+', '.join(entry['technologies']))
     def provider_status(agent):
         if not ok_bin(agent):
             return tr(lang, 'missing', 'absent')
@@ -162,8 +165,8 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
     items = [
         ('Detect projects and Git repositories',
          'Détecter les projets et les dépôts Git'),
-        ('Check development tools, mobile testing and Playwright',
-         'Vérifier les outils, les tests mobiles et Playwright'),
+        ('Check Serena and relevant development/testing tools',
+         'Vérifier Serena et les outils de développement et de test pertinents'),
         ('Choose AI assistants, sign in and prepare managed sessions',
          'Choisir les assistants IA, se connecter et préparer les sessions gérées'),
         ('Report current project test readiness (new repos are auto-detected later)',
@@ -570,7 +573,8 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
     Java backend candidates. Discovery never modifies the filesystem.
     """
     root = Path(root).resolve()
-    java, flutter = set(), set()
+    java, flutter, react_native = set(), set(), set()
+    from stack_inventory import package, is_native
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         directory = Path(current)
@@ -585,6 +589,8 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
         names = set(files)
         relative_name = relative.as_posix()
         if relative_name == '.': relative_name = '.'
+        if 'package.json' in names and is_native(package(directory/'package.json')[0]):
+            react_native.add(relative_name)
         if any(f in names for f in ('pom.xml', 'build.gradle', 'build.gradle.kts')):
             java.add(relative_name)
         if 'pubspec.yaml' in names:
@@ -596,11 +602,12 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
                     or re.search(r'(?m)^flutter\s*:', pubspec)):
                 flutter.add(relative_name)
 
-    # Flutter applications contain Android/Gradle tooling, not Java backends.
+    # Flutter and React Native Android builds are mobile tooling, not backends.
+    mobile_roots=flutter | react_native
     java = {p for p in java if not any(
         p.startswith(f + '/android/') or p == f + '/android'
-        for f in flutter if f != '.')}
-    if '.' in flutter:
+        for f in mobile_roots if f != '.')}
+    if '.' in mobile_roots:
         java = {p for p in java if p != 'android' and not p.startswith('android/')}
     return {'java': sorted(java, key=lambda x: (len(Path(x).parts), x)),
             'flutter': sorted(flutter, key=lambda x: (len(Path(x).parts), x))}
@@ -1114,6 +1121,16 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     pref['setup_language'] = lang
     local.mkdir(parents=True, exist_ok=True)
     progress = _load_progress(local, root)
+    # Existing completed installations remain usable even if Serena disappears.
+    # Persist the decision across interrupted fresh installs.
+    if 'serena_required' not in progress:
+        try:
+            prior_status=json.loads((local/'setup-status.json').read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            prior_status={}
+        prior_ready=(isinstance(prior_status,dict) and prior_status.get('ready') is True
+                     and prior_status.get('project')==str(root))
+        progress['serena_required']=not (prior_ready or progress.get('state')=='ready')
     progress['state'] = 'in_progress'
     progress['language'] = lang
     def save_progress():
@@ -1594,6 +1611,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         ui.row(tr(lang, en, fr), ', '.join(roots),
                state=tr(lang, 'Detected', 'Détecté') if roots
                else tr(lang, 'Not detected', 'Non détecté'))
+    for entry in current.get('project',{}).get('stack_inventory',[]):
+        ui.note(entry['path']+' : '+', '.join(entry['technologies']),indent=4)
+    ui.note(tr(lang,'Other detected stacks can use their project-native tooling; automatic managed acceptance differs by stack.',
+                    'Les autres technologies détectées utilisent leurs outils natifs ; la recette automatisée varie selon la technologie.'),indent=4)
     runnable = []
     unavailable = []
     for check in current.get('checks', []):
@@ -1619,11 +1640,12 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                     'Les nouveaux dépôts et tests sont détectés automatiquement pendant le développement.'), indent=4)
 
     import serena_tools
-    semantic_ready=serena_tools.supported(serena_tools.executable(root))
-    if not semantic_ready and shutil.which('uv') and interactive:
-        if yesno(tr(lang,'Install optional workspace-local Serena semantic code tools?', 'Installer les outils sémantiques Serena facultatifs dans cet espace ?'),default=False,interactive=interactive,lang=lang):
-            semantic_ready=serena_tools.setup(root,approved=True)
-    mark('Serena semantic code tools',semantic_ready,'Optional: install uv then rerun dev init; native tools remain available',optional=True)
+    semantic_ready=serena_tools.setup_readiness(root,interactive=interactive,ask=yesno,lang=lang,required=progress['serena_required'])
+    mark('Serena semantic code tools',semantic_ready,
+         tr(lang,'Required for setup: approve Serena installation or install a compatible Serena CLI, then rerun dev init.',
+                 'Requis pour une nouvelle configuration : autorisez l’installation de Serena ou installez une CLI Serena compatible, puis relancez dev init.'),
+         optional=not progress['serena_required'])
+
 
     ui.step(5, tr(lang, 'Summary', 'Résumé'))
     deferred_items=[s for s in statuses if s['status']=='DEFERRED']
@@ -1635,6 +1657,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     local.mkdir(parents=True,exist_ok=True)
     _atomic_json(local/'setup-status.json', report)
     progress['state'] = 'ready' if not pending else 'incomplete'
+    if not pending:
+        progress['serena_required']=False
     progress.setdefault('steps', {})['summary'] = 'saved'
     save_progress()
     if pending:

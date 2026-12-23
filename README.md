@@ -1,155 +1,268 @@
 # Gaston Agentic
 
-**[Guide d’installation et d’utilisation (FR)](docs/GUIDE_FR.md)**
+**Your AI coding agents, working as an engineering team.**
 
-Gaston is a **project-agnostic** engineering tool. It discovers the current
-project's stack, routes, tests, workflow, and conventions; no application name
-or project-specific paths are baked into Gaston. Its engineering standard is
-**production-quality code and deep architectural reasoning**, not the shortest
-implementation: explicit system boundaries, invariants, tradeoffs, failure modes,
-contract compatibility and evidence-backed review, scaled to actual project risk.
+Build, improve and maintain real software with less repetitive supervision.
+Gaston coordinates the Claude Code and OpenAI Codex agents you already use,
+gives them additional engineering capabilities, and helps turn working code
+into a deliverable you can actually review, test and maintain.
 
-The established command contract is unchanged: `dev init`, `dev`, `dev models`,
-`dev sessions`, `dev uninstall` and `dev update`. Updates are never installed
-automatically. For central installations, the official publisher is pinned to
-**GAUSST/gaston-agentic** and `dev update` checks for a newer signed release,
-verifies it and asks for explicit approval before global activation. Legacy
-workspace updates retain their separate publisher configuration. See
-`docs/UPDATES.md` for release, integrity, testing, and rollback details.
+Gaston is project-agnostic. Start with an empty workspace, a small website, an
+existing application, or a collection of frontend, mobile and backend projects.
+It works with your chosen architecture rather than imposing a framework.
 
-**Platform status:** the explicit per-user installer creates an isolated Python environment and registers the native `dev` entry point. It requires Python 3.10+ and network access for build/runtime dependencies unless a compatible local wheel and dependencies are available. Linux, macOS and Windows provider integration must be certified separately.
----
+## Why Gaston?
 
-An engineering workflow with one developer-facing conversation and one delegated coding session.
+| What developers need | What Gaston provides |
+|---|---|
+| Less time micromanaging AI | One main conversation; scoped implementation delegation, progress tracking and corrections. |
+| Better code | Readable implementation, deep architectural reasoning, independent review and real acceptance tests. |
+| Better product quality | Shared UI/UX and website skills, responsive inspection, browser evidence and review of actual user journeys. |
+| More efficient AI usage | Targeted semantic code retrieval with Serena, compact handoffs, private test receipts and reuse of eligible evidence. |
+| Continuity across long projects | Persistent task history, approved requirements, decisions and resumable provider sessions. |
+| Confidence before deployment | Backend, API, browser and mobile verification where supported; on-demand load testing and capacity analysis. |
 
-- **Engineering Lead:** Your main AI conversation. Plans, delegates, reviews actual changes and checks results. Owns tests and scoped small implementation/repairs.
-- **Builder:** Separate task-scoped session; focused corrections reuse it within context budget. Edits code and implements Lead-requested corrections; does not run tests.
+These mechanisms are designed to reduce avoidable rework and token waste. Actual
+savings depend on the models, tasks, project and provider usage; Gaston does not
+promise a fixed reduction or guarantee bug-free code.
 
-The installer offers Codex + Claude, Codex only or Claude only. Choose a concrete model for each role and its reasoning level immediately afterward; **there is no Account default model option and no hardcoded Codex model version**. For Claude, choose `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-haiku-5-5`; for Codex, the installer shows the **full, exact model IDs** (such as `gpt-6-luna`), dynamically obtained from the installed CLI's model catalog, never family names alone. Recommended effort: Builder Low, Lead Medium. **Codex reasoning choices normally come from the selected model's `codex debug models` catalog entry** (Gaston permits only Low, Medium, High, Xhigh and Max, filtered by model metadata when available; None, Minimal and Ultra are excluded even when advertised). A previously saved excluded level requires reselection, not an automatic downgrade. Hidden catalog IDs with reasoning metadata can be entered directly, but are not automatically recommended. If an exact ID has no published reasoning metadata, select a candidate from those five permitted reasoning levels (not guaranteed supported by the model) and Gaston automatically runs one isolated, read-only, ephemeral Codex turn for that exact pair (this consumes model allowance). Only a completed check is recorded in the workspace configuration; a rejection returns to model selection and does not save the rejected pair. Successful direct evidence is reused for the same pair on later launches; newly published metadata takes precedence. Account access can change, and the check confirms acceptance of the request, not the provider's internal effective reasoning. Saved settings without either compatible metadata or direct-check evidence prompt reselection. If a saved reasoning level is incompatible, setup asks you to choose a supported level. Invalid numbers or exact IDs repeat the same question; only an empty answer accepts the displayed valid default. When the catalog is unavailable but Codex is installed, an exact ID can still be checked directly; if the CLI itself is unavailable and no usable evidence exists, setup stops with a clear blocker. Claude's five documented effort levels are offered, subject to the selected model's and organization's limits. Model/effort combinations are never silently downgraded by Gaston Agentic. Enter either the displayed option number or the exact model ID directly.
+## How it works
 
-During **`dev init`**, the installer automatically reuses already registered role sessions and never asks for existing session IDs; missing sessions are created by Gaston when first used. A dangling Claude binding with no local transcript is archived and recreated under the role lock; existing transcripts are retained. The installer also checks provider authentication, Codex model/effort compatibility using local CLI metadata or recorded exact-pair execution evidence, Claude effort syntax and Advisor environment conflicts. There is **no separate model-check command**. Catalog-only checks require no inference credits; an undocumented exact-pair check uses one short inference turn. Claude account entitlements and Advisor activation can only be confirmed in a real enrolled session. Failed or unexecuted checks must never be reported as passed.
+You talk to the **Engineering Lead**, which understands the product, plans work,
+delegates substantial implementation, reviews the Builder's work, and checks the
+result independently. The **Builder** is a separate focused coding session that
+implements changes, runs useful development checks and repairs its own defects.
+You keep control of the requirements and release decisions.
 
-**Advisor:** Whenever Claude is Engineering Lead, native Advisor `claude-opus-5-5` is the default regardless of the selected Claude model. No Advisor question appears during setup. Saved explicit Advisor IDs and `off` are preserved. Legacy unversioned Advisor aliases migrate to the new default. Change it later in the interactive `dev models` menu. Advisor is disabled for the Builder, not for unrelated Claude chats. Advisor support and consumption are provider/account-dependent; `claude-fable-5-2` is optional and may require usage-credit consent; Gaston never enables billing. An explicit `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` in your environment is respected rather than bypassed. Actual access is verified only when the enrolled Claude session runs. If your subscription rejects the selected Advisor, change it to `off` in `dev models`; the toolkit does not automatically accept extra charges. Only registered project sessions participate in automation.
+Both roles can use Claude Code, Codex, or a combination. Pick the exact models
+and reasoning levels available to your own account, and change them later with
+`dev models`. Gaston is not a model subscription and does not replace or bypass
+provider permissions, usage limits or billing.
 
-## Install
+Serena provides semantic code navigation to both roles. It is required in a
+fresh interactive project setup. If unavailable later, the agents can still use
+native tools while the issue is diagnosed.
 
-Download or clone the trusted Gaston source into a separate tools directory, not into an application. Run the installer once from that directory:
+## Get started
+
+### 1. Install Gaston once
+
+Prerequisites: Python 3.10 or newer, at least one supported AI provider CLI and
+an account with access to the selected models. Setup can help prepare missing
+tools with your consent. The central installer uses a per-user environment;
+Gaston itself does not need to be copied into each project.
+
+Download the [official repository](https://github.com/GAUSST/gaston-agentic)
+into a **separate tools directory** (not inside your application), and run:
 
 ```bash
 python3 .agentic/central_install.py
 ```
 
-On Windows use `py -3 .agentic/central_install.py` in PowerShell. The installer manages its own isolated dependencies; no manual pip, pipx, sudo, WSL or `dev.cmd` is required. Open a new terminal (on Unix, ensure `~/.local/bin` is on PATH). Enter an existing application directory and run:
+On Windows, use PowerShell:
+
+```powershell
+py -3 .agentic/central_install.py
+```
+
+Open a new terminal. On Unix, ensure `~/.local/bin` is on your PATH.
+
+### 2. Initialize your workspace
+
+Enter the directory where you develop your product (or the common parent of its
+repositories):
 
 ```bash
 dev init
 dev
 ```
 
-The installed engine is independent of the source checkout. Application-specific state lives under `.gaston/`. `dev` does not implicitly initialize a project. Run `dev update` to consolidate a legacy `.agentic/` directory or finish cleanup when both `.agentic/` and `.gaston/` already exist. In ordinary application projects it preserves the legacy tree inside `.gaston/migration-backups/` before removing the scattered root directory. In the Gaston source repository, `.agentic/` is tracked engine code and is never moved. The old checkout shim remains a compatibility path only. In an interactive terminal, `dev init` creates the project adapter and immediately opens the complete setup wizard; no `--setup` flag is needed. A non-interactive `dev init` creates the adapter only; rerun `dev init` in an interactive terminal to configure providers.
+The interactive wizard previews setup, asks for approval, detects technologies,
+configures your agents and prepares relevant testing tools. It reuses installed
+tools and previously completed configuration. Fresh setup includes Serena; if
+uv or Python 3.13 is missing, Gaston can prepare a private environment after
+approval. Application SDKs and testing tools are selected as needed, not imposed
+on every workspace. If setup is interrupted, run `dev init` again to resume.
 
-**Resumable setup:** The read-only installation plan and `GO` confirmation still appear on **every interactive `dev init`**. Once you approve, the wizard immediately saves your selected language, AI architecture, role models, reasoning, accepted testing-category approvals and completed setup checkpoints to `.gaston/config.json` and `.gaston/local/setup-progress.json`. If setup is interrupted or an installation fails, simply rerun `dev init`: previously completed choices are reused, and only unfinished installation work is attempted. The installer rechecks actual tool readiness rather than assuming a saved checkpoint means an installed tool works. Existing language/AI selections are shown as saved, not asked again; the optional **“Change saved language or AI configuration?”** question defaults to No. Choose Yes when you want to reselect language, architecture, role models or reasoning. Even if you choose No, saved incompatible or missing model/effort settings are repaired interactively. Use `dev models` to change role models, reasoning or the Advisor, even during incomplete setup, then rerun `dev init` to finish initialization. An interrupted setup remains **not ready** until the final verification succeeds. A declined testing-category installation is not treated as approved.
- Setup prompts show the exact Enter behavior: `[default: Yes]` for essential testing categories needing setup, explicit defaults for other confirmations, `[default: claude-sonnet-5-5]` for model choices, and `[optional; Enter to skip]` for optional values. The French setup uses corresponding French labels.
+### 3. Describe the outcome you want
 
-## Use
+Use natural language in your main agent conversation. For example:
 
-The approved commands are `dev`, `dev init`, `dev sessions`, `dev models`, `dev uninstall`, and `dev update`. Public command or argument changes require explicit product-owner approval. The Builder and Engineering Lead invoke tools,
-MCPs and verification internally; the developer does not run test or handoff subcommands.
+- "Build a responsive website for my business with a contact form, SEO basics
+  and accessible interactions."
+- "Implement this feature across my existing dashboard and backend, then test
+  the affected journeys."
+- "Build a mobile application and its API in this workspace. Use the product
+  requirements and preserve the existing architecture."
+- "Review this application for usability, visual inconsistencies and avoidable
+  technical debt. Implement corrections and verify them."
+- "Determine what infrastructure this API needs to support our expected peak
+  workload. Measure throughput, latency, resource usage and database contention."
 
+You don't need to write a special Gaston prompt or manually open a second agent
+for every task.
 
-```bash
-dev             # Engineering Lead
-dev sessions    # Agent connections and recent activity
-dev models      # Choose models, reasoning and Claude Lead Advisor
-dev init        # Finish or revisit setup
-dev uninstall   # Preview and remove Gaston Agentic
-dev update      # Verify signed release and consolidate legacy state; default Yes
-```
+## What can I build?
 
-All commands except init and uninstall require completed setup; `uninstall` works even when setup is incomplete.
+Gaston coordinates native agents across technology stacks. Specialized automated
+verification is broader for some stacks than others; detection is not the same
+as certified end-to-end acceptance.
 
-Describe a feature, issue, screenshot or policy to the Engineering Lead. When substantial implementation is ready after preflight, the Lead invokes the private `gaston_verify.delegate_to_builder` tool for a bounded slice; the task-scoped Builder processes the task while the Lead chat stays open. The Lead inspects the actual changes and test evidence from `delegation_status` and its read-only tools before accepting. Session-end hooks remain optional compatibility helpers, not the core handoff. After accepted work, the Lead removes only its own temporary handoff documents when safe; permanent specifications and verification evidence are retained. The developer need not reauthorize this narrowly scoped cleanup.
+| Product or technology | Current workflow |
+|---|---|
+| Static websites, React, Vue, Angular, Svelte, Next.js and other browser apps | Browser-oriented discovery, UI/UX and website guidance, Playwright verification using existing project tests. |
+| Java / Spring Boot, Maven, Gradle | Dedicated build/test integration; managed Maven Spring Boot API fixtures where configured. |
+| Flutter mobile apps | Dedicated Flutter analysis/tests and supported Android Maestro acceptance; other device workflows need project-native verification. |
+| React Native / Expo | Recognized as mobile; use the project's native JavaScript tests, builds and device-test tooling. No dedicated managed React Native device adapter yet. |
+| Node.js backend (Express, NestJS, Fastify and others) | Native agent workflow and project-native test runner with JUnit evidence. Managed Java API launcher does not apply. |
+| Python / Django / FastAPI / Flask | Native agent workflow and project-native tests; no dedicated framework-specific managed launcher. |
+| PHP / Laravel / Symfony | Native agent workflow and project-native tests; no dedicated PHP managed launcher. |
+| PostgreSQL and MySQL | Supported database tooling and isolated fixtures where configured; application-specific migrations and behavior still require tests. |
+| Other languages, libraries, CLIs and mixed products | Native agent workflow; use the project's real toolchain and test contracts. Not all adapters are automated. |
 
-The setup and role-local launch expose verification MCP tools to the selected Engineering Lead (Claude or Codex), never the Builder; it can install Playwright Test as a separate CLI runner in an isolated local sandbox. Codex-only mode passes a role-scoped MCP override to the Lead command, without registering a user-wide server. During `dev init`, there is at most **one [default: Yes] approval per incomplete testing category** (Backend testing when a Java project exists, Mobile testing, and Web E2E). A fully configured category is silently reused and setup moves to the next one; no category prompts run in non-interactive mode. One approval covers the category’s project-local setup actions, including downloads and role-scoped MCP registration. Host package installation and starting Docker require a separate interactive confirmation showing the commands, both with `[default: Yes]`; PostgreSQL smoke verification is also offered separately with `[default: Yes]`. Press Enter to accept the displayed default or answer No to skip. Non-interactive setup never runs host installation or Docker startup. Declining skips that category, leaving incomplete coverage visible in the setup report. Gaston targets Windows, macOS and Linux natively. Setup offers known distribution packages for missing host tools (Git, JDK, curl, psql, Maven/Gradle, Node/npm, Docker Engine on Ubuntu, and separately approved Docker Desktop on macOS). Existing Debian/Fedora/WSL compatibility is retained on a best-effort basis. No administrator command runs without fresh approval in a real interactive terminal. Existing tools are reused; versions are rechecked, and unsupported platforms, distro packages that do not meet required versions, Docker socket access, PATH or SDK issues remain visible with manual guidance. No automatic group/permission changes or application dependency changes. Browser MCP is for interactive navigation in the Lead session and Playwright Test is for repeatable browser/API checks. The Lead can use browser MCP; the Lead authors tests and handles scoped small fixes with native editors or optional scoped tools. Use only authorized local or sandbox test environments; browser actions can change data in the visited web app. Neither replaces Maestro native mobile E2E, nor generates application tests by itself. See `docs/BACKEND_VERIFICATION.md` for strengthening Java/PostgreSQL/API testing.
+See the [technology and product compatibility guide](docs/VERIFICATION.md#technology-and-product-compatibility) for
+what is managed, what depends on the project, and how to verify each stack.
 
-**Operating systems:** the native console-script entry point is installed by the per-user installer, using an isolated environment. Windows and macOS use the declared `psutil` dependency. Real provider and browser/database smoke tests remain necessary before full platform parity can be claimed.
+## Everyday commands
 
-**Terminal setup interface:** The wizard uses a restrained, professional color palette on compatible terminals: blue for steps/active operations, green for success, amber for attention, red for failures, and muted grey for informational or skipped items. `NO_COLOR`, `CLICOLOR=0`, `TERM=dumb`, or redirected output disables ANSI styling automatically. The five steps, explicit defaults, `GO` confirmation, and resumable configuration are unchanged. Step 4 displays a compact snapshot of detected applications and runnable test checks—not test results. Step 5 simply reports `Setup complete.` and `Run dev to start.` when ready. The internal JSON setup report is still written but its path is not printed to the user.
+| Command | What it does |
+|---|---|
+| `dev init` | Initialize or resume project setup. |
+| `dev` | Start the main engineering conversation. |
+| `dev models` | Change role models, reasoning and supported Advisor configuration. |
+| `dev sessions` | Inspect the registered provider sessions. |
+| `dev update` | Check for and explicitly approve a verified signed engine update. |
+| `dev update --rollback` | Restore an available previous central engine version. |
+| `dev uninstall` | Remove the project integration, keeping context by default. |
 
-**Native development permissions:** Interactive Codex Leads use the fixed routine tool profile by default without a setup question, unless an explicit saved choice opts out. The optional Claude-style Lead profile adds bounded verification, coordination, scoped editing, database diagnostics, semantic inspection and browser tools; it is not unrestricted approval. Claude uses native auto mode for development when supported by the installed CLI, otherwise acceptEdits; actual account and organization permissions still apply. Workspace-write Codex development enables native network access for ordinary public research and project dependency retrieval. Managed offline verification stays isolated; explicitly online managed verification, sensitive operations and private-data disclosure require appropriate authorization. Existing saved choices and session identities are retained. Native managed restrictions remain authoritative, and `dev sessions` reports requested settings, not proof of live provider prompt behavior.
+The centrally installed engine lives outside the application. Project-local
+configuration, context and evidence live under `.gaston/`. Updates are not
+automatic. Existing provider sessions, unrelated application files and
+developer-owned documents are preserved by the normal workflow; inspect the
+preview and consent prompts for sensitive operations.
 
-**Automatic project discovery:** After initial setup, Gaston rescans the workspace at the start of agent work and after Builder changes. Java/Spring Boot, Flutter and web repositories added later are recognized without rerunning `dev init`. Relevant Maven/Gradle, Flutter analyze/unit/widget and Playwright E2E gates are refreshed when real project files/tests exist; app-specific missing dependencies or test suites are reported as blocked and the Lead configures them using scoped tools, rather than being marked as passed. The installer’s Step 4 shows a snapshot of **current testing readiness**, not a permanent list of registered checks. Test detection does not silently install dependencies.
+## Documentation
 
-**Smart verification:** The Lead picks meaningful backend/API/DB/security checks according to the task and changed code, and checks dependent Flutter/browser sections when an interface or shared behavior can affect them. Existing tests are reused, duplicate commands are executed only once, and the selected checks and blockers are saved in each task's `verification_plan.json`. The Lead can create small `curl` JSON test cases from actual endpoints; these execute against a **running loopback test API only** using `AGENTIC_TEST_API_BASE_URL`. Missing required checks are reported as blocked, never passed. No extra setup prompts or commands are added. See `docs/BACKEND_VERIFICATION.md`.
+- [Setup and configuration](#setup-and-configuration): installation details,
+  prerequisites, roles, models, Serena, troubleshooting and migration.
+- [Technology and product compatibility](docs/VERIFICATION.md#technology-and-product-compatibility): native and managed
+  workflows, framework boundaries and mixed products.
+- [Verification and product quality](docs/VERIFICATION.md): independent review,
+  browser and mobile acceptance, evidence and UI/UX.
+- [Backend and performance verification](docs/BACKEND_VERIFICATION.md): real
+  API and database checks, load tests, resource sizing.
+- [Workspace operations](docs/LEAD_WORKSPACE_OPERATIONS.md): local inspection and
+  permission boundaries.
+- [Updates and releases](docs/UPDATES.md): signed updates, rollback and change history.
 
-**Evidence and context efficiency:** The verifier retains complete Maven/Gradle stdout/stderr in private `.gaston/local/backend-logs/` files and returns compact status, test summaries, timing, paths and evidence IDs to the Lead. When investigating failures, call `acceptance_evidence_detail` for a specific task/check ID; log excerpts are only returned on request. A planned slice with changed, existing JUnit test classes automatically runs those classes (up to eight); when no reliable selector exists, the full backend gate remains required. Passing backend evidence may be reused across tasks only within 30 minutes when the complete Git workspace fingerprint, project, selector and toolchain/test environment match, with source provenance recorded and failed or borrowed evidence excluded. Integrated checkpoint backend acceptance and managed live API checks always run fresh; any revision/environment change or explicit `force=true` triggers a rerun. Tool metadata (timing and result byte length, never prompts, credentials, or logs) is recorded privately in `.gaston/local/mcp-tool-usage.jsonl` for future performance measurement. The existing safe Lead rollover remains enabled because it reduces context peaks; it is not a substitute for reducing unnecessary calls.
+## Trust and scope
 
-**Database diagnostics:** PostgreSQL testing uses real isolated project fixtures; pgAdmin is not required. The Lead can use `workspace_database` with host `psql` for authorized local metadata, indexes, constraints, statistics and opted-in synthetic counts/duplicate checks/record samples. The setup wizard installs only the PostgreSQL client, not a host server. With approval, it starts an isolated `docker.io/library/postgres:16` smoke container (no exposed ports, application data or host bind mounts), executes `SELECT 1`, and confirms its removal. Successful smoke evidence is reused only for the same Docker daemon and image ID; it does not establish application-specific Testcontainers, migrations or business correctness. Short-lived fixtures must assert persisted effects before teardown; a tool discovery result is not a database test. When backend readiness is verified, interactive init also offers an independent workspace-owned persistent PostgreSQL 16 development database (default Yes). Its named volume is never automatically removed; it publishes only on 127.0.0.1 with a Docker-selected port. Setup prints the connection details and location of private credentials; pgAdmin can connect manually. Interactive backend setup also offers optional desktop pgAdmin after database checks, even if the persistent database was skipped. The prompt defaults to No, existing installations are reused, and absence does not block setup. Ubuntu uses `pgadmin4-desktop` from APT; on supported x86_64 Ubuntu releases the prompt explicitly displays the official vendor repository and scoped signing-key paths if these need to be added. macOS uses the Homebrew `pgadmin4` cask; Windows uses `PostgreSQL.pgAdmin` from WinGet. Unsupported package/repository configurations receive official manual guidance. No pgAdmin server registration or credential import is automatic. The application is not automatically configured or migrated. Gaston uses a distinct read-only account for metadata; fixture data still requires opt-in. Automated tests remain disposable. Uninstall leaves the development container, volume and credentials intact. See `docs/LEAD_WORKSPACE_OPERATIONS.md`.
+Gaston works with your local development environment and the provider-native
+permissions you approve. It does not automatically deploy, buy services, send
+production traffic or change the selected models. Production operations require
+separate authorization. Complete verification evidence stays in private project
+state; provider interactions remain subject to your provider's policies.
 
-Tests must run before they can be reported as passed. Missing database, device or E2E evidence is reported as unverified. Production deployment and payment-sensitive changes require explicit human approval.
+Linux, macOS and Windows have automated CLI regression coverage. This is not
+proof that every authenticated provider combination, installed SDK or device
+works on every machine. Gaston reports missing or failing evidence rather than
+calling an unexecuted check successful.
 
-## Upgrade (keep your work)
+## Setup and configuration
 
-For central installations, run `dev update` and approve the verified signed release. Updates activate a versioned global engine and safely consolidate legacy state when needed, using one yes/no confirmation (default Yes). Interactive `dev init` suggests the update but does not install or migrate. `dev update --rollback` restores the previous engine when available. Existing legacy workspaces must follow the explicit migration guidance in `docs/CENTRAL_ENGINE_MIGRATION.md`.
+### Choose the workspace
 
-## Engineering workflow
+Use the root of a single product or a common parent directory containing several
+related repositories. You can start before any application exists. Existing
+uncommitted work and Git repositories are preserved; Git is not mandatory.
+Gaston maintains a private baseline for unversioned workspaces.
 
-The installed runtime supplies role and acceptance instructions directly to both providers. Application projects remain source-free: no additional instruction documents are required, generated or sought merely for setup. This repository's native maintainer instructions apply to its source checkout; they are not prerequisites in application projects. Existing developer-owned instructions continue to work through the provider's normal discovery. The Lead decomposes large work into monitored slices, handles inspections and test setup in parallel with substantial Builder implementation, uses evidence to decide whether to request a correction or take over, and independently reviews the final integrated results. Code and documentation review are bound to current task evidence; readability, difficult-logic comments and dead-code investigation are part of acceptance. Use exact requirements and current repository evidence; no fabricated success. See `docs/VERIFICATION.md` and `docs/BACKEND_VERIFICATION.md` for live verification.
+Install the engine once outside your application as described in the installation section above.
+Run `dev init` interactively inside each workspace. Non-interactive initialization
+creates the adapter only; run interactive setup before starting the agents.
 
-The toolkit collects local evidence and usage, learns verified lessons, scans for maintainability candidates and can stage, test, activate or roll back toolkit-only improvements at a safe startup boundary. Security-sensitive changes require explicit approval; recovery code and baseline tests are protected. No automatic model switching or updates: only an optional cached release notification is shown. Updates require an explicit `dev update` command and approval. Project learning stays local. Export the reviewed manifest-owned toolkit only when requested. Whole-package audit and compatibility checks apply to evolution candidates as well as distributable releases. Existing source files can be changed with hash-validated unique text replacements instead of full-file submissions. Idle maintenance removes failed or obsolete candidate snapshots without discarding evidence or applied rollback history.
+### What the setup wizard does
 
-## Native sessions and testing
+1. Preview the current workspace and ask for `GO`.
+2. Choose English or French, discover project technologies, and inspect prerequisites.
+3. Select Claude Code, Codex, or both; choose exact role models and reasoning levels.
+4. Prepare needed project testing tools with consent and configure native sessions.
+5. Check Serena and summarize what is actually ready or missing.
 
-Claude Lead is a native interactive conversation; existing registered IDs are preserved until a safe checkpoint rollover; newly created sessions receive readable names. `dev sessions` displays the ID. Do not resume a session concurrently with a managed Lead. Codex-only uses role-local MCP overrides, not global registration. Hook trust is approved in the provider's own UI; never forge trust. Backend, mobile and Web E2E setup categories reuse existing tools and use one approval per incomplete category plus separate consent for host installations and disposable PostgreSQL smoke testing. Setup does not start emulators. Existing uncommitted application changes do not block normal development; review overlaps and preserve unrelated work.
+A fresh setup cannot be marked ready without a compatible Serena executable.
+Gaston reuses a compatible installation or offers to install Serena in
+`.gaston/local/serena-venv`, using uv and Python 3.13. If uv is absent, an isolated
+bootstrap environment can be prepared; if the required Python is missing, uv
+may download it privately. No global package installation is needed for this
+path. The network download requires approval. Declining or failed installation
+leaves fresh setup incomplete; rerun `dev init` to resume. An existing previously
+completed installation remains usable if Serena is absent; a later tool outage
+does not disable Builder delegation. Language-server availability depends on
+the programming language and its installed tooling. A compatible CLI check is
+not proof of successful MCP startup or semantic calls.
 
-## Uninstall
+The setup wizard does not require a Java backend, Flutter project or database
+for a website-only workspace. Newly added code is discovered during work. More
+specialized test tooling may be needed later. Do not install an unrelated SDK
+merely because another Gaston project uses it.
 
-`./dev uninstall` previews the manifest-owned toolkit removal and offers **keep** (default) or **erase**. **Keep** removes Gaston code while preserving `.agentic/local`, task history, run evidence, custom rules, configuration and verified provider sessions, so a later `dev init` can reuse existing context. **Erase** additionally deletes Gaston-owned workspace state and exactly verified provider transcripts; it requires the separate phrase `ERASE GASTON DATA` and then `UNINSTALL`. Existing application source and user-owned documents are untouched in both modes. Modified shared toolkit files require separate approval. Unknown or unrelated provider sessions and global tools are never deleted. Close managed sessions before uninstalling. Do not uninstall merely to upgrade.
+### Agents and models
 
-**Planned v1.6 core separation:** the current v1.5 toolkit still stores runtime code inside each workspace. Central installation of the engine, migration to `.gaston/` integration-only project metadata, and explicit project-level reinitialization require a separate tested migration; this uninstall change only establishes the safe preservation contract and does not claim the new runtime layout already exists.
+- Lead: main discussion, requirements, architecture, planning, reviews,
+  independent verification and integration.
+- Builder: scoped implementation, self-review, focused development tests
+  and revisions; substantial implementation is delegated by default.
 
-Automated toolkit tests do not prove actual authenticated provider, device or application behavior. Inspect real local results before release.
+Use `dev models` to modify the selected role models and reasoning effort later.
+Gaston uses exact model IDs, not a hardcoded Codex family name. Codex catalog
+metadata determines supported choices when available; an undocumented model
+and effort combination can require one isolated compatibility turn, which uses
+provider allowance. Failed checks are not saved as successful. Claude
+model/effort availability depends on your installed CLI and account. Gaston
+does not silently downgrade a selected model or effort.
 
-## Native interruption recovery
+When Claude is Lead, the native Advisor configuration can be reviewed and
+changed in the same menu. Provider account access, supported models and billing
+remain the developer's responsibility. Gaston does not opt into extra charges.
 
-**Power loss or corrupted JSON (Windows, Linux, macOS).** Close Gaston, Claude/Codex and any managed test processes, and restart the host. Run `dev` normally from the project. Startup diagnoses corrupted task IDs and verification reservations before opening the Lead. When task identity is ambiguous, Gaston asks the developer to identify the affected task. Repair requires confirmation that the host restarted and all old processes are closed; Gaston additionally refuses live or uncertain known owners. Declining or failed repair blocks provider startup and preserves records. The engine archives exact original bytes under the task's private crash-recovery directory, preserves task and correction identity, and reconstructs only from corroborating implementation/worker records. A missing completion receipt leaves the task interrupted and resumable, not accepted. Earlier checks and integration reviews cannot certify the recovered generation; rerun the required gates. A valid prior JSON generation is kept privately for diagnostics, never replayed as live ownership or acceptance. If required evidence is unreadable, repair fails closed. Do not edit or delete internal records, run fresh initialization, or share the private archive publicly.
+The wizard reuses registered role sessions; it does not require you to copy
+session IDs from another application. Only registered sessions take part in
+Gaston automation. Native hook trust is approved through the provider UI.
+Avoid simultaneously opening the same managed session outside Gaston.
 
-**FR :** Après une coupure, fermez les sessions et processus de test, redémarrez la machine, puis lancez `dev` normalement. Gaston détecte les enregistrements corrompus avant de démarrer le pilote et demande confirmation avant réparation. Gaston conserve les fichiers corrompus et l'identité de la tâche. Une reprise ne vaut pas validation : les contrôles requis doivent être rejoués. Ne modifiez pas manuellement les fichiers internes.
+### Work with a project
 
+Describe the requirements, what must be preserved, and how you will accept the
+result. If you have existing authoritative requirements or design references,
+ask the Lead to register them as project context. Gaston preserves the original
+files and uses their approved references in continuity records. No special
+roadmap filename is imposed. Automatic Lead rotation requires appropriate
+approved context and a safe checkpoint.
 
-Gaston reconciles stale managed session locks and matching activity markers before opening a chat. It checks PID birth identity on Linux and preserves genuinely live or uncertain provider processes. Unfinished jobs with a proven-dead worker are persisted as blocked/resumable; an existing completion wait automatically retries a proven pre-provider lease refusal at most once per revision. For other interruptions, the Lead uses `resume_builder` to continue the same task/revision, not a new delegation. Recovery does not terminate discovered processes or restart cancelled work. A gracefully interrupted worker stops its own isolated provider process group; hard-killed workers with live or unverifiable provider children remain protected. The fallback feedback worker uses a crash-releasing kernel lease; interrupted feedback is quarantined rather than replayed. `runtime_recovery_status` reports interrupted jobs and deduplicated internal-exception incidents. An active Lead investigates and links a candidate to an incident via `stage_evolution`; candidates still require regression, compatibility and safe activation. No autonomous extra model request is made.
+Use the [verification guide](docs/VERIFICATION.md) to understand test receipts,
+visual evidence and independent acceptance. The [compatibility guide](docs/VERIFICATION.md#technology-and-product-compatibility)
+explains which test adapters are built in.
 
-A workspace-wide Lead lease prevents simultaneous managed Leads across providers; new verifier instances check the lease and parent process, and reject release changes. Linux and macOS process detection also checks for identifiable unmanaged native sessions; an old already-loaded server cannot be retroactively patched, so close it before upgrading. With explicit developer consent, quota recovery schedules one local Builder-only wakeup, not a new Lead. Keep the host and wakeup process running; an interrupted scheduler or release upgrade may require manual resumption.
+### Troubleshooting
 
-## Context efficiency and optional Serena
+| Symptom | What Gaston checks or what to do |
+|---|---|
+| Setup interrupted | Run `dev init` again; completed choices are saved and readiness is rechecked. |
+| Missing provider or unsupported model | Sign in through the relevant native CLI; select an accessible exact model with `dev models`. |
+| Serena missing on a fresh setup | Approve the private installation or provide an existing compatible CLI, then resume setup. |
+| Serena stops responding during work | Diagnose its actual MCP startup/call evidence; use native source tools while it is unavailable. Do not treat this as a Builder failure. |
+| Builder does not implement changes | Lead checks actual attempt evidence, provider outcome, and scoped edits; only genuine implementation/review advances acceptance. |
+| Tests cannot run | Resolve the actual SDK, project dependency, fixture, network or device issue. Discovery is not a pass. |
+| An update is available | Run `dev update`, review and approve the signed release. Do not uninstall just to update. |
 
-Builder sessions rotate per independent task (or before a correction when the last measured context is at least 120k tokens), retaining all prior provider transcripts. A fresh Builder gets original task/spec snapshots, code state and previous correction evidence. The Lead remains one interactive conversation; checkpoints can compact or safely rotate an oversized Lead session at the next idle launch, never while a task or approved recovery is active or newer user messages are present. Durable project context and exact task/plan records remain available.
+### Update, migrate or uninstall
 
-During interactive `dev init`, Gaston detects an existing compatible Serena CLI or offers a workspace-local installation using uv (Python 3.13); skipping is valid. The provider launches a private stdio semantic MCP proxy with the current workspace, no dashboard, no memory tools and no edit/project-switching tools. No global MCP registration. Existing native tools are the fallback. Source navigation must name a workspace-relative source path; source edits remain in the existing scoped engineering workflow. Serena may create its own project/index files; its language-server availability depends on the installed stack.
+`dev update` activates a verified signed release after approval. Legacy engine
+workspaces can be consolidated into the central integration with backups;
+developer context is retained. `dev update --rollback` restores a retained
+previous version when available. See [release details](docs/UPDATES.md).
 
-The audit counters are available through task metrics and learning reports. Historical ambiguous CLI lifetime counts are retained for diagnosis, not included in verified task totals. Native Codex/Claude transcripts are inspected locally for counter differences; missing usage is unknown. A measured reduction in gross input is not automatically a reduction in subscription quota. The next real provider run is necessary to measure the effect.
-
-Quota recovery requires the developer’s explicit decision for each interruption. Gaston schedules a single local Builder-only wakeup after consent and a verified timezone-aware retry time; it validates the existing task, attempt identity and recovery token before resuming. It never launches a second Lead or a provider-native scheduled conversation. The host and wakeup worker must remain running; interrupted recovery may require manual resumption.
-
-
-## Engineering efficiency
-**Project continuity:** Gaston prescribes no plan filename, milestone numbering or planning method; optional domain packs are disabled by default on fresh installation. Existing project files can be approved as context sources with `register_project_context_sources` (workspace-relative paths; no content copied or edited). A private registry lives in `.gaston/local/`; the optional structured `record_project_roadmap` remains supported for prior users. On Lead startup or native compaction, Gaston reintroduces the approved files and points to the originals for full reading. A legacy verified source can be recovered by matching the SHA256 saved in an older Lead checkpoint. If no source is approved, Gaston suggests potential files but never declares them authoritative. A developer may explicitly register an empty source list when their workflow has no external plan; rotation will then rely on the preserved factual checkpoint and task records. Automatic Lead rotation requires a saved checkpoint and matching context fingerprints; changed, missing or unapproved sources block rotation. None of the developer's documents, configs, sessions or context registries are packaged in releases.
-
-The Lead context budget is sampled automatically at completed slice/checkpoint boundaries and a bounded Claude Stop-hook probe. A factual user-intent checkpoint is still required for safe rollover; Gaston never kills a native conversation or starts a duplicate Lead. Codex Lead uses the MCP boundary advisory. Close/reopen `dev` for an eligible rollover.
-
-The Lead may run `prepare_builder_dependencies` before Java delegation when useful. Builders can compile, run focused offline self-tests and repair defects within scope; the optional `builder_compile.py` helper records diagnostic compilation evidence. Lead independently verifies actual behavior. When dependencies require Internet access, use `request_network_approval` for the intended scope; the developer may approve in ordinary language. Provider permissions still apply. Routine cached isolated Docker fixtures require no separate consent. No implicit downloads, production access or sandbox bypass.
-
-The Lead can batch multiple exact replacements in a single file using `lead_edit_files`: repeat the path and original SHA256 for each non-overlapping old/new text pair. All snippets refer to the original file. Full-content writes stand alone per path; all groups are validated before writes and each file is replaced atomically.
-
-Additional exact delegation paths update the plan scope. Idle tasks can request scoped extensions, record inspected answers to pending questions, or abandon an empty Lead micro-task without fabricated edits. Reconcile unexplained scope observations with explicit attribution evidence; extend scope first for legitimate Builder changes. Prior records remain auditable. Known direct native edits are scoped where hooks are active; arbitrary shell and external tools are not path-sandboxed. Serena remains optional and records retrieval counts, outcomes and returned bytes.
-
-The Lead may declare ordinary non-executable prose paths before verification. Reuse requires matching runtime revision and Git workspace fingerprints; contracts, executable files, other gates and documentation coverage are not skipped. No measured savings are claimed until comparable real workloads are observed.
-
-
-## Centrally installed engine (v1.6 candidate)
-
-Gaston keeps the engine **outside your application**. Run `dev init` in an existing project to initialize a small `.gaston/` adapter without copying runtime Python code, internal tests or release workflows. Run `dev init --setup` for full guided provider configuration. Project context, decisions, tasks, run evidence and provider session bindings stay in the project; private runtime data is excluded by `.gaston/.gitignore`.
-
-Legacy `.agentic` projects remain usable until you explicitly approve `dev update`. This migration checksum-verifies and preserves project context before removing verified legacy engine files. `dev uninstall` defaults to keeping project memory and offers a separately confirmed full erase. Signed global updates and rollback are isolated from applications.
-
-See [central-engine architecture and release acceptance](docs/CENTRAL_ENGINE_MIGRATION.md) for limitations and mandatory real-provider verification. The Windows cross-platform hook-refresh and `.cmd` launch hardening is included in v1.6.9. CI covers automated platform regressions; authenticated Claude ↔ Codex delegation must still be verified on a real developer machine.
+`dev uninstall` previews the operation. Keeping project context is the default;
+explicit erase requires additional confirmation. It does not delete unrelated
+application source, independently installed tools, or persistent database data.
+Close managed sessions before uninstalling.

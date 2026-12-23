@@ -1,4 +1,4 @@
-"""Optional, role-local Serena MCP with a narrow semantic read-only surface.
+"""Required-at-setup, role-local Serena MCP with a narrow semantic read-only surface.
 
 No global MCP registration or auto-download at runtime. Gaston retains edit
 scope and verification controls; native tools remain the fallback.
@@ -34,16 +34,46 @@ def supported(binary):
 def setup(root, *, approved=False):
     root=Path(root); binary=executable(root)
     if supported(binary):return True
+    if not approved:return False
+    local=project_state(root)/'local'
+    folder=local/'serena-venv'
+    bootstrap=local/'serena-bootstrap'
+    scripts='Scripts' if os.name=='nt' else 'bin'
     uv=shutil.which('uv')
-    if not approved or not uv:return False
-    folder=project_state(root)/'local/serena-venv'
+    env=dict(os.environ)
+    # A missing Python 3.13 may be installed by uv into the private project,
+    # without modifying the user's application environment or shell PATH.
+    env['UV_PYTHON_INSTALL_DIR']=str(local/'serena-python')
     try:
-        # This is a workspace-private environment, never a global uv tool.
-        if subprocess.run([uv,'venv','--python','3.13',str(folder)],timeout=180).returncode:return False
-        python=folder/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-        if subprocess.run([uv,'pip','install','--python',str(python),'serena-agent'],timeout=600).returncode:return False
+        if not uv:
+            private_uv=bootstrap/scripts/('uv.exe' if os.name=='nt' else 'uv')
+            bootstrap_python=bootstrap/scripts/('python.exe' if os.name=='nt' else 'python')
+            if not private_uv.is_file():
+                if not bootstrap_python.is_file():
+                    if subprocess.run([sys.executable,'-m','venv',str(bootstrap)],env=env,timeout=180).returncode:return False
+                if subprocess.run([str(bootstrap_python),'-m','pip','install','--only-binary=:all:','uv'],env=env,timeout=180).returncode:return False
+            if not private_uv.is_file():return False
+            uv=str(private_uv)
+        python=folder/scripts/('python.exe' if os.name=='nt' else 'python')
+        if not python.is_file():
+            if subprocess.run([uv,'venv','--python','3.13',str(folder)],env=env,timeout=180).returncode:return False
+        if subprocess.run([uv,'pip','install','--upgrade','--python',str(python),'serena-agent'],env=env,timeout=600).returncode:return False
         return supported(executable(root))
     except (OSError,subprocess.TimeoutExpired):return False
+
+
+def setup_readiness(root, *, interactive, ask, lang='en', required=True):
+    """Require compatible Serena in setup; do not auto-download or gate runtime."""
+    if supported(executable(root)):
+        return True
+    if not interactive:
+        return False
+    question = ('Installer Serena (requis), uv si nécessaire et Python 3.13 dans un environnement privé ? Téléchargements réseau possibles ; aucun paquet global.'
+                if lang=='fr' else
+                'Install required Serena, uv if missing and Python 3.13 in a private environment? Network downloads may be needed; no global packages.')
+    if not required:
+        question = ('Installer Serena dans cet espace existant ? Téléchargements réseau possibles.' if lang=='fr' else 'Install Serena in this existing workspace? Network downloads may be needed.')
+    return bool(ask(question,default=required,interactive=True,lang=lang) and setup(root,approved=True))
 
 
 def config(root, provider):

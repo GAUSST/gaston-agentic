@@ -259,12 +259,12 @@ def native_report_reason(root,provider,sid,message):
     if (prior.get('provider'),prior.get('session_id'),prior.get('fingerprint'))==(provider,sid,fingerprint):return None
     orch.put(path,{'provider':provider,'session_id':sid,'fingerprint':fingerprint})
     if serena_blocker:
-        return ('Gaston: Serena is optional semantic navigation, not a Builder launch prerequisite. '
+        return ('Gaston: Serena is required for fresh setup, not a Builder runtime launch prerequisite. '
                 'Inspect runtime_recovery_status and attempt actual delegation of an authorized implementation slice. '
                 'Record the exact actual error if one occurs; do not silently substitute Lead-only implementation. '
                 'Respect a genuine pause or blocker and preserve the remaining authorized mission.')
     return ('Gaston: you reported remaining work after the developer explicitly asked to continue until completion. '
-            'Reconcile the original authorized scope now. For substantial implementation, delegate a concrete slice to Builder; Serena is not a prerequisite. Do not infer a failed Builder launch from an optional tool. If work is locally actionable, checkpoint the concrete remaining steps '
+            'Reconcile the original authorized scope now. For substantial implementation, delegate a concrete slice to Builder; Serena is not a prerequisite. Do not infer a failed Builder launch from a semantic tool outage. If work is locally actionable, checkpoint the concrete remaining steps '
             'with continue_work=true and execute the next action; if genuinely blocked or explicitly paused, record the specific '
             'reason. Do not infer new authorization or create a new project phase.')
 

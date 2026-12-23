@@ -2,6 +2,8 @@
 
 Offline tests prove toolkit mechanics, not authenticated provider or application behavior. Run these checks in a disposable project or an authorized local development workspace after a safe overlay upgrade. Preserve existing sessions, config, application source and unrelated changes.
 
+See [Technology compatibility](#technology-and-product-compatibility) for the distinction between managed verification and project-native verification. Never substitute an unrelated framework gate or assume an unexecuted check passed.
+
 ## Runtime and session identity
 
 Close managed sessions and wait for the Builder before overlaying files. Restart `./dev`; call `gaston_verify/environment_status` freshly and compare `toolkit_release`, `toolkit_build`, `server_path` and `manifest_sha256` with the installation. The server handshake must use the same manifest version. `./dev sessions` should retain existing bindings. Ask an architecture question: no Builder model request or additional session should be created. Inspect native hook trust through the provider UI if necessary; never infer approval from file presence.
@@ -20,7 +22,7 @@ Run existing application Playwright Test specs against an explicitly authorized 
 
 ## Compact evidence and document review reuse
 
-Verification tool responses keep status, counts, provenance, diagnostic excerpts and a workspace-relative log path; complete subprocess output is retained under \`.agentic/local/verification-logs/\` or the backend-specific \`.agentic/local/backend-logs/\`. Success output is compact too. A failure excerpt is not a substitute for the complete private log.
+Verification tool responses keep status, counts, provenance, diagnostic excerpts and a workspace-relative log path; complete subprocess output is retained under \`.gaston/local/verification-logs/\` or the backend-specific \`.gaston/local/backend-logs/\`. Success output is compact too. A failure excerpt is not a substitute for the complete private log.
 
 Documentation review attestations are per-file: an unchanged document with the same SHA-256 may reuse its previous review. A changed document requires a new per-file review. Every implementation revision still requires one fresh \`__integration__\` review explaining how the current code changes interact with the relevant unchanged documents. Existing unresolved gaps remain open until explicitly resolved.
 
@@ -59,3 +61,87 @@ axe-core reports WCAG A/AA rule findings, not compliance certification.
 Review screenshot content and the reported final route; redirects, skeletons,
 and other mismatched states are not meaningful proof. Screenshots and reports
 remain private.
+
+## Technology and product compatibility
+
+Gaston has two distinct layers: the technology-independent native agent
+workflow, and specialized managed verification adapters. An unfamiliar stack
+can use the first layer today. It does not automatically inherit the second.
+
+### Choose a product, not a mandatory stack
+
+| Product | Example workspace | Acceptance approach |
+|---|---|---|
+| Website | Static HTML/CSS/JS or a web framework | Inspect actual pages, responsive behavior, accessibility, navigation, SEO and performance where relevant. |
+| Web application | Frontend plus any HTTP backend | Test frontend journeys, API contracts, permissions, persistence and failure states. |
+| Mobile application | Flutter or React Native/Expo, optionally an API | Native unit/component and device tests, plus backend/API checks if present. |
+| Multi-product system | Dashboard, website, mobile, backend in separate folders | Discover each component and test relevant contracts; avoid unrelated test runs. |
+| Library, CLI or service | Any existing supported native toolchain | Run actual native unit/integration suites and verify the intended behavior. |
+
+Empty workspaces are valid. Gaston discovers additional technology markers as
+products are created. The inventory reads local manifests and reports candidate
+technologies, without installing dependencies or deciding your architecture.
+React Native Android Gradle files do not constitute a separate Java backend;
+a React Native package using React is not automatically a web app. Universal
+Expo projects with explicit web markers can be both mobile and web candidates.
+
+### Current support detail
+
+| Stack | Discovery | Managed verification | Project-specific work |
+|---|---|---|---|
+| Java / Maven / Gradle | Build manifests | Dedicated Java backend runner | Actual application dependency/fixture setup; managed HTTP launcher currently Maven Spring Boot. |
+| Flutter | Flutter pubspec | Flutter analysis and tests, supported Android debug APK + Maestro | iOS, custom flavors, Patrol and other device contracts need their real project tooling. |
+| Browser UI | Web manifests, Playwright config, static HTML | Playwright real application tests and visual inspection | Existing test specs, startup command and representative local data. |
+| React Native / Expo | Native package dependencies | Generic native test execution; no dedicated managed device acceptance | Jest/other unit tests, Expo/RN Android/iOS builds, Detox/Maestro/device checks as appropriate. |
+| Node.js backend | Recognized server dependency markers | Generic native test execution | Existing npm/pnpm/yarn test commands with JUnit reporting, isolated API launch and data. |
+| Django / FastAPI / Flask / Python | Local Python manifests and framework markers | Generic native test execution | Python environment, actual pytest (or other JUnit-capable suite), app startup, isolated test database. |
+| PHP / Laravel / Symfony | Composer/entrypoint markers | Generic native test execution | PHP/Composer environment, PHPunit/Pest JUnit output, app-specific API fixtures. |
+| Other stacks | Native agents inspect actual source | Generic native test execution where JUnit XML is available | SDK, commands, reporting and application-specific acceptance. |
+
+The existing generic `run_native_project_tests` MCP operation can execute a
+trusted native command using an explicit argv list and fresh JUnit XML results.
+It validates real test cases and detects missing, stale or failing reports.
+It is not a universal build system, package installer, API launcher or
+device-test adapter. Native checks may be attached to supported backend
+acceptance contexts; not every framework has automatic task-gate selection
+or device/API acceptance integration. Missing managed coverage must remain
+visible. For example, project-owned commands may include:
+
+- Python: `python -m pytest --junitxml=reports/tests.xml`.
+- PHP: `vendor/bin/phpunit --log-junit reports/tests.xml` (use the actual native
+  executable path on the host).
+- Node.js: the project's configured test script with its supported JUnit
+  reporter. Do not assume npm, a particular runner or reporter is installed.
+- React Native: the project's real JS test suite and its native device
+  runner; a JavaScript test pass does not certify device behavior.
+
+These are illustrative commands, not automatically installed dependencies.
+The Lead must inspect the actual manifest, lockfile, report paths and test
+fixture and choose compatible commands. For applications without existing
+meaningful tests, implement those tests as part of the authorized work.
+
+### Databases and infrastructure
+
+PostgreSQL and MySQL have database-specific tooling; they are not tied
+conceptually to a Java service. The interactive automatic database setup is
+currently linked to detected Java backend roots. Other application stacks
+can use their existing test database and native integration tooling rather
+than needing a Java project. SQLite, MongoDB, Redis and other storage systems
+require project-specific configuration and verification; they are not relabeled
+as PostgreSQL or MySQL.
+
+On-demand k6 performance testing is HTTP-oriented and can be used against
+an isolated local HTTP API regardless of its implementation language.
+Capacity recommendations require measured workloads and actual target
+observability, including database metrics when relevant. No prices or provider
+recommendations. See [backend verification](BACKEND_VERIFICATION.md).
+
+### What is and is not certified
+
+Automated CLI regression coverage exercises Linux, macOS and Windows. The
+inventory and native JUnit contracts have fixtures independent of application
+framework. This does not certify live authenticated providers, Serena
+language-server availability, actual Android/iOS devices, or all framework
+versions. Make framework-specific claims only after running the corresponding
+application and real tests. Gaston reports absent dependencies, untested
+journeys and missing acceptance adapters as limitations, not successful checks.
