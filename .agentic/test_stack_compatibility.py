@@ -113,6 +113,34 @@ test('actual failure',()=>assert.equal(2+3,6));""")
         report=native_test_runner.run(self.root,'node',argv,['result.xml'],timeout_seconds=30)
         self.assertEqual(report['status'],'fail',report)
 
+    @unittest.skipUnless(shutil.which('php'),'PHP not installed')
+    def test_actual_php_native_junit(self):
+        self.put('php/booking.php',"""<?php
+function book(array $taken, string $slot): int {
+    return in_array($slot, $taken, true) ? 409 : 201;
+}
+""")
+        self.put('php/check.php',"""<?php
+require 'booking.php';
+$cases = ['available' => book([], '09:00') === 201,
+          'duplicate' => book(['09:00'], '09:00') === 409];
+$xml = '<testsuite name="booking">';
+$ok = true;
+foreach ($cases as $name => $pass) {
+    $xml .= '<testcase name="'.$name.'">'.($pass ? '' : '<failure/>').'</testcase>';
+    $ok = $ok && $pass;
+}
+file_put_contents('result.xml', $xml.'</testsuite>');
+exit($ok ? 0 : 1);
+""")
+        argv=[shutil.which('php'),'check.php']
+        report=native_test_runner.run(self.root,'php',argv,['result.xml'],timeout_seconds=30)
+        self.assertEqual(report['status'],'pass',report)
+        self.assertEqual(report['tests'],2)
+        self.put('php/booking.php','<?php function book(array $taken, string $slot): int {return 201;}')
+        report=native_test_runner.run(self.root,'php',argv,['result.xml'],timeout_seconds=30)
+        self.assertEqual(report['status'],'fail',report)
+
     @unittest.skipUnless(importlib.util.find_spec('django') and importlib.util.find_spec('pytest'),
                          'Django/pytest not installed')
     def test_actual_django_native_junit(self):

@@ -113,10 +113,10 @@ as certified end-to-end acceptance.
 | Static websites, React, Vue, Angular, Svelte, Next.js and other browser apps | Browser-oriented discovery, UI/UX and website guidance, Playwright verification using existing project tests. |
 | Java / Spring Boot, Maven, Gradle | Dedicated build/test integration; managed Maven Spring Boot API fixtures where configured. |
 | Flutter mobile apps | Dedicated Flutter analysis/tests and supported Android Maestro acceptance; other device workflows need project-native verification. |
-| React Native / Expo | Recognized as mobile; use the project's native JavaScript tests, builds and device-test tooling. No dedicated managed React Native device adapter yet. |
-| Node.js backend (Express, NestJS, Fastify and others) | Native agent workflow and project-native test runner with JUnit evidence. Managed Java API launcher does not apply. |
-| Python / Django / FastAPI / Flask | Native agent workflow and project-native tests; no dedicated framework-specific managed launcher. |
-| PHP / Laravel / Symfony | Native agent workflow and project-native tests; no dedicated PHP managed launcher. |
+| React Native / Expo | Managed native unit test evidence plus declared Android APK + Maestro device path; iOS needs project-native tooling. |
+| Node.js backend (Express, NestJS, Fastify and others) | Managed project-native unit and integration gates with JUnit evidence. The project owns the actual test/API startup. |
+| Python / Django / FastAPI / Flask | Managed project-native unit/integration gates with JUnit; the project owns framework startup and test fixtures. |
+| PHP / Laravel / Symfony | Managed project-native unit/integration gates with JUnit; the project owns PHP runtime and test fixtures. |
 | PostgreSQL and MySQL | Supported database tooling and isolated fixtures where configured; application-specific migrations and behavior still require tests. |
 | Other languages, libraries, CLIs and mixed products | Native agent workflow; use the project's real toolchain and test contracts. Not all adapters are automated. |
 

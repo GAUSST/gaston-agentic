@@ -80,7 +80,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
     {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
+     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs a supported Flutter or declared React Native Android APK and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real current evidence against the relevant plan. pending_calls contains exact tool names and arguments for missing/failed checks; use those, do not restart passing checks.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
@@ -124,7 +124,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Preserve the full authorized developer request in goal, including every explicit point and constraint. Decompose into small coherent implementation slices and independent Lead inspections, mapping every requested feature to concrete acceptance criteria. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -1176,14 +1176,16 @@ def run_project_mobile_tests(project=None, relative_path=None):
     import workspace_checks
     import mobile_acceptance
     _, discovered = workspace_checks.discover(ROOT, {})
-    projects = discovered.get('flutter', [])
+    import native_stack
+    native_projects=[r['path'] for r in native_stack.components(ROOT) if set(r['technologies']) & native_stack.MOBILE]
+    projects = discovered.get('flutter', [])+native_projects
     if not projects:
         # Preserve the non-Flutter Maestro workflow.
         return run_maestro_tests(relative_path or ((project+'/.maestro') if project and project!='.' else '.maestro'))
     if project is None and len(projects) == 1:
         project = projects[0]
     if project not in projects:
-        return response('blocked', reason='Select a discovered Flutter application', projects=projects)
+        return response('blocked', reason='Select a discovered Flutter or React Native/Expo application', projects=projects)
     return mobile_acceptance.run(ROOT, project, relative_path, execute=execute,
         sdk_tool=sdk_tool, avd_names=avd_names, start_emulator=start_existing_emulator,
         finish_emulator=finish_mobile_verification, maestro_run=_run_maestro_tests_impl,
@@ -2003,7 +2005,7 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
     import acceptance_audit,evidence_efficiency,task_runtime
-    if kind not in acceptance_audit.GATE_TYPES:return response('blocked',reason='Unsupported acceptance check')
+    if kind not in acceptance_audit.GATE_TYPES or kind in ('native_unit','native_integration'):return response('blocked',reason='Use run_native_project_tests for declared native suites')
     if browser_project is not None and kind!='web':return response('blocked',reason='Playwright project applies only to web checks')
     if local_check is not None and kind!='web_verify':return response('blocked',reason='Local npm check applies only to web_verify')
     if kind=='web_verify' and test_filter is not None:return response('blocked',reason='Select a local_check script; web_verify does not accept a browser or Java test filter')
@@ -2785,8 +2787,15 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     import native_test_runner,network_isolation,verification_coordination as coordination,acceptance_audit
     try:native_test_runner.validate(ROOT,project,argv,reports,timeout_seconds)
     except (ValueError,OSError,TypeError) as exc:return response('blocked',reason=str(exc))
-    if kind not in ('backend','web_verify'):
-        return response('blocked',reason='Native JUnit evidence covers backend or web unit tests, not managed API/browser/mobile acceptance')
+    if kind not in ('backend','web_verify','native_unit','native_integration'):
+        return response('blocked',reason='Unsupported native test evidence kind')
+    native_kind=kind in ('native_unit','native_integration')
+    if native_kind:
+        import native_stack
+        try:declared=native_stack.descriptor(ROOT,project).get(kind)
+        except (OSError,ValueError,TypeError) as exc:return response('blocked',reason=str(exc))
+        if not task_id or not full_suite or test_filter is not None or declared!={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds}:
+            return response('blocked',reason='Native acceptance requires exact declared full-suite contract and task ID')
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
     if allow_docker:
         denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
@@ -2794,7 +2803,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     folder=_task_folder(task_id) if task_id else None
     if task_id and not folder:return response('blocked',reason='Unknown task')
     if folder:
-        if kind!='backend':return response('blocked',reason='Web unit evidence alone cannot replace the combined project-local-checks gate; run it standalone')
+        if kind!='backend' and not native_kind:return response('blocked',reason='Web unit evidence alone cannot replace the combined project-local-checks gate; run it standalone')
         state=orch.read_record(folder/'state.json')
         if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
             return response('blocked',reason='Task is not ready for independent acceptance')
@@ -2808,6 +2817,11 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
             before=acceptance_audit.revision_fingerprint(folder)
             if not before or (cancel_event is not None and cancel_event.is_set()):return response('blocked',reason='Cannot establish current task inputs')
             result=execute_native()
+            if native_kind:
+                try:current_contract=native_stack.descriptor(ROOT,project).get(kind)
+                except (OSError,ValueError,TypeError):current_contract=None
+                if current_contract!=declared:
+                    result={**result,'status':'blocked','reason':'Native test contract changed during execution'}
             if not _authorized_delegate() or acceptance_audit.revision_fingerprint(folder)!=before or (cancel_event is not None and cancel_event.is_set()):
                 result={**result,'status':'blocked','reason':'Task inputs or Lead authorization changed during native execution'}
             if reservation['fingerprints'] is not None and coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
@@ -2815,7 +2829,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
             if result.get('status')=='pass' and result.get('network_enforced') is not True:
                 result={**result,'status':'blocked','reason':'Native offline isolation not established'}
             params={'project':project,'test_filter':None if full_suite else (test_filter or 'native-focused'),
-                    'native_command':argv,'network_allowed':False,'network_enforced':result.get('network_enforced'),
+                    'native_command':argv,'native_reports':reports,'native_timeout':timeout_seconds,'network_allowed':False,'network_enforced':result.get('network_enforced'),
                     'verification_read_scope':reservation['read_scope']}
             if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
             entry=acceptance_audit.record(folder,kind,result,parameters=params)
