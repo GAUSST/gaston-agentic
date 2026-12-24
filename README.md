@@ -120,8 +120,7 @@ as certified end-to-end acceptance.
 | PostgreSQL and MySQL | Supported database tooling and isolated fixtures where configured; application-specific migrations and behavior still require tests. |
 | Other languages, libraries, CLIs and mixed products | Native agent workflow; use the project's real toolchain and test contracts. Not all adapters are automated. |
 
-See the [technology and product compatibility guide](docs/VERIFICATION.md#technology-and-product-compatibility) for
-what is managed, what depends on the project, and how to verify each stack.
+See the [native project acceptance contracts](docs/BACKEND_VERIFICATION.md#native-project-acceptance-contracts) for project-owned test configuration and Android device acceptance.
 
 ## Everyday commands
 
@@ -145,9 +144,9 @@ preview and consent prompts for sensitive operations.
 
 - [Setup and configuration](#setup-and-configuration): installation details,
   prerequisites, roles, models, Serena, troubleshooting and migration.
-- [Technology and product compatibility](docs/VERIFICATION.md#technology-and-product-compatibility): native and managed
+- [Technology and product compatibility](#what-can-i-build): native and managed
   workflows, framework boundaries and mixed products.
-- [Verification and product quality](docs/VERIFICATION.md): independent review,
+- [Verification and product quality](#verification-and-product-quality): independent review,
   browser and mobile acceptance, evidence and UI/UX.
 - [Backend and performance verification](docs/BACKEND_VERIFICATION.md): real
   API and database checks, load tests, resource sizing.
@@ -239,8 +238,16 @@ files and uses their approved references in continuity records. No special
 roadmap filename is imposed. Automatic Lead rotation requires appropriate
 approved context and a safe checkpoint.
 
-Use the [verification guide](docs/VERIFICATION.md) to understand test receipts,
-visual evidence and independent acceptance. The [compatibility guide](docs/VERIFICATION.md#technology-and-product-compatibility)
+### Verification and product quality
+
+The Lead reviews the actual implementation and runs the relevant project-native
+checks. Passing unit tests alone do not certify HTTP, browser or device behavior.
+Use the managed UI/UX skill for significant interface changes: establish design
+direction, verify current rendered screens in the real browser or device, inspect
+responsive layout, accessibility and interactions, and correct material findings.
+Evidence is tied to the current code; missing prerequisites or untested journeys
+must remain visible. See [backend and native test configuration](docs/BACKEND_VERIFICATION.md)
+for executable contracts and evidence rules. The [compatibility table](#what-can-i-build)
 explains which test adapters are built in.
 
 ### Troubleshooting

@@ -2,7 +2,7 @@
 
 This is a **plan and engineering contract**, not proof that any particular app has passed. Gaston Agentic's shipped toolkit does **not** include your Java project, database, APIs, test fixtures, credentials or running services. The Lead/Builder must inspect the real project and implement only justified checks.
 
-For a technology-independent overview and framework-specific managed/native boundaries, see [Technology compatibility](VERIFICATION.md#technology-and-product-compatibility). Java-specific managed commands below do not apply automatically to non-Java applications.
+For a technology-independent overview and framework-specific managed/native boundaries, see [Technology compatibility](../README.md#what-can-i-build). Java-specific managed commands below do not apply automatically to non-Java applications.
 
 ## What can run today
 
@@ -24,6 +24,47 @@ Maestro remains responsible for **native mobile** E2E. Playwright tests may cove
 | Security | Tenant isolation, secrets in logs, dependency scans | Real auth model and configured scanner |
 | Performance | EXPLAIN ANALYZE on safe fixtures, measured throughput/latency | Approved sandbox + representative data |
 | Compliance | Applicability mapping and expert review where needed | Official texts, legal owner and jurisdiction |
+
+## Native project acceptance contracts
+
+Create `gaston-native-tests.json` at each affected React Native/Expo, Node.js,
+Python or PHP project root. Example for a Node application with existing scripts:
+
+```json
+{"version":1,"checks":{
+  "native_unit":{"argv":["npm","run","test:unit"],"reports":["reports/unit.xml"],"timeout_seconds":120},
+  "native_integration":{"argv":["npm","run","test:integration"],"reports":["reports/integration.xml"],"timeout_seconds":300}
+}}
+```
+
+Use real local scripts and report paths. Do not create empty or synthetic
+passing JUnit reports. Integration tests must cover relevant HTTP, database,
+authorization and failure behavior; use a distinct suite and report. Native
+unit checks are selected for affected projects; server checkpoints require
+integration coverage. Python applications can use a project-owned virtualenv,
+and PHP can use the project's PHPUnit/Pest runner. The Lead uses the suggested
+`run_native_project_tests` with the exact contract and task ID. Tests run
+offline and must have fresh reports with at least one passing case. The
+project owns framework-specific service startup and cleanup.
+
+Android React Native/Expo device acceptance additionally requires
+`gaston-android-e2e.json`, e.g.:
+
+```json
+{"version":1,"build_argv":["npm","run","android:test:apk"],"apk":"android/app/build/outputs/apk/release/app-release.apk"}
+```
+
+The script must produce a fresh self-contained APK using cached dependencies
+(no Metro or network dependency), matching the actual Maestro flow app ID.
+Use the actual local Android SDK, AVD and flows. Device acceptance is separate
+from Jest. iOS and custom device runners need their project-native verification.
+
+`dev init` inspects project manifests and offers missing applicable tooling and
+lockfile-native dependency installation. It displays install commands and
+requires interactive consent before running project package scripts. It does
+not select new frameworks, rewrite lockfiles or start an emulator. Existing
+dependency directories indicate presence, not passing tests. Re-run init after
+creating a project if its stack was not present initially.
 
 ## Enabling project-specific gates
 
