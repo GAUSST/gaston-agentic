@@ -2,7 +2,7 @@
 
 ## v2.7.0
 
-- Add project-owned native unit/integration acceptance contracts for React Native, Node.js, Python and PHP; explicit Android APK/Maestro contract for React Native/Expo; relevant init dependency and database setup; live product qualification prompts for four stacks, UI/UX and websites. No inferred device or framework-specific service startup proof.
+- Add project-owned native unit/integration acceptance contracts for React Native, Node.js, Python and PHP; explicit Android APK/Maestro contract for React Native/Expo; relevant init dependency and database setup. No inferred device or framework-specific service startup proof.
 
 - Add opt-in performance and capacity engineering for Claude and Codex, including workload modeling, bounded local k6 scenarios, measured benchmark evidence and comparisons, PostgreSQL/MySQL diagnostics and provider-independent resource sizing. No automatic load, hosting prices, production traffic or global dependency installation. Optional pinned k6 installation requires explicit approval.
 
