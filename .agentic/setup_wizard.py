@@ -933,6 +933,21 @@ def testing_category_approval(name: str, checks: dict[str, bool], *, interactive
     return approved
 
 
+def continue_without_missing(name: str, checks: dict[str, bool], *, interactive: bool, lang: str) -> bool:
+    """After an approved installation, let the developer go on without what is still missing.
+
+    An approval to install is not a promise that this machine can provide the
+    tool. Only an explicit yes makes the missing part optional.
+    """
+    missing = [key for key, ready in checks.items() if not ready]
+    if not missing or not interactive:
+        return False
+    ui.note(tr(lang, 'Still missing: ', 'Toujours manquant : ') + ', '.join(missing), tone='amber')
+    return yesno(tr(lang, f'Continue without it for now? {name} checks that need it will stay blocked, not passed.',
+                          f'Continuer sans pour le moment ? Les vérifications {name} qui en dépendent resteront bloquées, jamais validées.'),
+                 default=False, interactive=True, lang=lang)
+
+
 def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str, database='postgresql', native_backend=False):
     """Install only explicitly authorized system packages; never alter the app."""
     if (java is None and not native_backend) or not approved:
@@ -1394,18 +1409,32 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     def remember_approval(category):
         progress.setdefault('approvals', {})[approval_for(category)] = True
         save_progress()
+    def forget_approval(category):
+        progress.get('approvals', {}).pop(approval_for(category), None)
+        save_progress()
     backend_approved=testing_category_approval('Backend testing', backend_before,
                                                  interactive=interactive, lang=lang,
         resume_approved=bool(progress.get('approvals',{}).get(approval_for('backend'))),
         on_approve=lambda:remember_approval('backend'))
     prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database,native_backend=native_backend)
     backend_after=backend_test_readiness(root, java, database=database, native_backend=native_backend)
+    if backend_approved and continue_without_missing('Backend testing', backend_after, interactive=interactive, lang=lang):
+        backend_approved=False
+        forget_approval('backend')
     for tool,ready in backend_after.items():
         mark('Backend '+tool,ready,
              (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
                  'Installez le client en ligne de commande PostgreSQL (pas le serveur), puis relancez dev init.')
               if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
              optional=not backend_approved)
+
+    if has_backend or has_web:
+        from network_isolation import unavailable_reason
+        reason = unavailable_reason()
+        mark('Offline managed verification',reason is None,
+             tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
+                      'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
+             + (reason or ''),optional=True)
 
     if has_backend and database == 'postgresql':
         smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
@@ -1484,9 +1513,13 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     elif mobile_approved and e2e not in ('maestro','none'):
         print(tr(lang,'    Selected mobile runner is project-specific; Builder will configure missing app tests.',
                       '    Le test mobile choisi dépend du projet ; sa configuration sera assurée lors du développement.'))
-    if flutter is not None:
-        mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor')
     mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
+    if mobile_approved and continue_without_missing('Mobile testing', mobile_after, interactive=interactive, lang=lang):
+        mobile_approved=False
+        forget_approval('mobile')
+    if flutter is not None:
+        mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor',
+             optional=not mobile_approved)
     for tool,ready in mobile_after.items():
         mark('Mobile '+tool,ready,f'Prepare {tool} for mobile testing',
              optional=not mobile_approved)
@@ -1510,6 +1543,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
         playwright_setup(root,active_agents=lead_agents,interactive=True,approved=True)
     web_after=setup_readiness(root) if has_web else {}
+    if web_approved and continue_without_missing('Web E2E', web_after, interactive=interactive, lang=lang):
+        web_approved=False
+        forget_approval('web')
     for tool,ready in web_after.items():
         mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
     # Refresh after tooling installation. Do not replace real web-app gates

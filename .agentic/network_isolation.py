@@ -48,6 +48,27 @@ def isolated_command(argv, *, preserve_uid=False):
             '--mount-proc', '--fork', '--kill-child', '--',
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
 
+def unavailable_reason():
+    """Why offline managed verification cannot run on this machine, or None.
+
+    Some Linux distributions install unshare but refuse unprivileged user
+    namespaces, so having the tools is not evidence that isolation works.
+    """
+    try:
+        command = isolated_command([sys.executable, '-c', ''])
+    except IsolationUnavailable as exc:
+        return str(exc)
+    try:
+        probe = subprocess.run([*command[:command.index('--')], '--', shutil.which('true') or '/bin/true'],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               errors='replace', timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 'Linux isolation could not start: ' + type(exc).__name__
+    if probe.returncode:
+        detail = (probe.stderr.strip().splitlines() or ['no detail'])[-1][:200]
+        return 'This Linux system refuses private user namespaces: ' + detail
+    return None
+
 def _restrict_sockets():
     # The mount namespace masks host pathname sockets, while the network
     # namespace isolates abstract Unix sockets. AF_UNIX remains available for
