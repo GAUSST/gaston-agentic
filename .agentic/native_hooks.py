@@ -418,6 +418,33 @@ def schedule_worker():
                          stdout=log, stderr=log, **__import__('platform_compat').popen_kwargs())
 
 
+# Claude Code replaces hook output over 10,000 characters with a 2 KB preview.
+CLAUDE_CONTEXT_LIMIT = 9500
+
+
+def claude_session_context(role: str, session_id: str) -> str:
+    """Give a Claude session the state that exists nowhere else in its context.
+
+    The full role guidance is already in the system prompt Gaston starts it
+    with. Repeating it here pushed the checkpoint and plan past the CLI limit.
+    """
+    from context_brief import PROJECT_INSTRUCTION_GUIDANCE
+    guidance = PROJECT_INSTRUCTION_GUIDANCE + ' Follow the Gaston role guidance in your system prompt.'
+    if role != 'reviewer':
+        return guidance
+    import efficiency_runtime, project_continuity, token_intelligence
+    plan = efficiency_runtime.bound_plan_context(ROOT, 'claude', session_id)[:4000]
+    checkpoint = token_intelligence.checkpoint_context(
+        ROOT, 'claude', session_id, limit=min(6000, CLAUDE_CONTEXT_LIMIT - 1000 - len(guidance) - len(plan)))
+    state = '\n'.join(part for part in (guidance, plan, checkpoint) if part)
+    remaining = CLAUDE_CONTEXT_LIMIT - len(state) - 1
+    # Documents that do not fit are named, so the Lead reads them on disk.
+    project = project_continuity.startup_context(ROOT, budget=max(0, remaining - 1200))
+    if len(project) > remaining:
+        project = project[:max(0, remaining - 60)] + ' [Shortened. Call project_roadmap_status.]'
+    return state + '\n' + project
+
+
 def command_line():
     parser = argparse.ArgumentParser()
     parser.add_argument('provider', choices=['codex','claude'])
@@ -439,12 +466,12 @@ def command_line():
                         (args.provider=='claude' and role=='reviewer')):
                     from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
                                                LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE)
-                    guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + (LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else BUILDER_ENGINEERING_GUIDANCE)
-                    if role=='reviewer':
-                        guidance+=' '+LEAD_TOOL_GUIDANCE
-                        if args.provider=='claude':
-                            import project_continuity as continuity
-                            guidance+='\n'+continuity.startup_context(ROOT)+'\n'+__import__('token_intelligence').checkpoint_context(ROOT,args.provider,event['session_id'])+'\n'+__import__('efficiency_runtime').bound_plan_context(ROOT,args.provider,event['session_id'])
+                    if args.provider=='claude':
+                        guidance=claude_session_context(role,event['session_id'])
+                    elif role=='reviewer':
+                        guidance=' '.join((PROJECT_INSTRUCTION_GUIDANCE,LEAD_ENGINEERING_GUIDANCE,LEAD_TOOL_GUIDANCE))
+                    else:
+                        guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE
                     print(json.dumps({'hookSpecificOutput':{
                         'hookEventName':'SessionStart','additionalContext':guidance}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'

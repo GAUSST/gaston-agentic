@@ -229,3 +229,25 @@ class ContextContinuationTests(unittest.TestCase):
             task_ids=[tid],plan_ids=[],safe_to_rotate=True)
         self.assertFalse(result['rotation_eligible'])
         self.assertIn('review '+tid,ef.continuation_reason(self.root,'claude','sid'))
+
+    def session_context(self,*documents):
+        import native_hooks
+        names=[name for name,_ in documents]
+        status={'status':'ready','sha256':'a'*64,'path':names[0],'paths':names}
+        for name,text in documents:(self.root/name).write_text(text)
+        with patch.object(native_hooks,'ROOT',self.root),patch.object(pc,'status',return_value=status), \
+             patch.object(ef,'bound_plans',return_value=[self.plan]),patch.object(ef,'bound_tasks',return_value=[]):
+            return native_hooks.claude_session_context('reviewer','sid')
+    def test_claude_start_context_keeps_checkpoint_plan_and_documents_whole(self):
+        self.checkpoint()
+        text=self.session_context(('PLAN.md','Milestone Alpha comes next'))
+        for part in ('Continue migration','Read approved specs',self.plan,'Milestone Alpha comes next'):self.assertIn(part,text)
+        self.assertNotIn('Shortened',text)
+    def test_claude_start_context_never_exceeds_the_cli_limit(self):
+        ti.record_lead_checkpoint(self.root,'claude','sid',summary='S'*8000,decisions=['D'*1200]*30,next_steps=['First action','N'*1200],
+                                  task_ids=[],plan_ids=[self.plan],safe_to_rotate=False,continue_work=True)
+        text=self.session_context(*((f'DOC{i}.md','x'*7000) for i in range(60)))
+        self.assertLess(len(text),10000)
+        for part in ('First action',self.plan,'.gaston/local/lead-checkpoint.json','DOC0.md'):self.assertIn(part,text)
+        text=self.session_context(('BIG.md','x'*7900))
+        self.assertLess(len(text),10000);self.assertIn('BIG.md',text)

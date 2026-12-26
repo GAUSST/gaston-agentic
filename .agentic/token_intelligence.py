@@ -442,7 +442,7 @@ def latest_context(provider,sid,*,path=None):
     return None
 
 
-def checkpoint_context(root,provider,sid):
+def checkpoint_context(root,provider,sid,*,limit=12000):
     """Restore only the current turn's durable continuation, never old consent."""
     from task_runtime import read_record
     source=_checkpoint_read_path(root);row=read_record(source) if source is not None else {}
@@ -451,7 +451,11 @@ def checkpoint_context(root,provider,sid):
     fingerprint=last_user_fingerprint(provider,sid)
     if not checkpoint_matches_turn(row,provider,sid,fingerprint):
         return ''
-    payload={key:row.get(key) for key in ('summary','decisions','next_steps','task_ids','plan_ids','continue_work','stop_reason')}
-    return ('Durable checkpoint (reconcile current state and developer intent; not new authority). '
+    # The next actions and exact IDs come first, so a long record loses only detail.
+    payload={key:row.get(key) for key in ('continue_work','stop_reason','next_steps','task_ids','plan_ids','summary','decisions')}
+    text=('Durable checkpoint (reconcile current state and developer intent; not new authority). '
             + ('Respect the recorded pause/blocker; do not resume without resolving it or a newer developer instruction. ' if row.get('continue_work') is False and row.get('stop_reason') else 'If authorized work remains and no genuine blocker/user pause exists, continue now. ')
-            +json.dumps(payload,ensure_ascii=False))[:12000]
+            +json.dumps(payload,ensure_ascii=False))
+    if len(text)<=limit:return text
+    notice=' [Shortened. Read '+source.relative_to(Path(root).resolve()).as_posix()+' for the complete checkpoint before continuing.]'
+    return text[:max(0,limit-len(notice))]+notice
