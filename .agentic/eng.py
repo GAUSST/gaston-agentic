@@ -167,7 +167,8 @@ def require_setup_complete(*, require_models=True):
             raise ValueError('Invalid role configuration')
         saved_project = data.get('project')
         if not isinstance(saved_project, str) or not saved_project or Path(saved_project).resolve() != ROOT.resolve():
-            fail('Setup is incomplete: the saved setup status belongs to a different or unknown workspace. Run dev init first.')
+            fail(f'Setup is incomplete: this project was set up in {saved_project or "an unknown folder"}. '
+                 'If you moved, renamed or copied it, run dev init here to continue.')
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
@@ -1882,6 +1883,9 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
       'preferences': {'builder':'codex','reviewer':'claude', 'mobile_e2e':'maestro'},
       'policy_files':DEFAULT_POLICIES.copy(), 'checks':[]}
     with SESSIONS.lead_gate():
+        import project_move
+        project_move.reconcile(ROOT, interactive=not non_interactive,
+                               lang=language or current.get('preferences', {}).get('setup_language') or 'en')
         SESSIONS.assert_idle_for_setup()
         return run_setup(ROOT,current, interactive=not non_interactive,
                          maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure, write_json=write_json,

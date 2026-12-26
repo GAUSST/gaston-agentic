@@ -490,7 +490,7 @@ class Store:
             return {'root': str(self.root), 'sessions': {p: {r: None for r in ROLES} for p in PROVIDERS}, 'archive': []}
         data = json.loads(self.registry.read_text(encoding='utf-8'))
         if data.get('root') != str(self.root):
-            raise RuntimeError('Session registry belongs to another checkout. Rebind sessions explicitly.')
+            raise RuntimeError(f'Saved conversations belong to {data.get("root")}. If you moved, renamed or copied the project, run dev init in {self.root}.')
         if 'sessions' not in data:
             # Legacy v0.9.x registry stored one primary session per provider.
             # Preserve identity under its *previous* role, not the current selection.
