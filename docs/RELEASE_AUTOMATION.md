@@ -2,7 +2,7 @@
 
 This is a repository-maintainer setup, not an installation or update step for Gaston users.
 
-After successful native CLI validation of the current main commit, the publication workflow detects a new manifest version, signs its exact commit, checks GitHub's verified annotated tag and publishes the release. Pull-request runs, failed runs, stale main commits and already published versions do not publish. Existing tags are never replaced. The current client signature policy is unchanged.
+After successful native CLI validation of the current main commit, the publication workflow detects a new manifest version, signs its exact commit, checks GitHub's verified annotated tag and publishes the release. Pull-request runs, failed runs, stale main commits and already published versions do not publish. Existing tags are never replaced. Before a new tag is pushed, and again before its release is published, the workflow checks that the signing key is one the latest published release trusts.
 
 ## Release numbering
 
@@ -17,7 +17,7 @@ In the official repository's Settings → Secrets and variables → Actions, con
 - Repository variable `GASTON_RELEASE_SIGNING_FINGERPRINT`: full signing key fingerprint.
 - Repository variable `GASTON_RELEASE_SIGNING_EMAIL`: GitHub-verified email associated with the signing key.
 
-Register the corresponding public key with GitHub under the trusted maintainer/bot account. Protect main and the release workflow; restrict repository write access and signing-secret management. Never paste a private key into chat, commit it, or include it in a project. Rotate or revoke the dedicated key when needed.
+Register the corresponding public key with GitHub under the trusted maintainer/bot account. Protect main and the release workflow; restrict repository write access and signing-secret management. Never paste a private key into chat, commit it, or include it in a project. Installed clients only accept the keys listed in `TRUSTED_RELEASE_KEYS`: follow "Release keys" in `docs/UPDATES.md` before changing this key.
 
 The existing signed-tag workflow remains available for manually signed releases. Automatic publication runs directly after native validation because pushes made using the GitHub Actions token do not recursively trigger tag workflows.
 

@@ -2,8 +2,10 @@
 
 Source: an explicitly trusted GitHub repository, configured per workspace
 with ``dev update --set-repo OWNER/REPO``. Only a GitHub-verified, signed,
-annotated release tag is accepted. The GitHub-provided commit archive is pinned
-to that tag's commit SHA; no manually assembled release ZIP is necessary.
+annotated release tag is accepted. Official Gaston releases must additionally
+be signed by a release key listed in TRUSTED_RELEASE_KEYS, checked locally.
+The GitHub-provided commit archive is pinned to that tag's commit SHA; no
+manually assembled release ZIP is necessary.
 
 No application files, provider credentials, .git repository or local Gaston state
 are included in an update. Keep a recovery snapshot and journal any activation.
@@ -11,6 +13,8 @@ are included in an update. Keep a recovery snapshot and journal any activation.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
 import hashlib
 import io
@@ -40,6 +44,20 @@ MAX_JSON = 1024 * 1024
 MAX_ARCHIVE = 40 * 1024 * 1024
 MAX_UNPACKED = 80 * 1024 * 1024
 AGENT = 'Gaston-Agentic-updater/1.5.5'
+OFFICIAL_REPOSITORY = 'GAUSST/gaston-agentic'
+
+# Ed25519 keys allowed to sign official releases: OpenPGP fingerprint of the
+# signing key -> its creation time and raw public key. GitHub marks a tag as
+# verified for any key registered to any account, so that alone does not prove
+# who published it. An installed client only knows the keys it shipped with:
+# add a replacement here in a release signed by an existing key, and start
+# signing with it in a later release. See docs/UPDATES.md, "Release keys".
+TRUSTED_RELEASE_KEYS = {
+    '64521aefe2c2698ce53e69c38e74493e8f537ff8': {
+        'created': 1795469122,
+        'public_key': '4d31846d3fc59d89292c305417842054a92ce0454d347ec8191a2812a265a270',
+    },
+}
 
 
 class UpdateError(RuntimeError):
@@ -287,7 +305,7 @@ def _download(url: str, limit: int) -> bytes:
     _github_download_url(url, initial=True)
     # Use the official publisher's existing GitHub CLI login before consuming
     # anonymous IP quota. Never use credentials for another publisher.
-    official = urlsplit(url).path.lower().startswith('/repos/gausst/gaston-agentic/')
+    official = urlsplit(url).path.lower().startswith('/repos/' + OFFICIAL_REPOSITORY.lower() + '/')
     token = _github_token() if official else None
     for attempt in range(2):
         req = Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': AGENT,
@@ -359,8 +377,161 @@ def latest(repository: str, *, fetch=_fetch_json) -> dict:
             'url': str(data.get('html_url') or ''), 'published_at': data['published_at']}
 
 
+# Ed25519 verification (RFC 8032, section 5.1). Gaston has no cryptography
+# dependency and gpg is not present on every supported host. Only public data is
+# handled here, so constant-time arithmetic is unnecessary. Points use extended
+# coordinates (X, Y, Z, T) with x=X/Z, y=Y/Z and x*y=T/Z.
+_P = 2**255 - 19
+_L = 2**252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, -1, _P) % _P
+
+
+def _ed25519_add(a, b):
+    x = (a[1] - a[0]) * (b[1] - b[0]) % _P
+    y = (a[1] + a[0]) * (b[1] + b[0]) % _P
+    t = 2 * a[3] * b[3] * _D % _P
+    z = 2 * a[2] * b[2] % _P
+    e, f, g, h = y - x, z - t, z + t, y + x
+    return e * f % _P, g * h % _P, f * g % _P, e * h % _P
+
+
+def _ed25519_multiply(scalar: int, point):
+    result = (0, 1, 1, 0)
+    while scalar:
+        if scalar & 1:
+            result = _ed25519_add(result, point)
+        point = _ed25519_add(point, point)
+        scalar >>= 1
+    return result
+
+
+def _ed25519_point(encoded: bytes):
+    """Decode a compressed point, or return None when it is not on the curve."""
+    y = int.from_bytes(encoded, 'little')
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    if y >= _P:
+        return None
+    square = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
+    x = pow(square, (_P + 3) // 8, _P)
+    if (x * x - square) % _P:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    if (x * x - square) % _P or (x == 0 and sign):
+        return None
+    if x & 1 != sign:
+        x = _P - x
+    return x, y, 1, x * y % _P
+
+
+_BASE = _ed25519_point((4 * pow(5, -1, _P) % _P).to_bytes(32, 'little'))
+
+
+def _ed25519_valid(public_key: bytes, signature: bytes, message: bytes) -> bool:
+    if len(public_key) != 32 or len(signature) != 64:
+        return False
+    key, commitment = _ed25519_point(public_key), _ed25519_point(signature[:32])
+    scalar = int.from_bytes(signature[32:], 'little')
+    if key is None or commitment is None or scalar >= _L:
+        return False
+    challenge = int.from_bytes(
+        hashlib.sha512(signature[:32] + public_key + message).digest(), 'little') % _L
+    left = _ed25519_multiply(scalar, _BASE)
+    right = _ed25519_add(commitment, _ed25519_multiply(challenge, key))
+    return ((left[0] * right[2] - right[0] * left[2]) % _P == 0
+            and (left[1] * right[2] - right[1] * left[2]) % _P == 0)
+
+
+def _signature_packet(armored: str) -> bytes:
+    """Return the body of the only OpenPGP packet in an armored Git signature."""
+    lines = armored.strip().splitlines()
+    if (len(lines) < 4 or lines[0] != '-----BEGIN PGP SIGNATURE-----'
+            or lines[-1] != '-----END PGP SIGNATURE-----' or '' not in lines):
+        raise UpdateError('Release tag has no OpenPGP signature')
+    # The optional "=" line is a transport checksum, not a security property.
+    encoded = [line for line in lines[lines.index('') + 1:-1] if not line.startswith('=')]
+    try:
+        raw = base64.b64decode(''.join(encoded), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise UpdateError('Release tag signature is malformed') from exc
+    # Tag 2 (signature) with a one-octet length, in the old or new packet format.
+    # An Ed25519 signature always fits; anything after it is refused.
+    if (len(raw) < 2 or raw[0] not in (0x88, 0xC2) or (raw[0] == 0xC2 and raw[1] >= 192)
+            or len(raw) != 2 + raw[1]):
+        raise UpdateError('Release tag signature is not a single supported OpenPGP signature')
+    return raw[2:]
+
+
+def _parse_signature(body: bytes) -> tuple[str, bytes, str, bytes]:
+    """Return signer fingerprint, signed trailer, hash name and Ed25519 signature.
+
+    Accepts exactly what GnuPG writes for a Git tag: a version 4 signature over
+    binary data (type 0x00), made by an EdDSA key (algorithm 22, RFC 9580).
+    """
+    hashes = {8: 'sha256', 9: 'sha384', 10: 'sha512'}
+    if body[:3] != b'\x04\x00\x16' or len(body) < 6 or body[3] not in hashes:
+        raise UpdateError('Release tag signature uses an unsupported algorithm')
+    end = 6 + int.from_bytes(body[4:6], 'big')
+    if end > len(body):
+        raise UpdateError('Release tag signature is malformed')
+    hashed, signer, offset = body[:end], [], 6
+    # The issuer must come from the hashed area: the rest is not signed.
+    while offset < end:
+        length = body[offset]
+        if not 0 < length < 192 or offset + 1 + length > end:
+            raise UpdateError('Release tag signature is malformed')
+        kind, value = body[offset + 1] & 0x7F, body[offset + 2:offset + 1 + length]
+        if kind == 33 and len(value) == 21 and value[0] == 4:
+            signer.append(value[1:].hex())
+        offset += 1 + length
+    if offset != end or len(signer) != 1:
+        raise UpdateError('Release tag signature does not identify its signing key')
+    # Skip the unhashed area and the two-octet digest hint, then read R and S as
+    # multiprecision integers, which drop leading zero octets.
+    offset = end + 2 + int.from_bytes(body[end:end + 2], 'big') + 2
+    parts = []
+    for _ in range(2):
+        size = (int.from_bytes(body[offset:offset + 2], 'big') + 7) // 8
+        value = body[offset + 2:offset + 2 + size]
+        if len(value) != size or not 0 < size <= 32:
+            raise UpdateError('Release tag signature is malformed')
+        parts.append(value.rjust(32, b'\0'))
+        offset += 2 + size
+    if offset != len(body):
+        raise UpdateError('Release tag signature is malformed')
+    trailer = hashed + b'\x04\xff' + len(hashed).to_bytes(4, 'big')
+    return signer[0], trailer, hashes[body[3]], b''.join(parts)
+
+
+def release_key_commit(payload: str, signature: str, tag: str, *, keys=None) -> str:
+    """Return the commit a trusted release key signed for this tag, or refuse.
+
+    The tag name and commit are read from the signed text itself, not from
+    unsigned fields around it.
+    """
+    keys = TRUSTED_RELEASE_KEYS if keys is None else keys
+    if not isinstance(payload, str) or not isinstance(signature, str):
+        raise UpdateError('Release tag has no OpenPGP signature')
+    signer, trailer, algorithm, value = _parse_signature(_signature_packet(signature))
+    if signer not in keys:
+        raise UpdateError(
+            f'Release {tag} is signed by {signer.upper()}, which is not a Gaston release key '
+            'known to this version. Nothing was installed. If the maintainer announced a new '
+            'release key, follow "Release keys" in docs/UPDATES.md of the official repository.')
+    digest = hashlib.new(algorithm, payload.encode('utf-8') + trailer).digest()
+    if not _ed25519_valid(bytes.fromhex(keys[signer]['public_key']), value, digest):
+        raise UpdateError(f'Release {tag} has an invalid release key signature; nothing was installed')
+    signed = re.match(r'object ([0-9a-f]{40})\ntype commit\ntag ([^\n]+)\ntagger ', payload)
+    if not signed or signed.group(2) != tag:
+        raise UpdateError('Signed tag does not name this release and its commit')
+    return signed.group(1)
+
+
 def signed_release_commit(repository: str, tag: str, *, fetch=_fetch_json) -> str:
-    """Fail closed unless GitHub verifies a cryptographically signed tag object."""
+    """Fail closed unless GitHub verifies a cryptographically signed tag object.
+
+    Official releases must also carry a trusted release key signature. A
+    publisher configured with --set-repo has its own keys, so it is identified
+    by its repository and GitHub's verification only.
+    """
     version(tag)
     ref = fetch(_github_url(repository, 'git/ref/tags/' + quote(tag)))
     obj = ref.get('object')
@@ -373,6 +544,10 @@ def signed_release_commit(repository: str, tag: str, *, fetch=_fetch_json) -> st
         raise UpdateError('GitHub has not verified the release tag signature')
     if commit.get('type') != 'commit' or not SHA.fullmatch(str(commit.get('sha', ''))):
         raise UpdateError('Verified tag must target a commit')
+    if repository.casefold() == OFFICIAL_REPOSITORY.casefold():
+        trusted = release_key_commit(verification.get('payload'), verification.get('signature'), tag)
+        if trusted != commit['sha'].lower():
+            raise UpdateError('GitHub and the signed release tag disagree about the release commit')
     return commit['sha']
 
 
