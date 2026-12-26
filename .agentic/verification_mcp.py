@@ -80,7 +80,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
     {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
-     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs Flutter and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
+     {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs a supported Flutter or declared React Native Android APK and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real current evidence against the relevant plan. pending_calls contains exact tool names and arguments for missing/failed checks; use those, do not restart passing checks.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
@@ -124,7 +124,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Optional task linkage for backend test evidence; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No API/browser/mobile acceptance inferred. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Preserve the full authorized developer request in goal, including every explicit point and constraint. Decompose into small coherent implementation slices and independent Lead inspections, mapping every requested feature to concrete acceptance criteria. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -163,11 +163,19 @@ _schema('record_engineering_lesson','Record deduplicated evidence-backed prevent
 _schema('code_health','Read-only advisory static hints: Python and Java dead-code candidates, complexity and difficult-logic comment review (Python/brace languages), historical release documents. No automatic deletion or quality score. Inspect runtime usage and actual code.',{'relative_path':_str,'max_files':{'type':'integer'}},[])
 _schema('task_code_review','List exact changed source files requiring independent Lead review, and current revision status. Inspect each actual file (including tests and deletion effects); static hints do not replace semantic review.',{'task_id':_str},['task_id'])
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
+_schema('prepare_performance_tools','Reuse native k6, or install the pinned checksum-verified official Grafana release asset privately in this project. No global package changes, telemetry or test traffic. A missing tool returns a concrete approval question; present it and pass only the genuine developer approval quote. No automatic download.',{'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},[])
+_schema('performance_environment','Discover optional performance executables and configured database. No benchmark or server capacity is inferred.',{},[])
+_schema('estimate_capacity_workload','Convert peak active users and requests per active user per minute into estimated RPS and explicit headroom. Model only; not measured capacity or a hosting price.',{'peak_active_users':{'type':'integer','minimum':1},'requests_per_user_minute':{'type':'number','exclusiveMinimum':0},'headroom_percent':{'type':'number','minimum':0,'maximum':400}},['peak_active_users','requests_per_user_minute','headroom_percent'])
+_schema('run_performance_benchmark','Run a bounded, explicitly authorized k6 read-only benchmark against an already running isolated literal loopback origin. Confirm target and downstream isolation, representative fixture and explicit request budget; never target production. Provide RPS stages, per-route expected 2xx statuses, p95/p99 and error thresholds, optional explicit resource process IDs. Private evidence only; not task acceptance or production capacity. Project-native suites required for writes, authenticated workflows or larger workloads.',{
+ 'project':_str,'target':_str,'routes':{'type':'array','items':{'type':'object','properties':{'path':_str,'method':{'type':'string','enum':['GET','HEAD']},'weight':{'type':'integer'},'expected_status':{'type':'integer'}},'required':['path'],'additionalProperties':False},'minItems':1,'maxItems':20},
+ 'stages':{'type':'array','items':{'type':'object','properties':{'rps':{'type':'integer'},'seconds':{'type':'integer'}},'required':['rps','seconds'],'additionalProperties':False},'minItems':1,'maxItems':12},
+ 'max_vus':{'type':'integer','minimum':1,'maximum':2000},'p95_ms':{'type':'number'},'p99_ms':{'type':'number'},'error_percent':{'type':'number'},'isolated_target_confirmed':{'type':'boolean'},'request_budget':{'type':'integer','minimum':1,'maximum':1000000},'resource_pids':{'type':'array','items':{'type':'integer'},'maxItems':12},'context':{'type':'object','properties':{'build':_str,'target_environment':_str,'dataset':_str,'workload':_str},'required':['build','target_environment','dataset','workload'],'additionalProperties':False}},['project','target','routes','stages','max_vus','p95_ms','p99_ms','error_percent','isolated_target_confirmed','request_budget'])
+_schema('compare_performance_benchmarks','Compare private completed performance receipts only when recorded workload, environment, dataset, generator and scenario match. No implied statistical significance, guaranteed capacity or cost estimate.',{'baseline_id':_str,'candidate_id':_str},['baseline_id','candidate_id'])
 _schema('record_code_review','Record actual independent review of changed files. Use one concise factual note per file or one consolidated review_summary with reviewed_paths. Legacy four-dimension records also work. Address architecture, correctness, security and maintainability where relevant; evaluate human-verifiable names, control flow, justified abstractions, business rules, meaningful tests and natural product copy. Cite concrete defects and list unresolved material findings; distinguish subjective preferences. Byte-identical reviewed files can be reused after corrections.',{'task_id':_str,'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str},['task_id','findings'])
 _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null']},'content':{'type':['string','null'],'description':'Full new file text; null removes an existing manifest-owned toolkit file'},'replacements':{'type':'array','items':{'type':'object','properties':{'old_text':_str,'new_text':_str},'required':['old_text','new_text'],'additionalProperties':False},'description':'Ordered unique exact text replacements against the hash-verified existing file; use instead of content'}},'required':['path','before_sha256'],'oneOf':[{'required':['content']},{'required':['replacements']}],'additionalProperties':False}
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
-_schema('runtime_recovery_status','Inspect Builder launch prerequisites, native recovery and durable toolkit repair incidents. Serena is optional; absence is not a Builder blocker. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
+_schema('runtime_recovery_status','Inspect Builder launch prerequisites, native recovery and durable toolkit repair incidents. Serena is required during fresh setup; a later outage is not a Builder runtime blocker. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
 _schema('resume_builder','Resume an interrupted Builder task with original specification and correction count, or continue current fully answered Builder clarifications within the already authorized task. Interrupted manual resume requires developer request; scheduled quota callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
 _schema('quota_recovery_decision','ONLY after asking developer whether to schedule one-time recovery for the current quota interruption. Record explicit yes/no; if approved provide verified future timezone-aware ISO retry timestamp. On approval schedules exactly one local deterministic Builder-only wakeup; no provider-native cron or Lead fork.',{'task_id':_str,'approved':{'type':'boolean'},'user_request':_str,'retry_at':_str},['task_id','approved','user_request'])
 _schema('record_quota_recovery_job','Legacy record lookup only; new recoveries are scheduled directly by quota_recovery_decision. Never create a provider-native job.',{'task_id':_str,'recovery_token':_str,'job_id':_str},['task_id','recovery_token','job_id'])
@@ -1168,14 +1176,16 @@ def run_project_mobile_tests(project=None, relative_path=None):
     import workspace_checks
     import mobile_acceptance
     _, discovered = workspace_checks.discover(ROOT, {})
-    projects = discovered.get('flutter', [])
+    import native_stack
+    native_projects=[r['path'] for r in native_stack.components(ROOT) if set(r['technologies']) & native_stack.MOBILE]
+    projects = discovered.get('flutter', [])+native_projects
     if not projects:
         # Preserve the non-Flutter Maestro workflow.
         return run_maestro_tests(relative_path or ((project+'/.maestro') if project and project!='.' else '.maestro'))
     if project is None and len(projects) == 1:
         project = projects[0]
     if project not in projects:
-        return response('blocked', reason='Select a discovered Flutter application', projects=projects)
+        return response('blocked', reason='Select a discovered Flutter or React Native/Expo application', projects=projects)
     return mobile_acceptance.run(ROOT, project, relative_path, execute=execute,
         sdk_tool=sdk_tool, avd_names=avd_names, start_emulator=start_existing_emulator,
         finish_emulator=finish_mobile_verification, maestro_run=_run_maestro_tests_impl,
@@ -1796,6 +1806,33 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
                     note='Independent review and all selected current-revision acceptance gates passed; human release approval remains separate')
 
 
+def _prepare_performance_tools(args):
+    if not _authorized_delegate():
+        return response('blocked',reason='Lead MCP authorization missing')
+    try:
+        return __import__('performance_engineering').prepare_tools(ROOT,**args)
+    except (OSError,ValueError,RuntimeError,TypeError) as exc:
+        return response('blocked',reason=str(exc))
+
+
+def _performance_benchmark(args, *, cancel_event=None):
+    if not _authorized_delegate():
+        return response('blocked',reason='Lead MCP authorization missing')
+    import performance_engineering as perf
+    import verification_coordination as coordination
+    try:
+        plan=perf.validate_plan(**{k:args.get(k) for k in (
+            'target','routes','stages','max_vus','p95_ms','p99_ms','error_percent',
+            'isolated_target_confirmed','request_budget')})
+        with coordination.reserve(ROOT,'performance',args.get('project'),integrated=True):
+            return perf.run(ROOT,args.get('project'),plan,resource_pids=args.get('resource_pids'),
+                            context=args.get('context'),cancel_event=cancel_event)
+    except coordination.Busy as exc:
+        return response('blocked',reason=str(exc),blocker='verification_active')
+    except (OSError,ValueError,TypeError) as exc:
+        return response('blocked',reason=str(exc))
+
+
 def _ui_design(args):
     if not _authorized_delegate():
         return response('blocked',reason='Lead MCP authorization missing')
@@ -1968,7 +2005,7 @@ def run_task_acceptance_check(task_id,kind,project=None,test_filter=None,relativ
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
     import acceptance_audit,evidence_efficiency,task_runtime
-    if kind not in acceptance_audit.GATE_TYPES:return response('blocked',reason='Unsupported acceptance check')
+    if kind not in acceptance_audit.GATE_TYPES or kind in ('native_unit','native_integration'):return response('blocked',reason='Use run_native_project_tests for declared native suites')
     if browser_project is not None and kind!='web':return response('blocked',reason='Playwright project applies only to web checks')
     if local_check is not None and kind!='web_verify':return response('blocked',reason='Local npm check applies only to web_verify')
     if kind=='web_verify' and test_filter is not None:return response('blocked',reason='Select a local_check script; web_verify does not accept a browser or Java test filter')
@@ -2696,7 +2733,7 @@ def _runtime_recovery_status():
         builder={'provider':builder if configured else None,'setup_error':setup_error,
                  'native_executable_available':executable,'lead_enrolled':enrolled,
                  'launch_prerequisites_present':bool(configured and not setup_error and executable and enrolled),
-                 'serena_available':bool(semantic_binary), 'serena_required':False,
+                 'serena_available':bool(semantic_binary), 'serena_required':False, 'serena_required_for_fresh_setup':True,
                  'serena_cli_supported':serena_tools.supported(semantic_binary),
                  'serena_usage':serena_tools.usage_summary(ROOT),
                  'active_builder_tasks':orch.active_builders(ROOT),
@@ -2750,8 +2787,15 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     import native_test_runner,network_isolation,verification_coordination as coordination,acceptance_audit
     try:native_test_runner.validate(ROOT,project,argv,reports,timeout_seconds)
     except (ValueError,OSError,TypeError) as exc:return response('blocked',reason=str(exc))
-    if kind not in ('backend','web_verify'):
-        return response('blocked',reason='Native JUnit evidence covers backend or web unit tests, not managed API/browser/mobile acceptance')
+    if kind not in ('backend','web_verify','native_unit','native_integration'):
+        return response('blocked',reason='Unsupported native test evidence kind')
+    native_kind=kind in ('native_unit','native_integration')
+    if native_kind:
+        import native_stack
+        try:declared=native_stack.descriptor(ROOT,project).get(kind)
+        except (OSError,ValueError,TypeError) as exc:return response('blocked',reason=str(exc))
+        if not task_id or not full_suite or test_filter is not None or declared!={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds}:
+            return response('blocked',reason='Native acceptance requires exact declared full-suite contract and task ID')
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
     if allow_docker:
         denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
@@ -2759,7 +2803,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     folder=_task_folder(task_id) if task_id else None
     if task_id and not folder:return response('blocked',reason='Unknown task')
     if folder:
-        if kind!='backend':return response('blocked',reason='Web unit evidence alone cannot replace the combined project-local-checks gate; run it standalone')
+        if kind!='backend' and not native_kind:return response('blocked',reason='Web unit evidence alone cannot replace the combined project-local-checks gate; run it standalone')
         state=orch.read_record(folder/'state.json')
         if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
             return response('blocked',reason='Task is not ready for independent acceptance')
@@ -2773,6 +2817,11 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
             before=acceptance_audit.revision_fingerprint(folder)
             if not before or (cancel_event is not None and cancel_event.is_set()):return response('blocked',reason='Cannot establish current task inputs')
             result=execute_native()
+            if native_kind:
+                try:current_contract=native_stack.descriptor(ROOT,project).get(kind)
+                except (OSError,ValueError,TypeError):current_contract=None
+                if current_contract!=declared:
+                    result={**result,'status':'blocked','reason':'Native test contract changed during execution'}
             if not _authorized_delegate() or acceptance_audit.revision_fingerprint(folder)!=before or (cancel_event is not None and cancel_event.is_set()):
                 result={**result,'status':'blocked','reason':'Task inputs or Lead authorization changed during native execution'}
             if reservation['fingerprints'] is not None and coordination.fingerprints(ROOT,reservation['read_scope'])!=reservation['fingerprints']:
@@ -2780,7 +2829,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
             if result.get('status')=='pass' and result.get('network_enforced') is not True:
                 result={**result,'status':'blocked','reason':'Native offline isolation not established'}
             params={'project':project,'test_filter':None if full_suite else (test_filter or 'native-focused'),
-                    'native_command':argv,'network_allowed':False,'network_enforced':result.get('network_enforced'),
+                    'native_command':argv,'native_reports':reports,'native_timeout':timeout_seconds,'network_allowed':False,'network_enforced':result.get('network_enforced'),
                     'verification_read_scope':reservation['read_scope']}
             if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
             entry=acceptance_audit.record(folder,kind,result,parameters=params)
@@ -2946,6 +2995,11 @@ CALLS={
        'verify_delegated_backend_task':lambda args:verify_delegated_backend_task(args.get('task_id'),args.get('project'),args.get('test_filter'),args.get('reviewed',False),args.get('review_notes',''),args.get('reviewed_files'),args.get('documentation_reviews'),args.get('documentation_gaps')),
        'environment_status':lambda args:status(),
        'record_ui_design':_ui_design,
+       'prepare_performance_tools':_prepare_performance_tools,
+       'performance_environment':lambda args:__import__('performance_engineering').environment(ROOT),
+       'estimate_capacity_workload':lambda args:__import__('performance_engineering').estimate_workload(**args),
+       'run_performance_benchmark':_performance_benchmark,
+       'compare_performance_benchmarks':lambda args:__import__('performance_engineering').compare(ROOT,**args),
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
        'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False),args.get('full_page',False)),
@@ -3029,6 +3083,8 @@ def handle(request, *, cancel_event=None, progress=None):
                 out=response('blocked',reason=CENTRAL_EVOLUTION_REASON)
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
+            elif name=='run_performance_benchmark' and cancel_event is not None:
+                out=_performance_benchmark(args,cancel_event=cancel_event)
             elif name=='run_native_project_tests' and cancel_event is not None:
                 out=run_native_project_tests(**args,cancel_event=cancel_event)
             elif name=='run_project_web_tests' and cancel_event is not None:
@@ -3102,6 +3158,8 @@ def verification_reply_deadline(req):
     name=OFFLINE_MCP_ALIASES.get(params.get('name'),params.get('name'))
     args=params.get('arguments') or {}
     if not isinstance(args,dict):return None
+    if name=='run_performance_benchmark':
+        return 1920  # 30-minute maximum plus process cleanup and receipt.
     if name=='run_task_acceptance_check':
         kind=args.get('kind')
     else:
@@ -3251,7 +3309,7 @@ def main():
                         elif entry:entry.set()
                     continue
                 if 'id' not in req:continue
-                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application'):
+                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application','run_performance_benchmark'):
                     event=Event()
                     is_builder_wait=req.get('params',{}).get('name')=='wait_for_builder'
                     args=req.get('params',{}).get('arguments')
