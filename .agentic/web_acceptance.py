@@ -63,7 +63,7 @@ def run_local(root, project, *, execute, local_check=None):
         npm = shutil.which('npm')
         if not npm or not names:
             raise ValueError('Require installed npm and project unit test plus typecheck/lint/build scripts')
-        if not (folder/'node_modules').is_dir():
+        if workspace_checks.installed_package(root, folder, '') is None:
             raise ValueError('Project dependencies are missing; prepare them explicitly')
         if local_check is not None:
             if not isinstance(local_check,str) or local_check not in names:
@@ -123,9 +123,9 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             raise ValueError('Provide a nonempty Playwright title regex after title:')
         folder = _project(root, project)
         configs = [folder/name for name in workspace_checks.CONFIGS if (folder/name).is_file()]
-        runner = folder/'node_modules/@playwright/test/cli.js'
+        runner = workspace_checks.installed_package(root, folder, '@playwright/test/cli.js')
         node = shutil.which('node')
-        if len(configs) != 1 or not runner.is_file() or not node or not workspace_checks._test_files(folder):
+        if len(configs) != 1 or runner is None or not node or not workspace_checks._test_files(folder):
             raise ValueError('Require one Playwright config, installed local runner and real browser specs')
         config = configs[0]
         source = config.read_text(encoding='utf-8')
