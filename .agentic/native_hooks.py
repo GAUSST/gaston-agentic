@@ -494,8 +494,12 @@ def command_line():
                         guidance=claude_session_context(role,event['session_id'])
                     elif role=='reviewer':
                         guidance=' '.join((PROJECT_INSTRUCTION_GUIDANCE,LEAD_ENGINEERING_GUIDANCE,LEAD_TOOL_GUIDANCE))
-                    else:
+                    elif event.get('source')=='compact':
                         guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE
+                    else:
+                        # Every Builder prompt already starts with the full role
+                        # brief; only compaction can remove it from the history.
+                        guidance=PROJECT_INSTRUCTION_GUIDANCE + ' Follow the Gaston Builder role instructions in this conversation.'
                     print(json.dumps({'hookSpecificOutput':{
                         'hookEventName':'SessionStart','additionalContext':guidance}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'

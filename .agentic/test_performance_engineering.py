@@ -164,7 +164,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertNotIn('run_performance_benchmark',eng.lead_safe_verification_names())
         self.assertNotIn('run_performance_benchmark',verification_mcp.CODEX_ROUTINE_TOOLS_V1)
         self.assertIn(perf.GUIDANCE,eng.builder_runtime_brief())
-        self.assertIn(perf.GUIDANCE,eng.build_prompt({'goal':'Benchmark'},{}))
+        self.assertEqual((eng.builder_runtime_brief()+eng.build_prompt({'goal':'Benchmark'},{})).count(perf.GUIDANCE),1)
 
     @unittest.skipUnless(os.getenv('GASTON_REAL_K6')=='1','opt-in actual k6 integration')
     def test_real_loopback_k6_success_and_redirect_failure(self):

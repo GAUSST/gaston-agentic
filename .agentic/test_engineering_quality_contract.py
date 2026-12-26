@@ -51,14 +51,17 @@ class EngineeringQualityContractTests(unittest.TestCase):
             plan = eng.planning_prompt({'goal': 'Implement feature'})
             build = eng.build_prompt({'goal': 'Implement feature'}, {})
             review = eng.review_prompt({'goal': 'Implement feature'}, self.root / '.agentic', {})
-        for prompt in (lead, builder, plan, build, review,
+        # Every Builder run receives its role brief together with the task prompt.
+        delivered = builder + build
+        for prompt in (lead, builder, plan, delivered, review,
                        eng.codex_bootstrap_prompt('builder'), eng.codex_bootstrap_prompt('reviewer')):
             self.assertIn(eng.ENGINEERING_DESIGN_GUIDANCE, prompt)
             self.assertIn('never count empty assertions', prompt)
             self.assertIn('preserving locale conventions, approved literal copy', prompt)
         self.assertIn(eng.LEAD_ENGINEERING_GUIDANCE, lead)
         self.assertIn(eng.BUILDER_ENGINEERING_GUIDANCE, builder)
-        self.assertIn(eng.BUILDER_ENGINEERING_GUIDANCE, build)
+        self.assertEqual(delivered.count(eng.BUILDER_ENGINEERING_GUIDANCE), 1)
+        self.assertIn('Gaston Builder role instructions', build)
         self.assertIn(eng.INDEPENDENT_ENGINEERING_GUIDANCE, review)
 
     def test_missing_project_instructions_are_not_a_setup_requirement(self):
@@ -114,7 +117,11 @@ class EngineeringQualityContractTests(unittest.TestCase):
                             self.assertEqual(context['hookEventName'],'SessionStart')
                             self.assertIn('not a blocker',context['additionalContext'])
                             role_guidance=eng.LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else eng.BUILDER_ENGINEERING_GUIDANCE
-                            if provider=='codex':
+                            if provider=='codex' and role=='builder' and source!='compact':
+                                # The Builder prompt itself starts with the full brief.
+                                self.assertNotIn(role_guidance,context['additionalContext'])
+                                self.assertIn('Gaston Builder role instructions',context['additionalContext'])
+                            elif provider=='codex':
                                 self.assertIn(role_guidance,context['additionalContext'])
                             else:
                                 # Claude cuts long hook output; its system prompt carries this instead.

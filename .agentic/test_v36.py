@@ -396,7 +396,8 @@ class CoordinationTests(unittest.TestCase):
                     actual_provider,prompt,*_=invoke.call_args.args
                     self.assertEqual(actual_provider,provider)
                     self.assertEqual(prompt.count(policy),1)
-                    self.assertEqual(prompt.count(eng.BUILDER_ENGINEERING_GUIDANCE),1)
+                    # The role brief sent with every Builder run carries the only copy.
+                    self.assertEqual((eng.builder_runtime_brief()+prompt).count(eng.BUILDER_ENGINEERING_GUIDANCE),1)
                     self.assertIn('unless the developer explicitly authorized',prompt)
                     self.assertIn('Create or update implementation documentation normally',prompt)
                     if revision:
