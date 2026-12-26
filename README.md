@@ -102,7 +102,8 @@ project's own tools. See [what works with your stack](docs/GUIDE.md#technology-c
   approval, then runs directly on your computer and can reach the Internet and your
   local services. WSL 2 keeps the isolation of Linux.
 - **Ubuntu 24.04:** supported, but these checks need one administrator setting first.
-  Ubuntu blocks the private network space they run in by default. See
+  Ubuntu blocks the private network space they run in by default. `dev init` explains
+  the tradeoff and changes it only if you say yes. See
   [how to allow it](docs/GUIDE.md#allow-the-checks-on-ubuntu-2404).
 - **Usage and cost:** both agents use your own Claude or Codex allowance. Gaston
   does not bypass provider limits and does not promise savings or bug-free code.

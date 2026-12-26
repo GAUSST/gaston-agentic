@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import backend_runner
+import linux_userns
 import managed_backend
 import network_isolation
 import verification_mcp as vm
@@ -431,6 +432,7 @@ class PublicIsolationBoundaryTests(unittest.TestCase):
             # on Windows or macOS; do not inspect the real host's /proc.
             with patch.object(network_isolation.sys, 'platform', 'linux'), \
                  patch.object(network_isolation, '_host_socket_paths', return_value=[]), \
+                 patch.object(linux_userns, 'restricted', return_value=False), \
                  patch.object(network_isolation, 'isolated_command', return_value=['isolator']), \
                  patch.object(network_isolation.subprocess, 'Popen') as launch, \
                  patch.object(backend_runner, '_run') as backend:

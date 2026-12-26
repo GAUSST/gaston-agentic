@@ -70,6 +70,13 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_network_policy.py' -v
         env:
           PYTHONPATH: .agentic
+      - name: Real Ubuntu namespace restriction, approved change and undo
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: python -m unittest discover -s .agentic -p 'test_linux_userns.py' -v
+        env:
+          PYTHONPATH: .agentic
+          # Changes the machine's setting; this hosted VM is disposable.
+          GASTON_REAL_USERNS: '1'
       - name: Prepare disposable hosted Linux namespace fixture
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         shell: bash

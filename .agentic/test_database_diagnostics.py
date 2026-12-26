@@ -129,7 +129,7 @@ class DatabaseDiagnosticsTests(unittest.TestCase):
 
     def test_builder_does_not_inherit_readonly_credentials(self):
         with patch.dict(os.environ,{'GASTON_DATABASE_ALLOW_FIXTURE_DATA':'1'}):
-            for env in (eng.codex_builder_env(),eng.claude_advisor_env('builder',{})):
+            for env in (eng.codex_builder_env(),eng.claude_role_env('builder')):
                 self.assertNotIn('GASTON_READONLY_DATABASE_URL',env);self.assertNotIn('GASTON_DATABASE_ALLOW_FIXTURE_DATA',env)
 
 if __name__=='__main__':unittest.main()
