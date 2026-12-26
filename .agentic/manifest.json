@@ -170,7 +170,7 @@
     ".agentic/native_stack.py": "b0afec6254d683cd4b642b73e9a6f9a8983b0a7c30545b01710f0f9de367b82f",
     ".agentic/test_native_stack.py": "bf0e012fbfd036b4735255d7d99996ae8c827af5aba7591cc47fe84bbfc39847",
     ".agentic/codex_launch.py": "dcb2f840fd311063e17ba9ee443e7d8a7b363027155c10b61c153b97f5e5796a",
-    ".agentic/test_model_call_savings.py": "bf026fac7b4bb4affb299d1de01cb689f39a5ed54d86a052e471cd250b768a13",
+    ".agentic/test_model_call_savings.py": "b737a646970663d026095b1bd3423791f0c2aad085500e9d11cffef20796628b",
     ".agentic/test_startup_scaling.py": "10d0c1c331755512b78721ad9eb12f1693b921c4cd6ac46a615555422a5ddfd9",
     ".agentic/test_dependency_copies.py": "daeb6fca66d667110507d200cb9672313ada79153c02966402dc3ccdb4c2d380",
     ".agentic/linux_userns.py": "e117be5fa533f0c6977298fe2ed2eb20f3e74e72745801824117982db1243a6f",
