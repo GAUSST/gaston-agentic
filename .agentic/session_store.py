@@ -22,6 +22,7 @@ import stat
 import tempfile
 import time
 import uuid
+import native_conversations
 
 PROVIDERS = ('codex', 'claude')
 ROLES = ('builder', 'reviewer')
@@ -251,89 +252,166 @@ def provider_child_active(child):
     return isolated_group_active(pid)
 
 
-def _linux_in_tree(pid, roots):
-    """True only when pid is one of roots or a proven descendant of one."""
-    seen = set()
-    while pid > 1 and pid not in seen:
-        if pid in roots:
-            return True
-        seen.add(pid)
-        try:
-            pid = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            return False
-    return False
+def _process_provider(comm, argv):
+    """Identify the program itself, not a file name it was given as an argument."""
+    names = [comm, argv[0] if argv else '']
+    launcher = Path(argv[0]).name.lower().removesuffix('.exe') if argv else ''
+    if launcher in ('node','nodejs','bun','deno'):
+        # A Node installation runs the CLI as a script: node [options] .../bin/codex
+        names += [word for word in argv[1:4] if not word.startswith('-')][:1]
+    elif re.fullmatch(r'(?:ba|da|z)?sh|python[\d.]*', launcher) and not argv[1:2] == ['-c']:
+        names += argv[1:2]
+    return provider_name([name for name in names if name])
 
 
-def _mac_in_tree(pid, roots, rows):
-    seen = set()
-    while pid in rows and pid not in seen and pid not in roots:
-        seen.add(pid); pid = rows[pid][0]
-    return pid in roots
-
-
-def possible_native_chat(root, provider, session_id, *, exclude=()):
-    """Conservative Linux check for an orphaned or externally opened native CLI.
-
-    exclude holds live PIDs recorded for another role. Their process trees are
-    accounted for: an open Lead is not evidence of a surviving Builder. An
-    orphan is reparented away from them, and the session ID always counts.
-
-    Legacy locks have no child PID. Never infer their orphaned chat ended from
-    the wrapper PID alone. An uninspectable matching provider is a blocker.
-    """
+def _provider_processes():
+    """This user's running Claude and Codex programs, or None when they cannot be listed."""
+    rows = {}
     if WINDOWS:
-        return any(p['provider']==provider for p in native_processes(root, exclude=exclude))
-    excluded = set(exclude)
+        import psutil
+        user = psutil.Process().username()
+        for p in psutil.process_iter(['pid','name','cmdline','username']):
+            argv = p.info['cmdline'] or []
+            provider = _process_provider(p.info['name'] or '', argv)
+            if provider and p.info['username'] in (user, None):
+                rows[p.pid] = {'pid':p.pid,'provider':provider,'argv':argv}
+        return rows
     proc = Path('/proc')
     if not proc.is_dir():
-        if platform.system()!='Darwin': return True
-        rows=_mac_processes()
-        if rows is None: return True
-        for pid,(_,names,args) in rows.items():
-            if provider_name(names)!=provider: continue
-            if session_id and session_id in args: return True
-            if _mac_in_tree(pid, excluded, rows): continue
-            cwd=_mac_cwd(pid)
-            if cwd is None or cwd==root or root in cwd.parents: return True
-        return False
+        listed = _mac_processes() if platform.system()=='Darwin' else None
+        if listed is None: return None
+        for pid,(_,names,args) in listed.items():
+            try: argv = shlex.split(args)
+            except ValueError: argv = args.split()
+            provider = _process_provider(names[0] if names else '', argv)
+            if provider: rows[pid] = {'pid':pid,'provider':provider,'argv':argv}
+        parents = {pid:listed[pid][0] for pid in listed}
+        for row in rows.values(): row['parents'] = parents
+        return rows
     for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
-            argv = (entry / 'cmdline').read_bytes().split(b'\0')
-            comm = (entry / 'comm').read_text().strip()
-        except (FileNotFoundError, ProcessLookupError):
-            continue
+            argv = [os.fsdecode(a) for a in (entry/'cmdline').read_bytes().split(b'\0') if a]
+            provider = _process_provider((entry/'comm').read_text().strip(), argv)
         except OSError:
+            continue  # It ended, or it is not one of this user's own programs.
+        if provider and process_state({'pid':int(entry.name)}) != 'dead':
+            rows[int(entry.name)] = {'pid':int(entry.name),'provider':provider,'argv':argv}
+    return rows
+
+
+def _process_folder(pid):
+    """Working folder, or None when it cannot be read. A deleted folder keeps its name."""
+    try:
+        if WINDOWS:
+            import psutil
+            try: return Path(psutil.Process(pid).cwd()).resolve()
+            except psutil.Error: return None
+        if platform.system()=='Darwin':
+            return _mac_cwd(pid)
+        return Path(os.readlink(f'/proc/{pid}/cwd').removesuffix(' (deleted)'))
+    except OSError:
+        return None
+
+
+def _in_managed_tree(row, roots):
+    """True only when the process is one of roots or a proven descendant of one."""
+    pid, seen = row['pid'], set()
+    while pid > 1 and pid not in seen:
+        if pid in roots:
             return True
-        # Provider binaries can be native executables or Node CLI scripts.
-        names = [Path(os.fsdecode(a)).name for a in argv[:3] if a]
-        if not any(n == provider or n.startswith(provider+'-') or n == provider+'.js' for n in [comm, *names]):
-            continue
-        if process_state({'pid': int(entry.name)}) == 'dead':
-            continue
-        if session_id and os.fsencode(session_id) in argv:
-            return True
-        if _linux_in_tree(int(entry.name), excluded):
-            continue
-        # Match the normal native-process ownership check: a proven detached
-        # Codex infrastructure daemon is not itself an interactive session.
-        # Unknown binaries/arguments, terminals and actual clients still block.
-        if provider == 'codex' and _linux_codex_service(entry, argv, root):
-            continue
+        seen.add(pid)
         try:
-            cwd = (entry / 'cwd').resolve(strict=True)
-            if cwd == root or root in cwd.parents:
-                return True
-        except (FileNotFoundError, ProcessLookupError):
-            if process_state({'pid': int(entry.name)}) != 'dead':
-                return True
-        except OSError:
-            return True
+            if 'parents' in row:
+                pid = row['parents'].get(pid, 0)
+            elif WINDOWS:
+                import psutil
+                try: pid = psutil.Process(pid).ppid()
+                except psutil.Error: return False
+            else:
+                pid = parent_and_names(pid)[0]
+        except (OSError, IndexError, ValueError):
+            return False
     return False
+
+
+def _service_kind(row, root):
+    """Background infrastructure keeps the folder it was started from; it is not a chat."""
+    if row['provider'] == 'claude':
+        return 'claude-service' if (native_conversations.claude_service(row['argv'])
+                                    and _conversations(row) is None) else None
+    if WINDOWS or not row['argv']:
+        return None
+    if platform.system()=='Darwin':
+        if _ps('-p',str(row['pid']),'-o','tty=') != '??': return None
+        try: executable = Path(row['argv'][0]).resolve(strict=True)
+        except OSError: return None
+        return _codex_service_kind(executable, row['argv'], root=root, tty_nr=0)
+    return _linux_codex_service(Path('/proc')/str(row['pid']), row['argv'], root)
+
+
+def _conversations(row):
+    """Conversation IDs this process has open; None when the CLI does not tell."""
+    if row['provider'] == 'claude':
+        return native_conversations.claude_conversation(
+            row['pid'], process_identity(row['pid']).get('start_ticks'))
+    return native_conversations.codex_conversations(row['pid'])
+
+
+def _relation(row, session_ids, rows, root):
+    """Compare a process with Gaston's own conversations: same, other or unknown."""
+    if any(sid in row['argv'] for sid in session_ids):
+        return 'same'
+    if not session_ids:
+        return 'other'
+    found = _conversations(row)
+    if found is None and row['provider'] == 'codex':
+        # A terminal attached to the shared Codex service leaves the files to it.
+        held = [_conversations(other) for other in rows.values()
+                if other['provider'] == 'codex' and _service_kind(other, root) == 'codex-app-server']
+        # The service keeps a closed conversation loaded, so a match is not proof.
+        return 'other' if held and all(ids is not None and not ids & session_ids for ids in held) else 'unknown'
+    if found is None:
+        return 'unknown'
+    return 'same' if found & session_ids else 'other'
+
+
+def possible_native_chat(root, provider, session_id, *, exclude=(), ended=False):
+    """The process that may still run this conversation outside its recorded owner.
+
+    exclude holds live PIDs recorded for another role. Their process trees are
+    accounted for: an open Lead is not evidence of a surviving Builder. An
+    orphan is reparented away from them, and the session ID always counts.
+
+    A legacy lock has no child PID, so its chat is never assumed to have ended.
+    ended=True means the recorded provider is proven dead: a process whose
+    folder cannot be read is then no evidence either.
+    """
+    root = Path(root).resolve()
+    rows = _provider_processes()
+    if rows is None:
+        return {'pid':None,'provider':provider}
+    excluded = set(exclude)
+    for row in rows.values():
+        if row['provider'] != provider or row['pid'] == os.getpid():
+            continue
+        relation = _relation(row, {session_id} if session_id else set(), rows, root)
+        if relation == 'same' and not _service_kind(row, root):
+            return row
+        if _in_managed_tree(row, excluded) or _service_kind(row, root):
+            continue
+        if session_id and relation == 'other':
+            continue
+        folder = _process_folder(row['pid'])
+        if folder is None:
+            if not ended and not WINDOWS and process_state(row) != 'dead':
+                return row
+        elif folder == root or root in folder.parents:
+            return row
+    return None
 
 
 def _codex_service_kind(executable, argv, *, root, tty_nr):
@@ -406,81 +484,60 @@ def _linux_codex_service(entry, argv, root):
         return None
 
 
-def native_processes(root, *, exclude=(), include_services=False):
-    """Same-workspace Linux provider processes, excluding proven managed trees.
+def native_processes(root, *, exclude=(), include_services=False, session_ids=None):
+    """Claude and Codex processes of this workspace, excluding proven managed trees.
 
     Only report PID/provider (never argv, prompts or credentials). A native CLI
-    started outside Gaston may not have a lock or registered session. On hosts
-    without procfs the external-process check is unavailable; role locks still
-    apply. Do not kill processes or infer that an unreadable process is stale.
+    started outside Gaston may not have a lock or registered session. Do not kill
+    processes or infer that an unreadable process is stale.
+
+    With session_ids ({provider: IDs}) each row says whether it is one of these
+    conversations, and one that is open from another folder is reported too.
     """
     root = Path(root).resolve()
-    if WINDOWS:
-        import psutil
-        result=[]; excluded=set(exclude)
-        for p in psutil.process_iter(['pid','name','cmdline','username']):
-            try:
-                if p.pid==os.getpid():continue
-                names=[p.info['name'] or '', *[Path(w).name for w in (p.info['cmdline'] or [])[:3]]]
-                provider=provider_name(names)
-                if provider is None:continue
-                parent=p
-                while parent is not None:
-                    if parent.pid in excluded:break
-                    parent=parent.parent()
-                else:
-                    pass
-                if parent is not None and parent.pid in excluded:continue
-                cwd=Path(p.cwd()).resolve()
-                if cwd==root or root in cwd.parents:result.append({'pid':p.pid,'provider':provider})
-            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-                # An unreadable external process cannot establish workspace ownership.
-                continue
-        return sorted(result,key=lambda row:row['pid'])
-    proc = Path('/proc')
-    if not proc.is_dir():
-        if platform.system()!='Darwin': return []
-        rows=_mac_processes()
-        if rows is None: return []
-        excluded=set(exclude)
-        result=[]
-        for pid,(_,names,_) in rows.items():
-            provider=provider_name(names)
-            if not provider: continue
-            if _mac_in_tree(pid, excluded, rows): continue
-            cwd=_mac_cwd(pid)
-            if cwd is not None and (cwd==root or root in cwd.parents): result.append({'pid':pid,'provider':provider})
-        return sorted(result,key=lambda row:row['pid'])
+    rows = _provider_processes() or {}
     excluded = set(exclude)
     result = []
-    for entry in proc.iterdir():
-        if not entry.name.isdigit():
+    for row in rows.values():
+        if row['pid'] == os.getpid() or _in_managed_tree(row, excluded):
             continue
-        pid = int(entry.name)
-        if pid == os.getpid():
+        folder = _process_folder(row['pid'])
+        inside = folder is not None and (folder == root or root in folder.parents)
+        if not inside and session_ids is None:
             continue
-        try:
-            if entry.stat().st_uid != os.getuid():
+        kind = _service_kind(row, root)
+        if kind and not (include_services and inside):
+            continue
+        found = {'pid':row['pid'],'provider':row['provider'], **({'kind':kind} if kind else {})}
+        if session_ids is not None and not kind:
+            found['relation'] = _relation(row, session_ids.get(row['provider'], set()), rows, root)
+            if not inside and found['relation'] != 'same':
                 continue
-            argv = (entry/'cmdline').read_bytes().split(b'\0')
-            names = [(entry/'comm').read_text().strip(), *[Path(os.fsdecode(a)).name for a in argv[:3] if a]]
-            provider = next((p for p in PROVIDERS if any(n == p or n == p+'.js' or n.startswith(p+'-') for n in names)), None)
-            if not provider or process_state({'pid':pid}) == 'dead' or _linux_in_tree(pid, excluded):
-                continue
-            cwd = (entry/'cwd').resolve(strict=True)
-            if cwd == root or root in cwd.parents:
-                kind = _linux_codex_service(entry, argv, root) if provider=='codex' else None
-                if kind:
-                    if include_services:
-                        result.append({'pid':pid,'provider':provider,'kind':kind})
-                    continue
-                result.append({'pid':pid,'provider':provider})
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        except OSError:
-            # No positive workspace identity; avoid blocking unrelated projects.
-            continue
+        result.append(found)
     return sorted(result,key=lambda row:row['pid'])
+
+
+# Confirmed for this run only: another start asks again.
+_ACCEPTED_CHATS = set()
+PROGRAMS = {'claude':'Claude Code', 'codex':'Codex'}
+
+
+def _owner_problem(owner):
+    if owner.get('host') != socket.gethostname():
+        return f"it was opened on a computer named {owner.get('host') or 'unknown'}, so Gaston cannot check whether it is still open"
+    since = f", since {owner['since']}" if owner.get('since') else ''
+    return f"Gaston is already open for this project (PID {owner.get('pid')}{since}). Use that window or close it"
+
+
+def describe_conflicts(rows):
+    lines = []
+    for row in rows:
+        name = f"{PROGRAMS[row['provider']]} (PID {row['pid']})"
+        lines.append(f'{name} already has this project\'s Gaston conversation open. Close it there, then run dev again.'
+                     if row.get('relation') == 'same' else
+                     f'{name} is open in this folder, and Gaston cannot tell whether it is its own conversation. '
+                     'Close it, or run dev in a terminal to choose.')
+    return ' '.join(lines) + ' Gaston did not stop anything.'
 
 
 class Store:
@@ -646,9 +703,10 @@ class Store:
             return 'not locked'
         if owner is not None:
             if not owner.get('host') or process_state(owner) != 'dead':
-                raise RuntimeError('Session owner is live or unknown')
+                raise RuntimeError(_owner_problem(owner))
             if owner.get('child') and provider_child_active(owner['child']):
-                raise RuntimeError('Native provider child is live or unknown')
+                raise RuntimeError(f"{PROGRAMS[provider]} from an earlier Gaston run is still working (PID {owner['child'].get('pid')}). "
+                                   'Wait for it to finish or close it.')
         binding = self.get(provider, role)
         sid = (binding or {}).get('id')
         if activity is not None:
@@ -666,8 +724,12 @@ class Store:
             if activity.get('native_process') and process_state(activity['native_process']) != 'dead':
                 raise RuntimeError('Native activity process is live or unknown')
         others = self._live_children(roles=[r for r in ROLES if r != role])
-        if possible_native_chat(self.root, provider, sid, exclude=others):
-            raise RuntimeError('A native provider chat may still be active')
+        surviving = possible_native_chat(self.root, provider, sid, exclude=others,
+                                         ended=bool(owner and owner.get('child')))
+        if surviving:
+            raise RuntimeError('A native provider chat may still be active: '+PROGRAMS[provider]
+                               +(f" (PID {surviving['pid']})" if surviving['pid'] else '')
+                               +' may be the conversation of an earlier Gaston run. Close it, then try again.')
         # The lock and marker are reconciled as one operation under the guard.
         if activity is not None:
             marker.unlink()
@@ -708,11 +770,9 @@ class Store:
                     continue
         return known
 
-    def unmanaged_native(self, *, include_managed=False, include_services=False):
-        known = []
-        if not include_managed:
-            known = self._live_children()
-        return native_processes(self.root,exclude=known, **({'include_services':True} if include_services else {}))
+    def unmanaged_native(self, *, include_managed=False, include_services=False, session_ids=None):
+        known = [] if include_managed else self._live_children()
+        return native_processes(self.root, exclude=known, include_services=include_services, session_ids=session_ids)
 
     def lead_caller(self, lease, provider, pid):
         """Check lease and nearest provider ancestor; an inherited token is insufficient."""
@@ -740,11 +800,29 @@ class Store:
                     raise RuntimeError(f'{provider}/{role} is active or ownership is uncertain. Close it before setup.')
         self.assert_no_unmanaged_native()
 
+    def open_chats(self):
+        """Claude and Codex sessions opened outside Gaston that share this folder or a conversation.
+
+        relation: 'same' runs one of Gaston's own conversations, 'other' provably
+        does not, and 'unknown' could not be compared.
+        """
+        data = self.load()['sessions']
+        ids = {provider:{entry['id'] for entry in data[provider].values() if entry} for provider in PROVIDERS}
+        return self.unmanaged_native(session_ids=ids)
+
+    @staticmethod
+    def accept_chat(row):
+        """The developer confirmed that this exact process is not Gaston's conversation."""
+        _ACCEPTED_CHATS.add((row['pid'], process_identity(row['pid']).get('start_ticks')))
+
+    def conflicting_chats(self):
+        return [row for row in self.open_chats() if row.get('relation') != 'other'
+                and (row['pid'], process_identity(row['pid']).get('start_ticks')) not in _ACCEPTED_CHATS]
+
     def assert_no_unmanaged_native(self):
-        conflicts = self.unmanaged_native()
+        conflicts = self.conflicting_chats()
         if conflicts:
-            detail = ', '.join(f"{r['provider']} PID {r['pid']}" for r in conflicts)
-            raise RuntimeError('Unmanaged native AI chat in this workspace: '+detail+'. Close it normally or investigate via dev sessions; no process was terminated.')
+            raise RuntimeError(describe_conflicts(conflicts))
 
     @contextmanager
     def locked(self, provider, role=None):

@@ -65,8 +65,8 @@ class OwnershipTests(unittest.TestCase):
     def test_unmanaged_lead_without_lock_is_detected(self):
         with tempfile.TemporaryDirectory() as td:
             store=ss.Store(Path(td))
-            with patch.object(store,'unmanaged_native',return_value=[{'pid':55,'provider':'claude'}]):
-                with self.assertRaisesRegex(RuntimeError,'Unmanaged native AI chat'):
+            with patch.object(store,'unmanaged_native',return_value=[{'pid':55,'provider':'claude','relation':'unknown'}]):
+                with self.assertRaisesRegex(RuntimeError,r'Claude Code \(PID 55\) is open in this folder'):
                     with store.locked('codex','reviewer'): pass
                 self.assertFalse(store.locks.exists())
 
