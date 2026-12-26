@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import acceptance_audit
 import documentation_review
+import orchestration
 import workspace_git
 
 
@@ -117,6 +118,66 @@ class FingerprintTests(Repository):
         changes = workspace_git.existing_changes(self.root)
         self.assertEqual(changes['app/main.py'], 'deleted')
         self.assertEqual(workspace_git.changed_existing_files(self.root, changes), [])
+
+
+class OutputFolderTests(Repository):
+    """build, dist and target are output, except for source that no build writes there."""
+
+    def setUp(self):
+        super().setUp()
+        self.page = self.write('app/build/page.tsx', 'export default 1')
+        self.write('app/build/summary.json', '1')
+        self.write('web/dist/app.js', '1')
+        self.write('web/dist/types.d.ts', '1')
+
+    def test_new_and_committed_source_is_evidence_and_output_is_not(self):
+        self.assertEqual(workspace_git.changed_paths(self.root), ['app/build/page.tsx'])
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'all')
+        first = self.fingerprint()
+        self.write('web/dist/app.js', '2')
+        self.write('web/dist/types.d.ts', '2')
+        self.write('app/build/summary.json', '2')
+        self.assertEqual(self.fingerprint(), first)
+        self.assertEqual(workspace_git.changed_paths(self.root), [])
+        self.assertTrue(workspace_git.clean(self.root))
+        self.page.write_text('export default 2')
+        self.assertNotEqual(self.fingerprint(), first)
+        self.assertEqual(workspace_git.changed_paths(self.root), ['app/build/page.tsx'])
+        patch_text, _ = workspace_git.review_evidence(self.root)
+        self.assertIn('export default 2', patch_text)
+        self.assertNotIn('app.js', patch_text)
+        self.git('rm', '-qf', 'app/build/page.tsx')
+        self.assertEqual(workspace_git.existing_changes(self.root), {'app/build/page.tsx': 'deleted'})
+
+    def test_projects_without_git_follow_the_same_rule(self):
+        import workspace_snapshot
+        files = workspace_snapshot.scan(self.root, [], [self.root])
+        self.assertIn('app/build/page.tsx', files)
+        self.assertFalse([name for name in files if 'dist' in name or name.endswith('summary.json')])
+
+    def test_the_editor_accepts_exactly_what_the_evidence_shows(self):
+        self.assertEqual(orchestration.path_for(self.root, 'app/build/page.tsx'), self.page)
+        self.assertEqual(orchestration.normalize_scope(self.root, ['app/build']), ['app/build'])
+        for name in ('web/dist/app.js', 'web/dist/types.d.ts', 'web/venv/a.ts', 'node_modules/a/b.ts'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Private or unsafe'):
+                orchestration.path_for(self.root, name)
+        with self.assertRaisesRegex(ValueError, 'Private or unsafe'):
+            orchestration.normalize_scope(self.root, ['web/dist'])
+
+
+class SecretNameTests(Repository):
+    def test_code_about_secrets_is_ordinary_source(self):
+        for name in ('lib/credentials_screen.dart', 'app/secret_santa.php', 'app/models/credential.rb',
+                     'src/Credentials.cs', 'web/SecretList.tsx', 'web/private-key.vue', 'db/V3__credentials.sql'):
+            with self.subTest(name=name):
+                self.assertEqual(orchestration.path_for(self.root, name), self.root/name)
+
+    def test_files_that_hold_secrets_stay_refused(self):
+        for name in ('credentials', 'credentials.json', 'config/secrets.yaml', 'aws-credentials.txt',
+                     'app.secret', 'private_key', 'prod.secrets.properties', 'secrets.tfvars', 'server.pem', '.env.local'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                orchestration.path_for(self.root, name)
 
 
 class LinkedChangeTests(Repository):
