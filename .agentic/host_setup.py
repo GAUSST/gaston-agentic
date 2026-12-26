@@ -40,20 +40,6 @@ def is_wsl():
     return platform.system() == 'Linux' and ('microsoft' in platform.release().lower() or bool(os.environ.get('WSL_DISTRO_NAME')))
 
 
-def host_description():
-    system = platform.system()
-    if is_wsl():
-        return 'Windows Subsystem for Linux (WSL)'
-    if system == 'Darwin':
-        return 'macOS (' + platform.machine() + ')'
-    if system == 'Linux':
-        try:
-            return platform.freedesktop_os_release().get('PRETTY_NAME', 'Linux')
-        except (AttributeError, OSError):
-            return 'Linux'
-    return system
-
-
 def refresh_tool_path():
     """Use installed Homebrew keg-only tools without editing shell profiles.
 
@@ -82,23 +68,31 @@ def refresh_tool_path():
     os.environ['PATH'] = os.pathsep.join(paths)
 
 
-def manual_guidance(names):
-    if platform.system() == 'Windows':
-        hints = []
-        if 'mysql' in names: hints.append('Install the official MySQL command-line client without starting a local server; ensure mysql.exe is on PATH.')
-        if 'psql' in names: hints.append('Install only Command Line Tools from https://www.postgresql.org/download/windows/ (deselect server, pgAdmin and Stack Builder). Restart the terminal if needed.')
-        if 'docker' in names: hints.append('Install/start Docker Desktop for Windows in Linux-container mode.')
-        if 'curl' in names: hints.append('Windows 11 includes curl.exe; repair Windows or its PATH if missing.')
-        if 'php' in names: hints.append('Install PHP from https://windows.php.net/download/ and add php.exe to PATH.')
-        if 'composer' in names: hints.append('Install Composer from https://getcomposer.org/download/ and reopen the terminal.')
-        return ' '.join(hints)
-    if 'docker' not in names:
-        return 'Install the MySQL-compatible command-line client (mysql) using your distribution packages; no server is required.' if 'mysql' in names else ''
-    if is_wsl():
-        return 'Start Docker Desktop on Windows and enable WSL integration for this distribution (or configure a local Linux Docker engine explicitly).'
-    if platform.system() == 'Darwin':
-        return 'Install/start Docker Desktop or a compatible local Unix-socket Docker engine; Docker Desktop installation requires separate approval.'
-    return 'Install/start a supported local Docker engine using your distribution instructions; remote engines are not used.'
+def manual_guidance(names, lang='en'):
+    """Say where to get tools that no package manager here can install."""
+    windows, french = platform.system() == 'Windows', lang == 'fr'
+    if windows:
+        docker = ('Installez Docker Desktop pour Windows, avec des conteneurs Linux.', 'Install Docker Desktop for Windows, with Linux containers.')
+    elif is_wsl():
+        docker = ('Démarrez Docker Desktop sous Windows et activez l’intégration WSL pour cette distribution.',
+                  'Start Docker Desktop on Windows and enable WSL integration for this distribution.')
+    elif platform.system() == 'Darwin':
+        docker = ('Installez Docker Desktop ou un autre moteur Docker local.', 'Install Docker Desktop or another local Docker engine.')
+    else:
+        docker = ('Installez un moteur Docker local en suivant la documentation de votre distribution.',
+                  'Install a local Docker engine as your distribution describes.')
+    hints = {'docker': docker,
+             'mysql': ('mysql : installez le client en ligne de commande MySQL ; aucun serveur n’est nécessaire.',
+                       'mysql: install the MySQL command-line client; no server is needed.')}
+    if windows:
+        hints.update({
+            'psql': ('psql : https://www.postgresql.org/download/windows/, uniquement « Command Line Tools ».',
+                     'psql: https://www.postgresql.org/download/windows/, only "Command Line Tools".'),
+            'curl': ('curl : fourni avec Windows 11 ; vérifiez le PATH.', 'curl: included in Windows 11; check the PATH.'),
+            'php': ('php : https://windows.php.net/download/, puis ajoutez php.exe au PATH.',
+                    'php: https://windows.php.net/download/, then add php.exe to PATH.'),
+            'composer': ('composer : https://getcomposer.org/download/', 'composer: https://getcomposer.org/download/')})
+    return ' '.join(hints[name][0 if french else 1] for name in names if name in hints)
 
 
 def manager():
@@ -159,7 +153,7 @@ def install(missing, *, interactive, ask, lang='en'):
     if manual:
         print('    '+('Installation manuelle nécessaire : ' if french else 'Manual installation needed: ')+', '.join(manual))
     if manual:
-        guidance = manual_guidance(manual)
+        guidance = manual_guidance(manual, lang)
         if guidance: print('    '+guidance)
     if not commands:
         return 'unsupported'
@@ -655,6 +649,26 @@ def install_pgadmin_repo(spec):
                 if subprocess.run(prefix+['install','-D','-m','0644','--',str(src),str(dest)],check=False).returncode:return False
             return True
         except OSError:return False
+
+
+def docker_problem(lang='en') -> str | None:
+    """Say why containers cannot run and what to do, or None when they can."""
+    french = lang == 'fr'
+    prefix = local_docker()
+    if daemon_id(prefix):
+        system = docker_run(prefix,['info','--format','{{.OSType}}'],timeout=10)
+        if system and (system.stdout or '').strip() == 'windows':
+            return ('Docker exécute des conteneurs Windows. Passez aux conteneurs Linux dans son menu.' if french else
+                    'Docker runs Windows containers. Switch to Linux containers in its menu.')
+        return None
+    if not shutil.which('docker'):
+        return ('Docker n’est pas installé. Voir https://docs.docker.com/get-started/get-docker/' if french else
+                'Docker is not installed. See https://docs.docker.com/get-started/get-docker/')
+    state = run(['docker','info'],timeout=10)
+    if state and 'permission denied' in ((state.stdout or '')+(state.stderr or '')).lower():
+        return ('Votre compte ne peut pas utiliser Docker. Voir https://docs.docker.com/engine/install/linux-postinstall/' if french else
+                'Your account may not use Docker. See https://docs.docker.com/engine/install/linux-postinstall/')
+    return 'Docker ne fonctionne pas. Démarrez-le.' if french else 'Docker is not running. Start it.'
 
 
 def offer_mac_docker_install(*,interactive,ask,lang='en'):

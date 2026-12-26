@@ -6,11 +6,13 @@ NO_COLOR, dumb terminals, or test logs. This module never changes setup state.
 from __future__ import annotations
 import os
 import shutil
+import subprocess
 import sys
 import textwrap
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from contextvars import ContextVar
 
 CODES = {'blue': '94', 'green': '32', 'amber': '33', 'red': '31',
          'muted': '90', 'bold': '1'}
@@ -52,18 +54,164 @@ def slow_step(label: str, *, first=3.0, every=15.0, prefix='Still'):
         reporter.join()
 
 
-def step(number: int, label: str) -> None:
-    print('\n' + paint(f'STEP {number}/5', 'blue') + '  ' + paint(label, 'bold'))
+SYMBOLS = {'ok': ('✓', '+', 'green'), 'failed': ('✗', 'x', 'red'), 'note': ('!', '!', 'amber'),
+           'waiting': ('·', '-', 'muted'), 'running': ('⠹', '*', 'blue')}
+SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+
+
+def _encodable(text: str, stream=None) -> bool:
+    stream = sys.stdout if stream is None else stream
+    try:
+        text.encode(getattr(stream, 'encoding', None) or 'ascii')
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
+def symbol(state: str, *, stream=None) -> str:
+    """A status mark, in plain ASCII on a console that cannot print the usual one."""
+    mark, plain, tone = SYMBOLS[state]
+    return paint(mark if _encodable(mark, stream) else plain, tone, stream=stream)
+
+
+def status_line(state: str, label: str, value: str = '', *, width: int = 18, indent: int = 2) -> None:
+    text = f'{label:<{width}} {value}' if value else label
+    print(' ' * indent + symbol(state) + ' ' + text, flush=True)
+
+
+def shorten(names, *, limit: int = 3, more: str = '+{} more') -> str:
+    """Name a few entries and count the rest, so a large project stays readable."""
+    names = list(names)
+    if len(names) <= limit + 1:
+        return ', '.join(names)
+    return ', '.join([*names[:limit], more.format(len(names) - limit)])
+
+
+def can_redraw(stream=None) -> bool:
+    stream = sys.stdout if stream is None else stream
+    if not getattr(stream, 'isatty', lambda: False)() or os.environ.get('TERM') == 'dumb':
+        return False
+    # The classic Windows console prints cursor codes as text.
+    return os.name != 'nt' or bool(os.environ.get('WT_SESSION') or os.environ.get('TERM'))
+
+
+# Output of external commands goes here while a Checklist step runs.
+_COMMAND_LOG: ContextVar = ContextVar('gaston_command_log', default=None)
+
+
+def command_output() -> dict:
+    """subprocess arguments that keep a command's output out of a running checklist."""
+    log = _COMMAND_LOG.get()
+    if log is None:
+        return {}
+    log.flush()
+    return {'stdout': log, 'stderr': subprocess.STDOUT, 'stdin': subprocess.DEVNULL}
+
+
+class Checklist:
+    """Steps that run without questions: what is done, what runs now, what follows.
+
+    While a step runs, everything it and its commands print goes to the log.
+    """
+
+    def __init__(self, labels, log):
+        self.rows = [{'label': label, 'state': 'waiting', 'time': None} for label in labels]
+        self.log = log
+        self.out = sys.stdout
+        size = shutil.get_terminal_size(fallback=(90, 24))
+        self.columns = size.columns
+        self.redraw = can_redraw(self.out) and len(self.rows) + 2 < size.lines
+        self.frame = 0
+        self.width = min(max((len(row['label']) for row in self.rows), default=0) + 2, max(20, size.columns - 14))
+        if self.redraw:
+            self._write(''.join(self._text(row) + '\n' for row in self.rows))
+
+    def _write(self, text):
+        self.out.write(text)
+        self.out.flush()
+
+    def _text(self, row):
+        mark = symbol(row['state'], stream=self.out)
+        if row['state'] == 'running' and _encodable(SPINNER, self.out):
+            mark = paint(SPINNER[self.frame % len(SPINNER)], 'blue', stream=self.out)
+        elapsed = f"{row['time']:>4.0f}s" if row['time'] is not None and row['time'] >= 1 else ''
+        return f"  {mark} {row['label'][:self.width]:<{self.width}} {elapsed}".rstrip()
+
+    def _paint(self):
+        self._write(f'\x1b[{len(self.rows)}A' + ''.join('\r\x1b[2K' + self._text(row) + '\n' for row in self.rows))
+
+    def run(self, index: int, work):
+        """Run one step. work() returns None when it succeeded, else a reason."""
+        row, done, started = self.rows[index], threading.Event(), time.monotonic()
+        row.update(state='running', time=0)
+
+        def animate():
+            while not done.wait(.12 if self.redraw else 15):
+                row['time'] = time.monotonic() - started
+                if self.redraw:
+                    self.frame += 1
+                    self._paint()
+                else:
+                    self._write(self._text(row) + '\n')
+
+        painter = threading.Thread(target=animate, daemon=True)
+        painter.start()
+        token = _COMMAND_LOG.set(self.log)
+        reason = 'interrupted'
+        try:
+            print(f'\n== {row["label"]}', file=self.log, flush=True)
+            with redirect_stdout(self.log):
+                reason = work()
+            return reason
+        finally:
+            _COMMAND_LOG.reset(token)
+            self.log.flush()
+            done.set()
+            painter.join()
+            row.update(state='failed' if reason else 'ok', time=time.monotonic() - started)
+            self._paint() if self.redraw else self._write(self._text(row) + '\n')
+
+
+@contextmanager
+def busy(label: str):
+    """Name a check before it starts and clear the line when its result can be printed."""
+    if not can_redraw():
+        from setup_i18n import CURRENT_LANGUAGE
+        prefix = 'Toujours en cours :' if CURRENT_LANGUAGE.get() == 'fr' else 'Still'
+        with slow_step(label[:1].lower() + label[1:], prefix=prefix):
+            yield
+        return
+    out, done, started = sys.stdout, threading.Event(), time.monotonic()
+    label = label[:max(10, shutil.get_terminal_size(fallback=(90, 24)).columns - 12)]
+
+    def animate():
+        frame = 0
+        while True:
+            mark = SPINNER[frame % len(SPINNER)] if _encodable(SPINNER, out) else '*'
+            elapsed = time.monotonic() - started
+            out.write('\r\x1b[2K  ' + paint(mark, 'blue', stream=out) + ' ' + label + (f'  {elapsed:.0f}s' if elapsed >= 1 else ''))
+            out.flush()
+            frame += 1
+            if done.wait(.12):
+                break
+        out.write('\r\x1b[2K')
+        out.flush()
+
+    painter = threading.Thread(target=animate, daemon=True)
+    painter.start()
+    try:
+        yield
+    finally:
+        done.set()
+        painter.join()
 
 
 def section(label: str, *, indent=2) -> None:
     print(' ' * indent + paint(label, 'blue'))
 
 
-def heading(name: str, subheading: str = '') -> None:
-    print('\n' + paint(name.upper(), 'bold'))
-    if subheading:
-        print('  ' + paint(subheading, 'blue'))
+def heading_line(title: str, detail: str = '') -> None:
+    print(paint(title, 'bold') + ('  ' + paint(detail, 'muted') if detail else ''), flush=True)
 
 
 def result(label: str, status: str, *, detail: str = '', indent: int = 4) -> None:
@@ -95,16 +243,6 @@ def prompt_label(question: str, *, default: str | None = None) -> str:
         if sep:
             return paint(first, 'blue') + paint(sep + tail, 'muted')
     return paint(question, 'blue')
-
-
-def row(label: str, value: str, *, state: str = '', width: int = 11,
-        indent: int = 4) -> None:
-    suffix = paint(state, 'green' if state in ('Detected', 'Détecté') else 'muted') if state else ''
-    shown = f'{label:<{width}}' + ('  ' + suffix if suffix else '')
-    if value:
-        shown += ('  ' if state else '  ') + str(value)
-    print(' ' * indent + shown)
-
 
 
 def _terminal_mode_restorer(fd):

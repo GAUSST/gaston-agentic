@@ -173,8 +173,8 @@ def require_setup_complete(*, require_models=True):
             fail(f'Setup is incomplete: this project was set up in {saved_project or "an unknown folder"}. '
                  'If you moved, renamed or copied it, run dev init here to continue.')
         if data.get('ready') is False:
-            from setup_wizard import settle_project_choice
-            settled = settle_project_choice(ROOT, LOCAL, CFG_FILE)
+            from setup_wizard import settle_open_points
+            settled = settle_open_points(ROOT, LOCAL, CFG_FILE)
             if settled:
                 print(settled, flush=True)
                 data = json.loads(status.read_text(encoding='utf-8'))
@@ -1911,7 +1911,7 @@ def detect_project() -> dict:
 
 def setup_project(non_interactive: bool = False, yes: bool = False, language: str | None = None):
     """Repeatable guided setup. --yes never authorizes downloads or system changes."""
-    from setup_wizard import run_setup
+    from setup_flow import run_setup
     current = load_config() if CFG_FILE.exists() else {
       'models': {'codex_builder':'', 'codex_reviewer':'',
                  'claude_builder':'','claude_reviewer':''},
@@ -1924,7 +1924,7 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
         settle_open_chats()
         SESSIONS.assert_idle_for_setup()
         return run_setup(ROOT,current, interactive=not non_interactive,
-                         maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure, write_json=write_json,
+                         maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure,
                          config_file=CFG_FILE, local=LOCAL, language=language)
 
 
@@ -1935,7 +1935,7 @@ def finish_interrupted_setup():
     Every check of the wizard runs again with the saved choices, without
     questions or installations. A first setup still needs its answers.
     """
-    from setup_wizard import run_setup
+    from setup_flow import run_setup
     from platform_compat import file_lock
 
     def interrupted():
@@ -1967,7 +1967,7 @@ def finish_interrupted_setup():
         files = {path: path.read_bytes() for path in (CFG_FILE, LOCAL/'setup-progress.json', LOCAL/'setup-status.json')}
         with contextlib.redirect_stdout(io.StringIO()):
             run_setup(ROOT, load_config(), interactive=False, resuming=True, maestro_setup=maestro_setup,
-                      playwright_setup=playwright_tools.configure, write_json=write_json,
+                      playwright_setup=playwright_tools.configure,
                       config_file=CFG_FILE, local=LOCAL)
         report = json.loads((LOCAL/'setup-status.json').read_text(encoding='utf-8'))
         if report.get('ready') is not True:
@@ -1979,6 +1979,9 @@ def finish_interrupted_setup():
         removed = workspace_checks.removed_copy_checks(ROOT, saved, load_config())
         if removed: print(workspace_checks.removal_notice(removed), flush=True)
     print('Setup complete. Your saved choices are unchanged.', flush=True)
+    if report.get('unfinished'):
+        print(f'Not installed yet: {", ".join(report["unfinished"])}. Checks that need them stay blocked. '
+              'Run dev init to install them.', flush=True)
 
 
 def latest_task_id() -> str | None:
@@ -2981,7 +2984,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
-        return
+        from setup_flow import START
+        if ready != START: return
+        # Chosen on the last setup screen: continue as an ordinary start.
     if args.command=='uninstall':
         from uninstall import uninstall
         uninstall(ROOT)

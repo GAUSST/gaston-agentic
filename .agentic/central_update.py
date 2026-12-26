@@ -204,16 +204,27 @@ def current_version(folder: Path | None = None) -> str:
     return installed["tag"] if installed else "v" + metadata.version("gaston-agentic-cli")
 
 
-def suggest_update(*, output=print) -> None:
-    """Best-effort release notice for interactive init; never install or migrate."""
+def newer_release() -> tuple[str, str] | None:
+    """Best effort: the published and installed tags when an update exists."""
     from updater import latest, version
     try:
         current = current_version()
-        release = latest(OFFICIAL_REPOSITORY)
-        if version(release["tag"]) > version(current):
-            output(f'Gaston update available: {release["tag"]} (installed {current}). Run dev update to review.')
+        published = latest(OFFICIAL_REPOSITORY)["tag"]
+        return (published, current) if version(published) > version(current) else None
     except (OSError, RuntimeError, ValueError, KeyError):
-        return
+        return None
+
+
+def check_in_background():
+    """Look for an update while setup works. The result never waits: None until known.
+
+    GitHub can take many seconds to answer, or never answer, and setup must not
+    show an empty terminal for an optional notice.
+    """
+    import threading
+    found = []
+    threading.Thread(target=lambda: found.append(newer_release()), daemon=True).start()
+    return lambda: found[0] if found else None
 
 
 def _current_hook_script(folder: Path) -> Path:

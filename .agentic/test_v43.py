@@ -87,12 +87,12 @@ class HostInstallTests(unittest.TestCase):
         with patch.object(hs.shutil,'which',return_value='/usr/bin/psql'),patch.object(hs,'run',return_value=result(1)):
             self.assertFalse(hs.psql_ready())
 
-    def test_backend_offers_missing_client_and_not_running_cli_reinstall(self):
+    def test_backend_names_only_missing_packages(self):
         state={'Java >= 17':True,'Java test runner':True,'curl':True,'PostgreSQL client (psql)':False,'Docker engine (disposable PostgreSQL prerequisite)':False}
-        with tempfile.TemporaryDirectory() as td,patch.object(sw,'backend_test_readiness',return_value=state),patch.object(sw,'ok_bin',return_value=True),patch.object(hs,'install') as install,patch.object(hs,'local_docker',return_value=None),patch.object(hs,'offer_docker_start'):
-            sw.prepare_backend_essentials(Path(td),'backend',approved=True,lang='en')
-            self.assertEqual(install.call_args.args[0],['psql'])
-            install.reset_mock();sw.prepare_backend_essentials(Path(td),'backend',approved=False,lang='en');install.assert_not_called()
+        with tempfile.TemporaryDirectory() as td,patch.object(sw,'ok_bin',return_value=True):
+            self.assertEqual(sw.backend_packages(Path(td),'backend',state),['psql'])
+        with tempfile.TemporaryDirectory() as td,patch.object(sw,'ok_bin',return_value=False):
+            self.assertEqual(sw.backend_packages(Path(td),'backend',state),['psql','docker'])
 
     def test_remote_docker_host_rejected(self):
         with patch.object(hs.shutil,'which',return_value='/usr/bin/docker'),patch.dict(hs.os.environ,{'DOCKER_HOST':'tcp://remote:2375'}):
@@ -145,24 +145,29 @@ class SmokeTests(unittest.TestCase):
             state=hs.postgres_smoke(['docker'])
         self.assertEqual(state['status'],'failed');self.assertFalse(any(c[0]=='rm' for c in commands))
 
-    def test_noninteractive_never_runs_smoke(self):
-        with patch.object(hs,'local_docker',return_value=['docker']),patch.object(hs,'daemon_id',return_value='daemon'),patch.object(hs,'fingerprint',return_value=None),patch.object(hs,'postgres_smoke') as smoke:
-            ok,attempted,_=sw.postgres_setup_check(interactive=False,lang='en',progress={},save_progress=Mock())
-        self.assertFalse(ok or attempted);smoke.assert_not_called()
+    def check(self, fingerprint, progress, *, run, smoke=None):
+        save=Mock()
+        with patch.object(hs,'local_docker',return_value=['docker']),patch.object(hs,'daemon_id',return_value='daemon'),patch.object(hs,'fingerprint',return_value=fingerprint),patch.object(hs,'postgres_smoke',return_value=smoke) as started:
+            return sw.database_check('postgresql',run=run,progress=progress,save_progress=save)[0],started.call_count,save.call_count
 
-    def test_decline_and_reuse_matching_evidence(self):
+    def test_looking_never_starts_a_container(self):
+        self.assertEqual(self.check(None,{},run=False),(False,0,0))
+
+    def test_matching_evidence_is_reused(self):
         fp={'daemon':'daemon','image':'sha256:'+'a'*64}
-        with patch.object(hs,'local_docker',return_value=['docker']),patch.object(hs,'daemon_id',return_value='daemon'),patch.object(hs,'fingerprint',return_value=fp),patch.object(sw.sys.stdin,'isatty',return_value=True),patch.object(sw,'yesno',return_value=False) as asks,patch.object(hs,'postgres_smoke') as smoke:
-            self.assertEqual(sw.postgres_setup_check(interactive=True,lang='en',progress={},save_progress=Mock())[:2],(False,False))
-            asks.reset_mock()
-            self.assertEqual(sw.postgres_setup_check(interactive=True,lang='en',progress={'postgres_smoke':{'status':'pass','fingerprint':fp}},save_progress=Mock())[:2],(True,False))
-            asks.assert_not_called();smoke.assert_not_called()
+        self.assertEqual(self.check(fp,{'postgres_smoke':{'status':'pass','fingerprint':fp}},run=True),(True,0,0))
 
     def test_new_image_revalidates_and_saves_evidence(self):
-        fp={'daemon':'daemon','image':'sha256:'+'b'*64};progress={'postgres_smoke':{'status':'pass','fingerprint':{'daemon':'daemon','image':'old'}}};save=Mock()
-        with patch.object(hs,'local_docker',return_value=['docker']),patch.object(hs,'daemon_id',return_value='daemon'),patch.object(hs,'fingerprint',return_value=fp),patch.object(sw.sys.stdin,'isatty',return_value=True),patch.object(sw,'yesno',return_value=True),patch.object(hs,'postgres_smoke',return_value={'status':'pass','reason':'SQL successful','cleanup_confirmed':True}) as smoke:
-            self.assertEqual(sw.postgres_setup_check(interactive=True,lang='en',progress=progress,save_progress=save)[:2],(True,True))
-        self.assertEqual(progress['postgres_smoke']['fingerprint'],fp);save.assert_called_once();smoke.assert_called_once()
+        fp={'daemon':'daemon','image':'sha256:'+'b'*64};progress={'postgres_smoke':{'status':'pass','fingerprint':{'daemon':'daemon','image':'old'}}}
+        passed={'status':'pass','reason':'SQL successful','cleanup_confirmed':True}
+        self.assertEqual(self.check(fp,progress,run=False),(False,0,0))
+        self.assertEqual(self.check(fp,progress,run=True,smoke=passed),(True,1,1))
+        self.assertEqual(progress['postgres_smoke']['fingerprint'],fp)
+
+    def test_no_docker_engine_is_not_a_pass(self):
+        with patch.object(hs,'local_docker',return_value=None),patch.object(hs,'postgres_smoke') as smoke:
+            self.assertFalse(sw.database_check('postgresql',run=True,progress={},save_progress=Mock())[0])
+        smoke.assert_not_called()
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

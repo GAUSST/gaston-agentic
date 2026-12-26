@@ -80,7 +80,9 @@ def _central_init(options: list[str] | None = None, *, fresh=False) -> int:
         raise RuntimeError('A trusted, externally installed Gaston engine is required')
     from gaston_engine.project_layout import initialize_project
     root, created = initialize_project(target, engine_version=(os.environ.get('GASTON_ACTIVE_VERSION') or ('v' + metadata.version('gaston-agentic-cli'))).removeprefix('v'), fresh=fresh)
-    if created:
+    if interactive:
+        pass  # Setup introduces itself on its first screen.
+    elif created:
         print('Gaston central project adapter created: ' + str(root / '.gaston/project.json'))
     else:
         print('Gaston central project adapter already exists: ' + str(root / '.gaston/project.json'))
@@ -237,8 +239,6 @@ def main():
                 # Help and option errors need no project. Exits here for either.
                 # An existing project keeps its own version and recovery checks.
                 _central_module('cli_arguments', start).parser().parse_args(arguments)
-            if initializing and sys.stdin.isatty() and '--non-interactive' not in arguments:
-                _central_module('central_update', start).suggest_update()
             if mode == 'central':
                 root, kind = find_project(start, allow_new=initializing)
                 if initializing and (kind == 'new' or arguments == ['init']):

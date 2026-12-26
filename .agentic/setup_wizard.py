@@ -1,11 +1,8 @@
-"""Guided, repeatable first-run and repair wizard.
+"""Probes, choices and provider steps that setup is built from.
 
-Never asserts that missing project-specific DB/E2E tests were automatically created.
-Installs testing tools only after one explicit category-level approval.
-Existing fully configured testing categories are detected and skipped.
+setup_flow.py owns the order: what is shown, asked, installed and reported.
 """
 from __future__ import annotations
-from project_layout import project_state, project_state_name, project_root
 import json
 import os
 from pathlib import Path
@@ -17,13 +14,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import datetime as dt
 import threading
 import time
 from setup_i18n import CURRENT_LANGUAGE, translate
-from model_menu import (effort_choices,
-                        valid_model_id, normalize_models,
-                        model_selection_error, pick_effort, pick_role_model)
+from model_menu import effort_choices, valid_model_id
 import terminal_ui as ui
 import host_setup
 
@@ -35,22 +29,8 @@ def tr(lang: str, english: str, french: str) -> str:
     return french if lang == 'fr' else english
 
 
-def choose_language(current: dict, *, interactive: bool, language: str | None = None,
-                    force_prompt: bool = False) -> str:
-    """Reuse a saved language; only ask on first setup or explicit reconfiguration."""
-    stored = current.get('preferences', {}).get('setup_language')
-    saved = stored if stored in ('en', 'fr') else 'en'
-    if language is not None:
-        if language not in ('fr', 'en'):
-            raise ValueError('Language must be fr or en')
-        return language
-    if not interactive:
-        return saved
-    if stored in ('en', 'fr') and not force_prompt:
-        print('  Langue : Français (enregistrée)' if saved == 'fr'
-              else '  Language: English (saved)')
-        return saved
-    ui.heading(TOOL_NAME, 'Language / Langue')
+def choose_language(saved: str) -> str:
+    """Ask for the setup language; an empty answer returns the saved one."""
     print('  1. English')
     print('  2. Français')
     default_label = 'Français' if saved == 'fr' else 'English'
@@ -60,8 +40,10 @@ def choose_language(current: dict, *, interactive: bool, language: str | None = 
         answer = input(ui.prompt_label(question, default='[défaut' if saved == 'fr' else '[default')).strip().lower()
         if answer in ('fr', '2', 'français', 'francais'):
             return 'fr'
-        if answer in ('en', '1', 'english', ''):
-            return saved if answer == '' else 'en'
+        if answer in ('en', '1', 'english'):
+            return 'en'
+        if not answer:
+            return saved
         print(tr(saved, '  Unknown language; please choose again.',
                  '  Langue inconnue ; veuillez réessayer.'))
 
@@ -100,103 +82,6 @@ def _load_progress(local: Path, root: Path) -> dict:
         pass
     return {'schema': 1, 'workspace': str(root), 'state': 'new',
             'steps': {}, 'approvals': {}}
-
-
-def report_registered_sessions(registry, builder: str, reviewer: str, lang: str) -> None:
-    """Reuse only Gaston-enrolled sessions, never request or auto-enroll arbitrary IDs."""
-    pending = False
-    for agent, role in ((builder, 'builder'), (reviewer, 'reviewer')):
-        entry = registry.get(agent, role)
-        if entry:
-            print(f'    {agent}/{role}: {entry["id"]} (' + tr(lang, 'preserved', 'conservée') + ')')
-        else:
-            print(f'    {agent}/{role}: ' + tr(lang,
-                'will be created automatically on first use',
-                'sera créée automatiquement à la première utilisation'))
-            pending = True
-    if pending:
-        print(tr(lang, '    No session IDs to enter.',
-                      '    Aucun identifiant de session à saisir.'))
-
-
-def waiting(lang, en, fr):
-    """Announce a silent setup step only when it turns out to be slow. Never wrap a question."""
-    return ui.slow_step(tr(lang, en, fr), prefix=tr(lang, 'Still', 'Toujours en cours :'))
-
-
-def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) -> bool:
-    """Read-only preflight. Interactive installs require explicit GO consent."""
-    root = Path(root).resolve()
-    from stack_inventory import discover as discover_inventory
-    with waiting(lang, 'looking for the applications in this project', 'recherche des applications du projet'):
-        discovered = discover_stacks(root)
-        inventory = discover_inventory(root)
-    pref = current.get('preferences', {})
-    selected_e2e = pref.get('mobile_e2e', 'maestro')
-    ui.heading(TOOL_NAME, tr(lang, 'Setup plan', 'Plan d’installation'))
-    print(tr(lang, f'  Workspace: {root}', f'  Espace de travail : {root}'))
-    print(tr(lang, '  Detected Java projects: ', '  Projets Java détectés : ') +
-          (', '.join(discovered['java']) if discovered['java'] else tr(lang, 'none', 'aucun')))
-    print(tr(lang, '  Detected Flutter projects: ', '  Projets Flutter détectés : ') +
-          (', '.join(discovered['flutter']) if discovered['flutter'] else tr(lang, 'none', 'aucun')))
-    for entry in inventory:
-        print('  '+entry['path']+' : '+', '.join(entry['technologies']))
-    def provider_status(agent):
-        if not ok_bin(agent):
-            return tr(lang, 'missing', 'absent')
-        with waiting(lang, f'checking the {agent} sign-in', f'vérification de la connexion {agent}'):
-            auth = check_auth(agent)
-        status = tr(lang, 'signed in', 'connecté') if auth is True else (
-            tr(lang, 'not signed in', 'non connecté') if auth is False else
-            tr(lang, 'login unverified', 'connexion non vérifiée'))
-        return tr(lang, 'installed', 'installé') + ', ' + status
-
-    if selected_e2e == 'maestro':
-        installed = bool(ok_bin('maestro') or (Path.home()/'.maestro/bin/maestro').is_file())
-        print(tr(lang, f'  Mobile testing: Maestro ({"installed" if installed else "missing"})',
-                       f'  Tests mobiles : Maestro ({"installé" if installed else "absent"})'))
-    else:
-        print(tr(lang, f'  Mobile testing: {selected_e2e}', f'  Tests mobiles : {selected_e2e}'))
-    current_mode = pref.get('provider_mode')
-    mode_labels={'codex':('Codex only','Codex seul'),
-                 'claude':('Claude only','Claude seul'),
-                 'both':('Both','Les deux')}
-    if current_mode in mode_labels:
-        label=mode_labels[current_mode]
-        print(tr(lang, f'  AI mode: {label[0]} (saved)',f'  Configuration IA : {label[1]} (enregistrée)'))
-    else:
-        print(tr(lang, '  AI mode: not selected yet', '  Configuration IA : à choisir'))
-    print(f'  Codex: {provider_status("codex")}')
-    print(f'  Claude: {provider_status("claude")}')
-    print()
-    ui.section(tr(lang, 'Setup steps', 'Étapes de configuration'))
-    items = [
-        ('Detect projects and Git repositories',
-         'Détecter les projets et les dépôts Git'),
-        ('Check Serena and relevant development/testing tools',
-         'Vérifier Serena et les outils de développement et de test pertinents'),
-        ('Choose AI assistants, sign in and prepare managed sessions',
-         'Choisir les assistants IA, se connecter et préparer les sessions gérées'),
-        ('Report current project test readiness (new repos are auto-detected later)',
-         'Afficher les tests des projets actuels (nouveaux dépôts détectés automatiquement)'),
-        ('Summary', 'Résumé'),
-    ]
-    for i, (en, fr) in enumerate(items, 1):
-        print(f'  {i}. {tr(lang,en,fr)}')
-    print()
-    ui.note(tr(lang, 'Nothing has been installed or changed yet from this run.',
-                      'Aucune installation ni modification effectuée pendant cette exécution.'), indent=2)
-    if not interactive:
-        print(tr(lang, '  Non-interactive mode: no external installs; local status may be updated.',
-                       '  Mode non interactif : aucune installation externe ; état local mis à jour si nécessaire.'))
-        return True
-    response = input(ui.prompt_label(tr(lang, '  Type GO to start setup (anything else cancels): ',
-                                      '  Tapez GO pour lancer la configuration (sinon annulation) : '))).strip()
-    if response.lower() != 'go':
-        print(tr(lang, '  Setup cancelled. No configuration was changed.',
-                       '  Configuration annulée. Aucune modification effectuée.'))
-        return False
-    return True
 
 
 def probe(argv, *, cwd=None, timeout=12):
@@ -290,10 +175,9 @@ def visible_run(argv, *, label, timeout, cwd=None, capture_output=False,
         use_stream = inactivity_timeout is not None and not capture_output
         proc = subprocess.Popen(
             argv, cwd=cwd,
-            stdout=subprocess.PIPE if (capture_output or use_stream) else None,
-            stderr=(subprocess.STDOUT if use_stream else
-                    subprocess.PIPE if capture_output else None),
             text=capture_output,
+            **({'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE} if capture_output else
+               {'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if use_stream else ui.command_output()),
             **__import__('platform_compat').popen_kwargs(), **kwargs)
         if use_stream:
             last_activity = time.monotonic()
@@ -495,59 +379,54 @@ def prompt(question, default='', *, interactive=True, optional=False):
     return value if value else default
 
 
+def install_command(agent: str) -> str:
+    """The provider's documented command for installing its assistant by hand."""
+    if agent == 'codex':
+        return 'npm install -g @openai/codex'
+    if platform.system() == 'Windows':
+        return 'winget install Anthropic.ClaudeCode'
+    return 'curl -fsSL https://claude.ai/install.sh | bash'
+
+
 def install_agent(agent, *, interactive, lang='en'):
+    """Install a missing assistant from its official source after one yes."""
     if ok_bin(agent): return True
     if not interactive:
         return False
-    print(tr(lang, f'    {agent} is missing.', f'    {agent} est absent.'))
+    name = {'claude': 'Claude Code', 'codex': 'Codex'}[agent]
+    windows = platform.system() == 'Windows'
+    needed = {'codex': ['npm'], 'claude': ['winget'] if windows else ['curl', 'bash']}[agent]
+    guide = {'codex': 'https://nodejs.org/', 'claude': 'https://code.claude.com/docs/en/setup'}[agent]
+    absent = [tool for tool in needed if not ok_bin(tool)]
+    if absent:
+        print(tr(lang, f'    {name} needs {", ".join(absent)} first. See {guide}, then run dev init again.',
+                       f'    {name} nécessite d’abord {", ".join(absent)}. Voir {guide}, puis relancez dev init.'))
+        return False
+    print(tr(lang, f'    {name} is not installed. Its official installer: {install_command(agent)}',
+                   f'    {name} n’est pas installé. Son installateur officiel : {install_command(agent)}'))
+    if not yesno(tr(lang, f'Install {name} now?', f'Installer {name} maintenant ?'), default=True, interactive=True, lang=lang):
+        return False
+    label = tr(lang, f'Installing {name}', f'Installation de {name}')
     if agent == 'codex':
-        print(tr(lang,'    Official npm distribution: npm install -g @openai/codex',
-                      '    Distribution npm officielle : npm install -g @openai/codex'))
-        if not ok_bin('npm'):
-            print(tr(lang,'    Install Node.js/npm first: https://nodejs.org/',
-                          '    Installez d’abord Node.js/npm : https://nodejs.org/'))
-            return False
-        if yesno('Install Codex through npm now?',interactive=interactive):
-            result = visible_run(['npm','install','-g','@openai/codex'],label='Install Codex',timeout=600)
-            if result.returncode: print(tr(lang,'    Codex installation failed; inspect npm output.',
-                                                   '    Installation de Codex échouée ; vérifiez les messages npm.'))
+        result = visible_run(['npm','install','-g','@openai/codex'],label=label,timeout=600)
+    elif windows:
+        result = visible_run(['winget','install','--id','Anthropic.ClaudeCode','--exact',
+                              '--accept-package-agreements','--accept-source-agreements'],label=label,timeout=600)
     else:
-        if platform.system() == 'Windows':
-            print(tr(lang,'    Native Windows distribution: winget install Anthropic.ClaudeCode',
-                          '    Distribution native Windows : winget install Anthropic.ClaudeCode'))
-            if not ok_bin('winget'):
-                print('    Install Claude Code from https://code.claude.com/docs/en/setup and rerun dev init.')
+        # Saved first, so a cut-off download is never executed.
+        with tempfile.TemporaryDirectory(prefix='agentic-claude-') as folder:
+            script = Path(folder)/'claude-install.sh'
+            result = visible_run(['curl','-fLSs','https://claude.ai/install.sh','-o',str(script)],label=label,timeout=120,capture_output=True)
+            if result.returncode or not script.is_file() or script.stat().st_size < 100:
+                print(tr(lang, '    The installer could not be downloaded from claude.ai. Check the Internet connection.',
+                               '    L’installateur n’a pas pu être téléchargé depuis claude.ai. Vérifiez la connexion Internet.'))
                 return False
-            if yesno('Install native Claude Code with WinGet?',interactive=interactive):
-                result=visible_run(['winget','install','--id','Anthropic.ClaudeCode','--exact',
-                                    '--accept-package-agreements','--accept-source-agreements'],
-                                   label='Install native Claude Code',timeout=600)
-                if result.returncode:
-                    print('    Claude Code WinGet installation failed; inspect output.')
-            import host_setup
-            host_setup.refresh_tool_path()
-            return ok_bin('claude')
-        print(tr(lang,'    Official Claude Code installer: https://claude.ai/install.sh',
-                      '    Installateur officiel Claude Code : https://claude.ai/install.sh'))
-        if not (ok_bin('curl') and ok_bin('bash')):
-            print(tr(lang,'    curl and bash required for native installer; see official docs.',
-                          '    curl et bash sont requis ; consultez la documentation officielle.'))
-            return False
-        if yesno('Download and execute the official Claude Code installer?',interactive=interactive):
-            with tempfile.TemporaryDirectory(prefix='agentic-claude-') as folder:
-                script = Path(folder)/'claude-install.sh'
-                result = visible_run(['curl','-fLSs','https://claude.ai/install.sh','-o',str(script)],label='Download Claude installer',timeout=120,capture_output=True)
-                if result.returncode or not script.is_file() or script.stat().st_size < 100:
-                    print(tr(lang,'    Could not download official installer.',
-                                  '    Téléchargement de l’installateur officiel impossible.'))
-                    return False
-                print(tr(lang,f'    Downloaded {script.stat().st_size} bytes from https://claude.ai/install.sh',
-                              f'    {script.stat().st_size} octets téléchargés depuis https://claude.ai/install.sh'))
-                if yesno('Execute this downloaded installer now?',interactive=interactive):
-                    result = visible_run(['bash',str(script)],label='Install Claude Code',timeout=600)
-                    if result.returncode: print(tr(lang,'    Claude installation failed; inspect the installer output.',
-                                                       '    Échec de l’installation de Claude ; vérifiez la sortie.'))
-    return ok_bin(agent)
+            result = visible_run(['bash',str(script)],label=label,timeout=600)
+    host_setup.refresh_tool_path()
+    if result.returncode or not ok_bin(agent):
+        print(tr(lang, f'    {name} was not installed. Its messages are above.', f'    {name} n’a pas été installé. Ses messages sont ci-dessus.'))
+        return False
+    return True
 
 
 def installed_java_major():
@@ -626,14 +505,16 @@ def stacks(root):
                  for paths in (found['java'], found['flutter']))
 
 
-# Earlier versions let the developer skip this choice and then refused to open.
+# Earlier versions refused to open after a skipped project choice or a failed test tool.
+TEST_TOOL_CHECKS = ('Backend ', 'Mobile ', 'Web ', 'Flutter SDK', 'Disposable ')
 PROJECT_CHOICES = {kind: f'Choose which {kind} project to manage on the next dev init run' for kind in ('Java', 'Flutter')}
 
 
-def settle_project_choice(root: Path, local: Path, config_file: Path) -> str | None:
-    """Finish a setup whose only open point is the choice of a main project.
+def settle_open_points(root: Path, local: Path, config_file: Path) -> str | None:
+    """Finish a setup whose only open points no longer prevent work.
 
-    Work covers every detected application, so the choice never prevents it.
+    Work covers every detected application, so the choice of a main project is
+    not needed. Checks that need a missing test tool stay blocked, not passed.
     Returns what to tell the developer, or None when nothing was settled.
     """
     root, status_file, progress_file = Path(root).resolve(), local/'setup-status.json', local/'setup-progress.json'
@@ -641,10 +522,12 @@ def settle_project_choice(root: Path, local: Path, config_file: Path) -> str | N
         status = json.loads(status_file.read_text(encoding='utf-8'))
         current = json.loads(config_file.read_text(encoding='utf-8'))
         blockers = status['blockers']
-        if (status.get('ready') is not False or status.get('project') != str(root) or not blockers
-                or not set(blockers) <= set(PROJECT_CHOICES.values())):
-            return None
         checks, project = status['checks'], current['project']
+        tools = [c for c in checks if c.get('status') == 'MISSING' and c['name'].startswith(TEST_TOOL_CHECKS)]
+        settled = {*PROJECT_CHOICES.values(), *(c['action'] for c in tools)}
+        if (status.get('ready') is not False or status.get('project') != str(root) or not blockers
+                or not set(blockers) <= settled):
+            return None
         progress = json.loads(progress_file.read_text(encoding='utf-8'))
         if progress['state'] != 'incomplete':
             return None
@@ -661,72 +544,19 @@ def settle_project_choice(root: Path, local: Path, config_file: Path) -> str | N
         for check in checks:
             if check.get('action') == action:
                 check.update(status='OK' if only else 'OPTIONAL', action=None if only else action)
+    for check in tools:
+        check['status'] = 'OPTIONAL'
     status.update(ready=True, blockers=[])
     progress.update(state='ready', serena_required=False)
     # The status goes last: an interruption before it repeats the whole step.
     _atomic_json(config_file, current)
     _atomic_json(progress_file, progress)
     _atomic_json(status_file, status)
-    return 'Setup complete. ' + ('; '.join(chosen) if chosen else 'Every detected application is available') + '.'
-
-
-def choose_stack_root(kind, choices, configured, root, *, interactive, lang='en'):
-    """Keep valid prior choices; auto-select unique match; ask only for ambiguity.
-
-    The user can still provide a custom relative location if scanning missed it.
-    Noninteractive setup never guesses between multiple candidates.
-    """
-    marker_names = ('pom.xml', 'build.gradle', 'build.gradle.kts') if kind == 'Java' else ('pubspec.yaml',)
-    def valid(relative):
-        if not isinstance(relative, str) or not relative or relative == '-': return False
-        candidate = (root / relative).resolve()
-        return candidate.is_relative_to(root) and candidate.is_dir() and any(
-            (candidate / marker).is_file() for marker in marker_names)
-
-    if valid(configured):
-        ui.result(tr(lang, f'{kind} project: {configured}', f'Projet {kind} : {configured}'), 'OK')
-        return configured
-    if configured not in (None, '', '-'):
-        ui.result(tr(lang, f'Previously configured {kind} path no longer exists: {configured}',
-                            f'Ancien projet {kind} introuvable : {configured}'), 'WARNING')
-    if len(choices) == 1:
-        ui.result(tr(lang, f'{kind} project: {choices[0]}', f'Projet {kind} : {choices[0]}'), 'OK')
-        return choices[0]
-    if len(choices) > 1:
-        ui.section(tr(lang,f'Multiple {kind} projects detected:',
-                      f'Plusieurs projets {kind} détectés :'), indent=4)
-        for i, item in enumerate(choices, 1): print(f'      {i}. {item}')
-        if interactive:
-            while True:
-                answer = prompt(tr(lang,
-                    f'Choose a {kind} project number or enter a relative path',
-                    f'Choisissez un numéro de projet {kind} ou saisissez un chemin relatif'),
-                    '', interactive=True, optional=True).strip()
-                if not answer: return None
-                numbered={str(i):item for i,item in enumerate(choices,1)}
-                if answer in numbered: return numbered[answer]
-                if valid(answer): return answer
-                print(tr(lang,f'    Invalid {kind} directory; please choose again.',
-                             f'    Répertoire {kind} invalide ; veuillez réessayer.'))
-        else:
-            print(tr(lang,f'    [MISSING] Ambiguous {kind} project; rerun dev init to choose.',
-                          f'    [MANQUANT] Projet {kind} ambigu ; relancez dev init pour choisir.'))
-        return None
-    if kind == 'Flutter':
-        ui.result(tr(lang, 'Flutter project not detected yet', 'Projet Flutter pas encore détecté'), 'INFO')
-        return None
-    ui.result(tr(lang, f'No {kind} project detected in this workspace',
-                       f'Aucun projet {kind} détecté dans cet espace'), 'INFO')
-    if interactive:
-        while True:
-            answer = prompt(tr(lang,
-                f'{kind} project path', f'Chemin du projet {kind}'),
-                '', interactive=True, optional=True).strip()
-            if not answer: return None
-            if valid(answer): return answer
-            print(tr(lang,f'    Invalid {kind} directory; please choose again.',
-                         f'    Répertoire {kind} invalide ; veuillez réessayer.'))
-    return None
+    text = 'Setup complete. ' + ('; '.join(chosen) if chosen else 'Every detected application is available') + '.'
+    if tools:
+        text += (' Checks that need these stay blocked until they are installed: '
+                 + ui.shorten(c['name'] for c in tools) + '. Run dev init to install them.')
+    return text
 
 
 def project_test_commands(root, java, flutter, e2e, old):
@@ -770,40 +600,12 @@ def android_sdk_tools(name):
     return None
 
 
-def android_avds():
-    """Configured Android Studio AVDs, including when Flutter is absent."""
-    binary = android_sdk_tools('emulator')
-    if binary:
-        result = probe([binary, '-list-avds'], timeout=20)
-        if result and result.returncode == 0:
-            return [s.strip() for s in result.stdout.splitlines() if s.strip()]
-    # New Android CLI may be installed independently of the classic emulator CLI.
-    if ok_bin('android'):
-        result = probe(['android', 'emulator', 'list'], timeout=20)
-        if result and result.returncode == 0:
-            return [s.strip() for s in result.stdout.splitlines() if s.strip() and
-                    not s.lower().startswith(('name ', 'avd ', 'configured '))]
-    return []
-
-
 def devices_running():
     binary = android_sdk_tools('adb')
     if not binary:
         return 0
     result=probe([binary,'devices'],timeout=15)
     return sum('\tdevice' in line for line in result.stdout.splitlines()[1:]) if result and result.returncode == 0 else 0
-
-
-def mobile_device_running():
-    if devices_running()>0: return True
-    if platform.system()=='Darwin' and ok_bin('xcrun'):
-        found=probe(['xcrun','simctl','list','devices','booted','--json'],timeout=20)
-        if found and found.returncode==0:
-            try:
-                devices=json.loads(found.stdout).get('devices',{})
-                return any(d.get('state')=='Booted' for group in devices.values() for d in group)
-            except (ValueError,TypeError):pass
-    return False
 
 
 def lead_mcp_agents(preferences: dict) -> tuple[str, ...]:
@@ -946,55 +748,11 @@ def mobile_test_readiness(e2e: str, *, flutter: str | None, lead_agents=()) -> d
     return {'Flutter SDK':ok_bin('flutter')} if flutter is not None else {}
 
 
-def testing_category_approval(name: str, checks: dict[str, bool], *, interactive: bool,
-                              lang: str, resume_approved: bool = False,
-                              on_approve=None) -> bool:
-    """One approval per category, reusable after interruption in the same workspace."""
-    if not checks:
-        ui.result(tr(lang, name, name), 'SKIPPED', detail=tr(lang, 'Not applicable', 'Non applicable'))
-        return False
-    missing = [key for key, ready in checks.items() if not ready]
-    if not missing:
-        ui.result(name, 'OK', detail=tr(lang, 'Already configured', 'Déjà configuré'))
-        return False
-    ui.note(tr(lang, 'Missing: ', 'Manquant : ') + ', '.join(missing), tone='amber')
-    if interactive and resume_approved:
-        print(tr(lang, f'    {name}: previous approval saved; resuming incomplete setup.',
-                       f'    {name} : autorisation conservée ; reprise de la configuration.'))
-        return True
-    approved = yesno(tr(lang,f'Set up {name} essentials for this workspace?',
-                            f'Configurer les outils essentiels pour {name} dans cet espace de travail ?'),
-                     default=True, interactive=interactive, lang=lang)
-    if approved and on_approve is not None:
-        on_approve()
-    return approved
-
-
-def continue_without_missing(name: str, checks: dict[str, bool], *, interactive: bool, lang: str) -> bool:
-    """After an approved installation, let the developer go on without what is still missing.
-
-    An approval to install is not a promise that this machine can provide the
-    tool. Only an explicit yes makes the missing part optional.
-    """
-    missing = [key for key, ready in checks.items() if not ready]
-    if not missing or not interactive:
-        return False
-    ui.note(tr(lang, 'Still missing: ', 'Toujours manquant : ') + ', '.join(missing), tone='amber')
-    return yesno(tr(lang, f'Continue without it for now? {name} checks that need it will stay blocked, not passed.',
-                          f'Continuer sans pour le moment ? Les vérifications {name} qui en dépendent resteront bloquées, jamais validées.'),
-                 default=False, interactive=True, lang=lang)
-
-
-def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str, database='postgresql', native_backend=False):
-    """Install only explicitly authorized system packages; never alter the app."""
-    if (java is None and not native_backend) or not approved:
-        return
-    state = backend_test_readiness(root, java, database=database, native_backend=native_backend)
+def backend_packages(root: Path, java: str | None, state: dict, *, database='postgresql') -> list[str]:
+    """Name the missing system packages behind a backend readiness report."""
     client_label, client, docker_label = database_tools(database)
-    tools = [('curl','curl')] + ([('Java >= 17','java')] if java is not None else [])
-    if client:
-        tools.append((client_label,client))
-    missing = [key for name, key in tools if not state.get(name)]
+    tools = [('curl','curl'), ('Java >= 17','java'), (client_label,client)]
+    missing = [key for name, key in tools if key and state.get(name) is False]
     if java is not None and not state.get('Java test runner'):
         base = Path(root)/java
         # Wrappers belong to the app; do not chmod or replace them implicitly.
@@ -1002,64 +760,29 @@ def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, 
             if (base/'pom.xml').exists(): missing.append('maven')
             elif any((base/n).exists() for n in ('build.gradle','build.gradle.kts')):
                 missing.append('gradle')
-    if docker_label and not state.get(docker_label):
-        if not ok_bin('docker'):
-            missing.append('docker')
-        else:
-            print(tr(lang, '    Docker CLI exists but the local engine is not accessible. Start Docker or resolve socket permissions, then rerun init. No automatic privilege changes.',
-                '    Le CLI Docker existe mais le moteur local est inaccessible. Démarrez Docker ou corrigez les permissions, puis relancez init. Aucun changement de privilèges automatique.'))
-    host_setup.install(missing, interactive=True, ask=yesno, lang=lang)
-    if 'docker' in missing:
-        host_setup.offer_mac_docker_install(interactive=True,ask=yesno,lang=lang)
-    if docker_label and not host_setup.daemon_id(host_setup.local_docker()):
-        host_setup.offer_docker_start(interactive=True,ask=yesno,lang=lang)
-        if not host_setup.daemon_id(host_setup.local_docker()):
-            print('    '+host_setup.manual_guidance(['docker']))
+    if docker_label and not state.get(docker_label) and not ok_bin('docker'):
+        missing.append('docker')
+    return missing
 
 
-def postgres_setup_check(*, interactive, lang, progress, save_progress):
-    """Return (passed, attempted, explanation); do not run containers silently."""
+def database_check(engine: str, *, run: bool, progress: dict, save_progress) -> tuple[bool, str]:
+    """Return (passed, explanation). A container starts only when run is True."""
+    smoke, fingerprint = {'postgresql': (host_setup.postgres_smoke, host_setup.fingerprint),
+                          'mysql': (host_setup.mysql_smoke, host_setup.mysql_fingerprint)}[engine]
+    key = 'postgres_smoke' if engine == 'postgresql' else 'mysql_smoke'
     prefix = host_setup.local_docker()
     if not prefix or not host_setup.daemon_id(prefix):
-        return False, False, 'Local Docker engine unavailable; PostgreSQL smoke test not run.'
-    previous = progress.get('postgres_smoke')
-    current = host_setup.fingerprint(prefix)
+        return False, 'Local Docker engine unavailable; the database test did not run.'
+    previous, current = progress.get(key), fingerprint(prefix)
     if current and isinstance(previous, dict) and previous.get('fingerprint') == current and previous.get('status') == 'pass':
-        return True, False, 'Previously verified on this Docker engine and image; not rerun.'
-    if not interactive or not sys.stdin.isatty():
-        return False, False, 'PostgreSQL smoke test not run (non-interactive setup).'
-    print(tr(lang, f'    Disposable PostgreSQL check: {host_setup.IMAGE}; may download the official image. No exposed ports or application data. Container removed after SQL check.',
-                  f'    Test PostgreSQL jetable : {host_setup.IMAGE} ; téléchargement possible de l’image officielle. Aucun port exposé ni donnée applicative. Conteneur supprimé après le test SQL.'))
-    if not yesno(tr(lang,'Run disposable PostgreSQL smoke test now?', 'Lancer maintenant le test PostgreSQL jetable ?'),
-                 default=True, interactive=True, lang=lang):
-        return False, False, 'PostgreSQL smoke test declined; no database verification claimed.'
-    result = host_setup.postgres_smoke(prefix)
-    result['fingerprint'] = host_setup.fingerprint(prefix) if result['status'] == 'pass' else None
-    progress['postgres_smoke'] = result
+        return True, 'Previously verified on this Docker engine and image; not rerun.'
+    if not run:
+        return False, 'The database test did not run.'
+    result = smoke(prefix)
+    result['fingerprint'] = fingerprint(prefix) if result['status'] == 'pass' else None
+    progress[key] = result
     save_progress()
-    return result['status'] == 'pass', True, result['reason']
-
-
-def mysql_setup_check(*, interactive, lang, progress, save_progress):
-    prefix = host_setup.local_docker()
-    if not prefix or not host_setup.daemon_id(prefix):
-        return False, False, 'Local Docker engine unavailable; MySQL smoke test not run.'
-    previous = progress.get('mysql_smoke')
-    current = host_setup.mysql_fingerprint(prefix)
-    if current and isinstance(previous,dict) and previous.get('fingerprint') == current and previous.get('status') == 'pass':
-        return True, False, 'Previously verified on this Docker engine and MySQL image; not rerun.'
-    if not interactive or not sys.stdin.isatty():
-        return False, False, 'MySQL smoke test not run (non-interactive setup).'
-    print(tr(lang,f'    Disposable MySQL check: {host_setup.MYSQL_IMAGE}; may download the official image. No exposed ports or application data.',
-                  f'    Test MySQL jetable : {host_setup.MYSQL_IMAGE} ; téléchargement possible. Aucun port exposé ni donnée applicative.'))
-    if not yesno(tr(lang,'Run disposable MySQL smoke test now?', 'Lancer maintenant le test MySQL jetable ?'),
-                 default=True,interactive=True,lang=lang):
-        return False, False, 'MySQL smoke test declined; no database verification claimed.'
-    result = host_setup.mysql_smoke(prefix)
-    result['fingerprint'] = host_setup.mysql_fingerprint(prefix) if result['status'] == 'pass' else None
-    progress['mysql_smoke'] = result
-    save_progress()
-    return result['status'] == 'pass', True, result['reason']
+    return result['status'] == 'pass', result['reason']
 
 
 def codex_review_needed(root: Path, progress: dict, trust: dict) -> bool:
@@ -1109,645 +832,3 @@ def open_codex_hook_review(root: Path) -> int:
             except KeyboardInterrupt:
                 if process.poll() is not None:
                     return 130
-
-
-def prepare_local_git(root: Path, project: dict, *, interactive: bool, lang: str):
-    """Offer explicit local-only Git setup; never stage application files."""
-    from workspace_git import (tracked_roots, baseline_ready, initialize_local_repository,
-                               create_empty_baseline)
-    repos,missing=tracked_roots(root,project)
-    if not interactive or not ok_bin('git'):
-        return repos,missing
-    candidates=[root] if not repos else [root/relative for relative in missing]
-    for candidate in dict.fromkeys(candidates):
-        # Recheck after each approved initialization to avoid nested repos.
-        repos,missing=tracked_roots(root,project)
-        if any(candidate.resolve().is_relative_to(repo) for repo in repos):
-            continue
-        relative=candidate.relative_to(root).as_posix()
-        question=tr(lang,
-            f'Initialize a local Git repository in {relative}? No remote or source files will be added.',
-            f'Initialiser un dépôt Git local dans {relative} ? Aucun dépôt distant ni fichier source ne sera ajouté.')
-        if not yesno(question,default=True,interactive=True,lang=lang):
-            continue
-        try:
-            initialize_local_repository(root,candidate)
-            ui.result(tr(lang,'Local Git repository','Dépôt Git local'),'OK',detail=relative)
-        except (OSError,ValueError,RuntimeError) as exc:
-            ui.note(tr(lang,'Git initialization not completed: ','Initialisation Git non terminée : ')+str(exc),indent=4)
-    repos,missing=tracked_roots(root,project)
-    for repo in repos:
-        if baseline_ready([repo]):
-            continue
-        relative=repo.relative_to(root).as_posix()
-        question=tr(lang,
-            f'Create an empty initial Git commit in {relative} for review? No project files will be staged or committed.',
-            f'Créer un premier commit Git vide dans {relative} pour la revue ? Aucun fichier du projet ne sera indexé ni commité.')
-        if not yesno(question,default=True,interactive=True,lang=lang):
-            continue
-        try:
-            create_empty_baseline(root,repo)
-            ui.result(tr(lang,'Initial Git baseline','Commit Git initial'),'OK',detail=relative)
-        except (OSError,ValueError,RuntimeError) as exc:
-            ui.note(tr(lang,'Git baseline not completed: ','Commit Git initial non terminé : ')+str(exc),indent=4)
-    return tracked_roots(root,project)
-
-
-def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, playwright_setup, write_json,
-              config_file: Path, local: Path, language: str | None = None, resuming: bool = False):
-    """Return readiness for core tools and project gates; no device boot during setup.
-
-    resuming rechecks an interrupted setup without questions or installs. A tool
-    whose installation the developer had approved then has to be there.
-    """
-    root=Path(root).resolve()
-    existing_preferences = current.get('preferences', {})
-    previously_configured = (existing_preferences.get('setup_language') in ('en', 'fr')
-                             or existing_preferences.get('provider_mode') in ('codex', 'claude', 'both'))
-    lang = choose_language(current, interactive=interactive, language=language)
-    if not setup_preview(root, current, lang, interactive=interactive):
-        return None  # GO remains mandatory; cancellation changes nothing.
-    change_choices = bool(interactive and previously_configured and
-        yesno(tr(lang, 'Change saved language or AI configuration?',
-                       'Modifier la langue ou la configuration IA enregistrée ?'),
-              default=False, interactive=True, lang=lang))
-    if change_choices:
-        lang = choose_language(current, interactive=interactive,
-                               language=language, force_prompt=True)
-    CURRENT_LANGUAGE.set(lang)
-    pref = current.setdefault('preferences', {})
-    pref['setup_language'] = lang
-    local.mkdir(parents=True, exist_ok=True)
-    progress = _load_progress(local, root)
-    # Existing completed installations remain usable even if Serena disappears.
-    # Persist the decision across interrupted fresh installs.
-    if 'serena_required' not in progress:
-        try:
-            prior_status=json.loads((local/'setup-status.json').read_text(encoding='utf-8'))
-        except (OSError,ValueError):
-            prior_status={}
-        prior_ready=(isinstance(prior_status,dict) and prior_status.get('ready') is True
-                     and prior_status.get('project')==str(root))
-        progress['serena_required']=not (prior_ready or progress.get('state')=='ready')
-    progress['state'] = 'in_progress'
-    progress['language'] = lang
-    def save_progress():
-        progress['updated_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
-        _atomic_json(local/'setup-progress.json', progress)
-    # Steps an existing project can also need after an update; see readiness.py.
-    import readiness
-    shared=readiness.Context(root,current,local,interactive=interactive,lang=lang,ask=yesno)
-    def checkpoint(step):
-        # Save selected settings immediately, not only after the final summary.
-        _atomic_json(config_file, current)
-        progress.setdefault('steps', {})[step] = 'saved'
-        save_progress()
-    normalize_models(current)
-    checkpoint('language')
-    _atomic_json(local/'setup-status.json', {
-        'ready': False, 'project': str(root), 'language': lang, 'state': 'in_progress'})
-    pending=[]; statuses=[]
-    def mark(name, good, action, *, optional=False, deferred=False):
-        label = 'OK' if good else ('DEFERRED' if deferred else ('OPTIONAL' if optional else 'MISSING'))
-        statuses.append({'name': name, 'status': label, 'action': None if good else action})
-        shown = ('INFO' if deferred and not good else label)
-        ui.result(translate(name), shown, detail='' if good else translate(action))
-        if not good and not (optional or deferred): pending.append(action)
-
-    ui.heading(TOOL_NAME, tr(lang, 'Setup', 'Configuration'))
-    ui.step(1, tr(lang, 'Project and prerequisites', 'Projets et prérequis'))
-    host_setup.refresh_tool_path()
-    ui.note(tr(lang, 'Host: ', 'Système : ')+host_setup.host_description(),indent=4)
-    if host_setup.is_wsl() and str(root).startswith('/mnt/'):
-        ui.note(tr(lang, 'WSL: prefer a workspace under your Linux home directory for private credentials and POSIX locks.', 'WSL : préférez un espace de travail dans votre dossier personnel Linux pour les identifiants et verrous POSIX.'),indent=4)
-    mark('Git installed', ok_bin('git'), tr(lang,'Optional for filesystem-tracked projects','Facultatif pour les projets suivis par empreintes locales'),optional=True)
-    mark('Python >= 3.10',sys.version_info >= (3,10),'Install Python 3.10+')
-    scanning=('looking for the applications in this project','recherche des applications du projet')
-    with waiting(lang,*scanning):
-        candidates=discover_stacks(root)
-    pref=current.setdefault('preferences',{})
-    existing_roots=current.get('project',{})
-    java=choose_stack_root('Java', candidates['java'], existing_roots.get('java_root'), root,
-                           interactive=interactive, lang=lang)
-    flutter=choose_stack_root('Flutter', candidates['flutter'], existing_roots.get('flutter_root'), root,
-                              interactive=interactive, lang=lang)
-    current['project']={'java_root':java,'flutter_root':flutter}
-    if len(candidates['java']) > 1 and java is None:
-        mark('Java project selection', False, PROJECT_CHOICES['Java'], optional=True)
-    if len(candidates['flutter']) > 1 and flutter is None:
-        mark('Flutter project selection', False, PROJECT_CHOICES['Flutter'], optional=True)
-    # Include web and nested roots before checking the Git baseline.
-    import workspace_checks
-    saved=current
-    with waiting(lang,*scanning):
-        current,_=workspace_checks.refresh(root,current)
-        removed=workspace_checks.removed_copy_checks(root,saved,current)
-    if removed: ui.note(workspace_checks.removal_notice(removed,lang),indent=4)
-    from workspace_git import tracked_roots,prepare_tracking
-    tracking_step=('checking the Git repositories and changed files','vérification des dépôts Git et des fichiers modifiés')
-    with waiting(lang,*tracking_step):
-        repos, missing_roots = tracked_roots(root,current['project'])
-    if repos:
-        print(tr(lang,'    Detected application Git repositories:',
-                      '    Dépôts Git applicatifs détectés :'))
-        for repo in repos: print('      -', repo.relative_to(root).as_posix())
-    else:
-        print(tr(lang,'    No Git repositories found inside this workspace.',
-                      '    Aucun dépôt Git trouvé dans cet espace de travail.'))
-    try:
-        with waiting(lang,*tracking_step):
-            tracking=prepare_tracking(root,current['project'])
-        mark(tr(lang,'Workspace change tracking','Suivi des modifications du projet'),True,'')
-        if tracking!='git':
-            ui.note(tr(lang,'Private filesystem hash baseline enabled; no Git repository or commit created.',
-                       'Empreintes locales privées activées ; aucun dépôt Git ni commit créé.'),indent=4)
-    except (OSError,ValueError,RuntimeError) as exc:
-        mark(tr(lang,'Workspace change tracking','Suivi des modifications du projet'),False,str(exc))
-    for kind, value, filename in [('Java',java,'pom.xml'),('Flutter',flutter,'pubspec.yaml')]:
-        if value is not None:
-            path=(root/value).resolve()
-            if not path.is_relative_to(root): raise ValueError('Stack root must be inside the project')
-            exists=path.is_dir() and (any((path/name).exists() for name in ['pom.xml','build.gradle','build.gradle.kts']) if kind=='Java' else (path/filename).exists())
-            mark(kind+' project',exists,f'Choose a valid {kind} root and rerun dev init')
-
-    # AI-managed project configuration: no manual policy, PostgreSQL command,
-    # or verification-command questionnaires in init. Preserve every existing
-    # policy and custom check; only discover safe, deterministic test commands.
-    e2e = pref.get('mobile_e2e', 'maestro')
-    if e2e not in ('maestro', 'patrol', 'integration_test', 'none'):
-        e2e = 'maestro'
-    pref['mobile_e2e'] = e2e
-    pref.pop('postgres_integration_required', None)  # drop obsolete setup toggle
-    current.setdefault('policy_files', [])  # Never enable a domain pack without developer selection.
-    # Initial scan only; future agent tasks re-discover new repos automatically.
-    with waiting(lang,*scanning):
-        current, _ = workspace_checks.refresh(root, current)
-    current.setdefault('models', {'codex_builder':'', 'codex_reviewer':'',
-                                  'claude_builder':'','claude_reviewer':''})
-    current.setdefault('reasoning', {})
-    checkpoint('project')
-
-    ui.step(2, tr(lang, 'Development tools', 'Outils de développement'))
-    # Testing environments are prepared after providers/roles are selected,
-    # allowing a single role-aware approval per incomplete category.
-    if java is not None:
-        print(tr(lang,'    Java backend detected; test prerequisites checked in step 3.',
-                      '    Backend Java détecté ; prérequis de test vérifiés à l’étape 3.'))
-    if e2e != 'none':
-        print(tr(lang,'    Mobile test tooling checked in step 3; no emulator is started.',
-                      '    Outils de tests mobiles vérifiés à l’étape 3 ; aucun émulateur démarré.'))
-
-    ui.step(3, tr(lang, 'AI assistants and sessions', 'Assistants IA et sessions'))
-    stored_mode=pref.get('provider_mode')
-    if stored_mode not in ('codex','claude','both'):
-        # Infer the saved roles from earlier kit versions; do not silently change
-        # provider mode merely because a CLI is temporarily unavailable.
-        previous_builder=pref.get('preferred_builder',pref.get('builder','codex'))
-        previous_reviewer=pref.get('preferred_reviewer',pref.get('reviewer','claude'))
-        if previous_builder==previous_reviewer and previous_builder in ('codex','claude'):
-            stored_mode=previous_builder
-        else:
-            stored_mode='both'
-    mode=stored_mode
-    options={'1':'codex','2':'claude','3':'both'}
-    if interactive and (change_choices or not pref.get('provider_mode')):
-        ui.section(tr(lang, 'Select AI setup:', 'Choisissez la configuration IA :'), indent=4)
-        print(tr(lang, '      1. Codex only', '      1. Codex seul'))
-        print(tr(lang, '      2. Claude only', '      2. Claude seul'))
-        print(tr(lang, '      3. Both (recommended)', '      3. Les deux (recommandé)'))
-        names={'codex':'Codex only','claude':'Claude only','both':'Both'}
-        names_fr={'codex':'Codex seul','claude':'Claude seul','both':'Les deux'}
-        current_name=(names_fr if lang=='fr' else names)[stored_mode]
-        while True:
-            selection=input(ui.prompt_label(tr(lang,
-                f'    Select AI setup (1/2/3) [default: {current_name}]: ',
-                f'    Choisissez la configuration IA (1/2/3) [défaut : {current_name}] : '),
-                default='[défaut' if lang == 'fr' else '[default')).strip()
-            if not selection or selection in options:
-                mode=options.get(selection,stored_mode)
-                break
-            print(tr(lang,'    Invalid choice; please choose again.',
-                          '    Choix invalide ; veuillez réessayer.'))
-    pref['provider_mode']=mode
-    pref['builder']='codex' if mode in ('both','codex') else 'claude'
-    pref['reviewer']='claude' if mode in ('both','claude') else 'codex'
-    checkpoint('ai_architecture')
-    if interactive and not change_choices and previously_configured:
-        mode_en = {'both': 'Both', 'codex': 'Codex only', 'claude': 'Claude only'}[mode]
-        mode_fr = {'both': 'Les deux', 'codex': 'Codex seul', 'claude': 'Claude seul'}[mode]
-        print(tr(lang, f'    AI setup: {mode_en} (saved)',
-                       f'    Configuration IA : {mode_fr} (enregistrée)'))
-    required={'codex','claude'} if mode=='both' else {mode}
-    if 'codex' in required and not ok_bin('codex') and not ok_bin('npm'):
-        host_setup.install(['node','npm'],interactive=interactive,ask=yesno,lang=lang)
-    if 'claude' in required and not ok_bin('claude') and not ok_bin('curl'):
-        host_setup.install(['curl'],interactive=interactive,ask=yesno,lang=lang)
-    available={}
-    for agent in ('codex','claude'):
-        if agent not in required:
-            available[agent]=False
-            continue
-        installed=ok_bin(agent) or install_agent(agent,interactive=interactive,lang=lang)
-        mark(agent+' CLI',installed,f'Install {agent}',optional=False)
-        with waiting(lang,f'checking the {agent} sign-in',f'vérification de la connexion {agent}'):
-            auth=check_auth(agent) if installed else False
-        if installed and auth is False and interactive and yesno(f'Open {agent} login flow now?',interactive=True):
-            command=['codex','login'] if agent=='codex' else ['claude','auth','login']
-            visible_run(command,label=f'{agent.capitalize()} sign-in',timeout=240)
-            auth=check_auth(agent)
-        available[agent]=bool(installed and auth is True)
-        if installed:
-            mark(agent+' authentication',auth is True,
-                 f'Run {"codex login" if agent=="codex" else "claude auth login"}')
-
-    # Setup selection determines actual permissions and automation. No implicit
-    # switch to another provider without the developer choosing that setup.
-    builder='codex' if mode in ('both','codex') else 'claude'
-    reviewer='claude' if mode in ('both','claude') else 'codex'
-    pref['builder']=builder
-    pref['reviewer']=reviewer
-    mark('AI builder available',available.get(builder,False),'Install and sign in to '+builder)
-    mark('AI reviewer available',available.get(reviewer,False),'Install and sign in to '+reviewer)
-    print(tr(lang,f'    Builder: {builder}  |  Lead: {reviewer}',
-                  f'    Développement : {builder}  |  Pilotage : {reviewer}'))
-
-    # Validate before accepting a selection or resuming a saved role. Only
-    # persist a model after local validation; do not skip incompatible efforts.
-    from model_menu import codex_catalog_details
-    with waiting(lang,'reading the Codex models','lecture des modèles Codex'):
-        catalog=codex_catalog_details() if 'codex' in required else None
-    if 'codex' in required:
-        mark('Codex CLI model catalog', bool(catalog),
-             'Catalog unavailable; exact IDs can be checked directly if Codex is installed.', optional=True)
-    models=current.setdefault('models',{})
-    reasoning=current.setdefault('reasoning',{})
-    active_roles=(('builder',builder),('reviewer',reviewer))
-    def model_ready(agent,role):
-        key=agent+'_'+role
-        return not model_selection_error(agent,models.get(key),catalog=catalog,verified=current.get('codex_verified_pairs'))
-    if interactive:
-        if ('codex' in required and not any(levels and valid_model_id('codex',m) for m,levels in catalog.items())
-                and not shutil.which('codex') and not current.get('codex_verified_pairs')):
-            pref['models_configured']=False
-            checkpoint('model_settings')
-            mark('Codex model selection', False,
-                 'No selectable Codex model has verified reasoning levels. Update Codex and rerun dev init.')
-            progress['state']='incomplete'; save_progress()
-            _atomic_json(local/'setup-status.json', {'ready':False,'project':str(root),
-                'language':lang,'state':'incomplete','checks':statuses,'blockers':list(dict.fromkeys(pending))})
-            return False
-        for role,agent in active_roles:
-            key=agent+'_'+role
-            previous=models.get(key,'')
-            model_changed=False
-            if change_choices or not model_ready(agent,role):
-                role_label=tr(lang,'Builder' if role=='builder' else 'Engineering Lead',
-                              'Développement' if role=='builder' else 'Pilotage technique')
-                ui.section(f'{agent.capitalize()} — {role_label}:', indent=4)
-                selected,direct_effort=pick_role_model(agent,role,previous,catalog=catalog,config=current,lang=lang)
-                models[key]=selected
-                model_changed=selected!=previous
-                if model_changed:
-                    reasoning.pop(key,None)
-                if direct_effort is not None:
-                    reasoning[key]=direct_effort
-                pref['models_configured']=False
-                checkpoint(f'model_{key}')
-                if direct_effort is not None:
-                    # Undocumented Codex pairs were already selected and checked.
-                    continue
-            levels=effort_choices(agent,models.get(key),catalog=catalog,verified=current.get('codex_verified_pairs'))
-            if change_choices or model_changed or reasoning.get(key) not in levels:
-                pref['models_configured']=False
-                reasoning[key]=pick_effort(agent,role,models[key],reasoning.get(key,''),
-                                           catalog=catalog,levels=levels,lang=lang)
-                checkpoint(f'reasoning_{key}')
-    pref['models_configured']=all(model_ready(agent,role) and
-         reasoning.get(agent+'_'+role) in effort_choices(agent,models.get(agent+'_'+role),catalog=catalog,verified=current.get('codex_verified_pairs'))
-         for role,agent in active_roles)
-    checkpoint('model_settings')
-    validate_selected_models(current, active_roles, mark)
-    if builder==reviewer:
-        print(tr(lang,'    Two independent roles; Builder sessions are scoped to tasks.',
-                      '    Deux sessions persistantes indépendantes seront utilisées.'))
-    else:
-        print(tr(lang,'    One independent role per provider; Builder sessions are scoped to tasks.',
-                      '    Une session persistante par fournisseur.'))
-
-    lead_agents=lead_mcp_agents(pref)
-    ui.section(tr(lang, 'Testing essentials', 'Outils essentiels de test'))
-
-    # Only offer relevant setup. Native project commands stay project-owned.
-    import native_stack
-    with waiting(lang,*scanning):
-        native_rows=native_stack.components(root)
-    native_backend=any(set(row['technologies']) & (native_stack.BACKENDS-{'Python'}) for row in native_rows)
-    has_backend=java is not None or native_backend
-    has_mobile=flutter is not None or any(set(row['technologies']) & native_stack.MOBILE for row in native_rows)
-    has_web=bool(current.get('project',{}).get('discovered_roots',{}).get('web'))
-    database = 'none'
-    if has_backend:
-        saved = pref.get('database_engine')
-        change_database = bool(interactive and saved in DATABASE_ENGINES and
-            yesno(tr(lang,'Change saved database environment? Existing data will be preserved.',
-                          'Modifier la base de données enregistrée ? Les données existantes seront conservées.'),
-                  default=False,interactive=True,lang=lang))
-        database = select_database_engine(pref,interactive=interactive,lang=lang,change=change_database)
-        pref['database_engine'] = database
-        checkpoint('database_environment')
-    checking=('checking the testing tools','vérification des outils de test')
-    with waiting(lang,*checking):
-        backend_before=backend_test_readiness(root, java, database=database, native_backend=native_backend)
-    def approval_for(category):
-        key = f'{category}:{mode}:{java or "no-java"}'
-        return f'{key}:{database}' if category == 'backend' else key
-    def remember_approval(category):
-        progress.setdefault('approvals', {})[approval_for(category)] = True
-        save_progress()
-    def awaited(category):
-        return resuming and bool(progress.get('approvals', {}).get(approval_for(category)))
-    def forget_approval(category):
-        progress.get('approvals', {}).pop(approval_for(category), None)
-        save_progress()
-    backend_approved=testing_category_approval('Backend testing', backend_before,
-                                                 interactive=interactive, lang=lang,
-        resume_approved=bool(progress.get('approvals',{}).get(approval_for('backend'))),
-        on_approve=lambda:remember_approval('backend'))
-    prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database,native_backend=native_backend)
-    with waiting(lang,*checking):
-        backend_after=backend_test_readiness(root, java, database=database, native_backend=native_backend)
-    if backend_approved and continue_without_missing('Backend testing', backend_after, interactive=interactive, lang=lang):
-        backend_approved=False
-        forget_approval('backend')
-    for tool,ready in backend_after.items():
-        mark('Backend '+tool,ready,
-             (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
-                 'Installez le client en ligne de commande PostgreSQL (pas le serveur), puis relancez dev init.')
-              if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
-             optional=not (backend_approved or awaited('backend')))
-
-    if has_backend or has_web:
-        from network_isolation import isolation_implemented
-        reason = readiness.isolated_checks(shared)
-        mark('Offline managed verification',reason is None,
-             tr(lang, 'This system cannot isolate task-linked backend, API and browser checks. Gaston asks for your approval, then runs them directly on this computer. ',
-                      'Ce système ne peut pas isoler les vérifications backend, API et navigateur liées aux tâches. Gaston demande votre accord, puis les lance directement sur cet ordinateur. ')
-             if not isolation_implemented() else
-             tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
-                      'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
-             + (reason or ''),optional=True)
-
-    if has_backend and database == 'postgresql':
-        smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
-            interactive=interactive and (backend_approved or all(backend_before.values())),
-            lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable PostgreSQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
-        if smoke_ok:
-            ui.note(smoke_detail,indent=6)
-        # A development database is optional and independent of automated tests.
-        # Do not provision it in non-interactive setup or modify app config.
-        from development_db import probe, provision
-        if interactive and smoke_ok:
-            existing=probe(root)
-            if existing.get('status')=='ready':
-                db=existing
-            else:
-                db={'status':'not_configured'}
-                if yesno(tr(lang,'Prepare a persistent local PostgreSQL development database (separate from tests)?','Préparer une base PostgreSQL locale persistante de développement (séparée des tests) ?'),default=True,interactive=True,lang=lang):
-                    db=provision(root,host_setup.local_docker())
-            mark('Persistent development PostgreSQL',db.get('status')=='ready',db.get('reason','Optional development database not configured'),optional=True)
-            if db.get('status')=='ready':
-                print(f"      pgAdmin / psql: {db['host']}:{db['port']} · database {db['database']} · user {db['development_user']}")
-                print(f"      Private developer credentials: {db['credentials_file']}")
-                print(tr(lang,'      Configure your application locally; automated tests remain isolated.','      Configurez votre application localement ; les tests restent isolés.'))
-
-        gui=host_setup.offer_pgadmin(interactive=interactive,ask=yesno,lang=lang)
-        mark('pgAdmin (optional desktop GUI)',gui=='ready',gui,optional=True)
-
-    elif has_backend and database == 'mysql':
-        smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
-            interactive=interactive and (backend_approved or all(backend_before.values())),
-            lang=lang,progress=progress,save_progress=save_progress)
-        mark('Disposable MySQL smoke test',smoke_ok,smoke_detail,optional=not smoke_attempted)
-        if smoke_ok:
-            ui.note(smoke_detail,indent=6)
-        if interactive and smoke_ok:
-            import development_mysql as mysql
-            db=mysql.probe(root)
-            if db.get('status')!='ready' and yesno(tr(lang,
-                    'Prepare a persistent local MySQL development database (separate from tests)?',
-                    'Préparer une base MySQL locale persistante de développement (séparée des tests) ?'),
-                    default=True,interactive=True,lang=lang):
-                db=mysql.provision(root,host_setup.local_docker())
-            mark('Persistent development MySQL',db.get('status')=='ready',
-                 db.get('reason','Optional development database not configured'),optional=True)
-            if db.get('status')=='ready':
-                print(f"      MySQL Workbench / mysql: {db['host']}:{db['port']} · database {db['database']} · user {db['development_user']}")
-                print(f"      Private developer credentials: {db['credentials_file']}")
-                print(tr(lang,'      Configure your application locally; automated tests remain isolated.',
-                              '      Configurez votre application localement ; les tests restent isolés.'))
-        gui=host_setup.offer_workbench(interactive=interactive,ask=yesno,lang=lang)
-        mark(tr(lang,'MySQL Workbench (optional desktop GUI)','MySQL Workbench (interface graphique facultative)'),
-             gui=='ready',gui,optional=True)
-
-    for report in native_stack.prepare(root,interactive=interactive,ask=yesno,lang=lang):
-        for tool,ready in report['checks'].items():
-            mark(report['project']+' '+tool,ready,
-                 'Prepare the project-native dependency using its existing manifest',optional=True)
-        if not report['test_contract']:
-            ui.note(report['project']+': Native acceptance contract not configured; tests are not verified.',indent=4)
-
-    # Mobile: reuse already installed CLI/MCP and never start an emulator.
-    with waiting(lang,*checking):
-        mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
-    checkpoint('backend_testing')
-    mobile_approved=testing_category_approval('Mobile testing', mobile_before,
-                                                interactive=interactive, lang=lang,
-        resume_approved=bool(progress.get('approvals',{}).get(approval_for('mobile'))),
-        on_approve=lambda:remember_approval('mobile'))
-    if mobile_approved and e2e=='maestro':
-        missing_host = []
-        if not mobile_before.get('Java >= 17',True): missing_host.append('java')
-        if not ok_bin('curl'): missing_host.append('curl')
-        host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
-        maestro_setup(install=not mobile_before.get('Maestro CLI',False),
-                      yes=True,language=lang,register_mcp=True,agents=lead_agents)
-    elif mobile_approved and e2e not in ('maestro','none'):
-        print(tr(lang,'    Selected mobile runner is project-specific; Builder will configure missing app tests.',
-                      '    Le test mobile choisi dépend du projet ; sa configuration sera assurée lors du développement.'))
-    with waiting(lang,*checking):
-        mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
-    if mobile_approved and continue_without_missing('Mobile testing', mobile_after, interactive=interactive, lang=lang):
-        mobile_approved=False
-        forget_approval('mobile')
-    if flutter is not None:
-        mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor',
-             optional=not (mobile_approved or awaited('mobile')))
-    for tool,ready in mobile_after.items():
-        mark('Mobile '+tool,ready,f'Prepare {tool} for mobile testing',
-             optional=not (mobile_approved or awaited('mobile')))
-    if reviewer=='codex':
-        print(tr(lang,'    Codex Lead: user-scoped MCP registration skipped (not role-isolated).',
-                      '    Pilotage Codex : MCP global ignoré (non isolé par rôle).'))
-
-    # Web: one approval covers Playwright MCP, Test and Chromium. A previously
-    # complete environment never triggers a prompt, even on repeated init.
-    from playwright_tools import setup_readiness
-    with waiting(lang,*checking):
-        web_before=setup_readiness(root) if has_web else {}
-    checkpoint('mobile_testing')
-    web_approved=testing_category_approval('Web E2E',web_before,
-                                             interactive=interactive,lang=lang,
-        resume_approved=bool(progress.get('approvals',{}).get(approval_for('web'))),
-        on_approve=lambda:remember_approval('web'))
-    if web_approved:
-        missing_host = []
-        if not web_before.get('Node.js 20+',True): missing_host.append('node')
-        if not web_before.get('npm',True) or not web_before.get('npx',True): missing_host.append('npm')
-        host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
-        playwright_setup(root,active_agents=lead_agents,interactive=True,approved=True)
-    with waiting(lang,*checking):
-        web_after=setup_readiness(root) if has_web else {}
-    if web_approved and continue_without_missing('Web E2E', web_after, interactive=interactive, lang=lang):
-        web_approved=False
-        forget_approval('web')
-    for tool,ready in web_after.items():
-        mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not (web_approved or awaited('web')))
-    # Refresh after tooling installation. Do not replace real web-app gates
-    # with a generic sandbox harness test command.
-    with waiting(lang,*scanning):
-        current, _ = workspace_checks.refresh(root, current)
-
-    # Local signed skills are part of normal setup, not a network plugin install.
-    from project_layout import central_mode
-    if central_mode():
-        import ui_quality
-        try:
-            ui_report = ui_quality.reconcile(root, ask_again=True, ask=(
-                lambda: yesno(tr(lang, 'Install optional local axe accessibility diagnostics?',
-                                 'Installer les diagnostics d’accessibilité axe locaux facultatifs ?'),
-                              default=True, interactive=interactive, lang=lang)) if interactive else None)
-            for provider, status in ui_report.get('skills', {}).items():
-                mark('UI/UX skill '+provider, status=='ready',
-                     'Managed skill unavailable or customized; runtime guidance remains available', optional=True)
-        except (OSError, ValueError) as exc:
-            print('Gaston UI tooling setup incomplete: '+str(exc))
-    checkpoint('web_testing')
-    ui.section(tr(lang, 'Native chat integration', 'Intégration des chats natifs'))
-    from native_hooks import (hook_configuration_issues, install_native_hooks,
-                              codex_trust_status, refresh_central_provider_hooks)
-    # Repair version-pinned hooks on every init/repair, even when the project
-    # already has a registered hook configuration from an older engine.
-    refresh_central_provider_hooks(root)
-    # GO already authorizes local configuration. Hook installation is not
-    # hook *trust*: the provider must record that separately.
-    hook_issues=hook_configuration_issues(root)
-    if interactive and all(available.get(a,False) for a in required) and hook_issues:
-        try: install_native_hooks(root,approve=True)
-        except (OSError,ValueError) as exc: print('    Hooks:',exc)
-        hook_issues=hook_configuration_issues(root)
-    for issue in hook_issues:
-        ui.note(issue, indent=6, tone=None)
-    mark('Registered-session hooks',not hook_issues,
-         'Configure project hooks' + (': ' + '; '.join(hook_issues) if hook_issues else ''))
-    if 'codex' in required and not hook_issues:
-        trust=readiness.codex_hooks(shared,progress)
-        if trust['status']=='trust_recorded' and not codex_review_needed(root,progress,trust):
-            ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'OK',
-                      detail=tr(lang,'Prior provider decisions recorded and current declarations reviewed; current consent and runtime activation remain unverified',
-                                'Décisions antérieures enregistrées et déclarations actuelles vérifiées ; accord actuel et activation réelle non confirmés'))
-        else:
-            ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'WARNING',
-                      detail=tr(lang,'Pending or unverified in Codex; core MCP delegation does not depend on these hooks',
-                                'En attente ou non vérifié dans Codex ; la délégation MCP reste indépendante'))
-        # Do not claim hook activation from file presence or local trust hashes.
-
-    from session_store import Store
-    report_registered_sessions(Store(root), builder, reviewer, lang)
-
-    if reviewer=='codex' and interactive:
-        pref['codex_lead_tool_profile']=select_codex_lead_tool_profile(pref,interactive=True,lang=lang,change=change_choices)
-        if pref['codex_lead_tool_profile']=='native':
-            pref['codex_lead_approval']=select_codex_lead_approval(pref,interactive=True,lang=lang,change=change_choices)
-            if change_choices:
-                # An explicit change can revoke the previously selected narrow grants.
-                pref['codex_routine_tools']='native'
-                pref['codex_browser_tools']='native'
-        ui.note(tr(lang,'Codex Lead tool profile: ','Profil des outils Lead Codex : ')+
-                pref['codex_lead_tool_profile']+' — '+tr(lang,'runtime not verified','exécution non vérifiée'),indent=4)
-    checkpoint('native_sessions')
-    ui.step(4, tr(lang, 'Project testing — current readiness',
-                       'Tests des projets — état actuel'))
-    # This is a snapshot, not a permanent test registry. Newly added repos
-    # are discovered when the Lead starts work and before verification.
-    projects = current.get('project', {}).get('discovered_roots', {})
-    for kind, en, fr in [('java', 'Backend', 'Backend'),
-                         ('flutter', 'Flutter', 'Flutter'),
-                         ('web', 'Web', 'Web')]:
-        roots = projects.get(kind, [])
-        ui.row(tr(lang, en, fr), ', '.join(roots),
-               state=tr(lang, 'Detected', 'Détecté') if roots
-               else tr(lang, 'Not detected', 'Non détecté'))
-    for entry in current.get('project',{}).get('stack_inventory',[]):
-        ui.note(entry['path']+' : '+', '.join(entry['technologies']),indent=4)
-    ui.note(tr(lang,'Other detected stacks can use their project-native tooling; automatic managed acceptance differs by stack.',
-                    'Les autres technologies détectées utilisent leurs outils natifs ; la recette automatisée varie selon la technologie.'),indent=4)
-    runnable = []
-    unavailable = []
-    for check in current.get('checks', []):
-        command = check.get('command', [])
-        if not command:
-            continue
-        cwd = (root / check.get('cwd', '.')).resolve()
-        if not cwd.is_relative_to(root) or not cwd.is_dir():
-            continue
-        flag = check.get('when_path_exists')
-        if flag and not (cwd / flag).exists():
-            continue
-        binary = command[0]
-        ready = (cwd / binary).is_file() if binary.startswith('./') else bool(shutil.which(binary))
-        if ready:
-            ready, _ = workspace_checks.runner_preflight(root, check)
-        (runnable if ready else unavailable).append(check['name'])
-    print()
-    ui.row(tr(lang, 'Runnable', 'Exécutable'), ', '.join(runnable) if runnable else tr(lang, 'None yet', 'Aucun pour le moment'))
-    if unavailable:
-        ui.row(tr(lang, 'Not ready', 'Non prêt'), ', '.join(unavailable))
-    ui.note(tr(lang, 'New repositories and tests are discovered automatically during development.',
-                    'Les nouveaux dépôts et tests sont détectés automatiquement pendant le développement.'), indent=4)
-
-    semantic_ready=readiness.serena(shared,required=progress['serena_required'])
-    mark('Serena semantic code tools',semantic_ready,
-         tr(lang,'Required for setup: approve Serena installation or install a compatible Serena CLI, then rerun dev init.',
-                 'Requis pour une nouvelle configuration : autorisez l’installation de Serena ou installez une CLI Serena compatible, puis relancez dev init.'),
-         optional=not progress['serena_required'])
-
-
-    ui.step(5, tr(lang, 'Summary', 'Résumé'))
-    deferred_items=[s for s in statuses if s['status']=='DEFERRED']
-    checkpoint('test_commands')
-    report={'ready':not pending,'language':lang,'tool_name':TOOL_NAME,
-            'checks':statuses,'blockers':list(dict.fromkeys(pending)),
-            'deferred':deferred_items,'mobile_app_present':flutter is not None,
-            'preferences':pref,'project':str(root)}
-    local.mkdir(parents=True,exist_ok=True)
-    _atomic_json(local/'setup-status.json', report)
-    progress['state'] = 'ready' if not pending else 'incomplete'
-    if not pending:
-        progress['serena_required']=False
-    progress.setdefault('steps', {})['summary'] = 'saved'
-    save_progress()
-    if pending:
-        ui.result(tr(lang, f'Setup incomplete — {len(report["blockers"])} action(s) remaining',
-                           f'Configuration incomplète — {len(report["blockers"])} action(s) restante(s)'),
-                  'WARNING', indent=2)
-        for i, issue in enumerate(report['blockers'], 1):
-            ui.note(f'{i}. {translate(issue)}', indent=4, tone=None)
-        ui.note(tr(lang, 'Your progress is saved. Resolve these items, then rerun dev init.',
-                        'Votre progression est enregistrée. Corrigez ces points, puis relancez dev init.'),
-                indent=2)
-    else:
-        ui.result(tr(lang, 'Setup complete.', 'Configuration terminée.'), 'OK', indent=2)
-        print('  ' + tr(lang, 'Run dev to start.', 'Lancez dev pour démarrer.'))
-    print()
-    return not pending
