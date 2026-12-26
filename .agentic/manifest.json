@@ -143,7 +143,7 @@
     ".agentic/test_central_mcp_parallel.py": "cd978589c7e77f11dde5798c71e5cf6da056ed5e624e28a28b716ba5c39eb903",
     ".agentic/test_run_process_encoding.py": "b342482a55ac08463a8278e67ab7869e1559edc88ce79a516b0f0f80ace0b9f2",
     ".agentic/test_verification_planner.py": "2f899310e9056753f2851faf3fa5cc6024a088fc41e962b8fbb6d98fa3a55904",
-    ".agentic/test_network_policy.py": "33bb34715b309c695a0a0c920ea891a01c17fb34cbd7c2f31ce43be06a683a2f",
+    ".agentic/test_network_policy.py": "52cdfb9e554e7f535bac3d5cb56049b2b6d75751b4ab6b19fe571a3da90f566d",
     ".agentic/test_documentation_review.py": "4216d6db3a18977780b6179c77e46e2610f685696ad31b876b0080a2a3ac1b9e",
     ".agentic/test_work_plan_supersession.py": "269a864cd7b33ace7b2f1aa723a690cb84c78e59c1a05bf67d0109d40df47c34",
     ".agentic/test_verification_logs.py": "8e68f1ca0b0a7d6cca5d16ec3e3c45149e45f40f9f65279c5dce1d9afad8c6cb",
