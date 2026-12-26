@@ -1,6 +1,7 @@
 """Offline security, compatibility, and transaction tests for official GitHub updates."""
 from __future__ import annotations
 
+import base64
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 import hashlib
@@ -15,8 +16,226 @@ import updater
 import evolution
 
 
+SHIPPED_KEYS = updater.TRUSTED_RELEASE_KEYS
+
+# A tag signed by GnuPG 2 with a throwaway key, so the parser is checked against
+# a real producer and not only against ReleaseKey below.
+GNUPG_TAG = {
+    'fingerprint': 'f8556731449e0e8bb07585413e37d9e1fb58766e',
+    'public_key': 'f260f6a89738d92aea53fc7f0e351e5d057f012ad20a037bb7981d99fdddb315',
+    'payload': (
+        'object cccccccccccccccccccccccccccccccccccccccc\n'
+        'type commit\n'
+        'tag v9.9.9\n'
+        'tagger Test <test@example.invalid> 1 +0000\n'
+        '\n'
+        'Test\n'),
+    'signature': (
+        '-----BEGIN PGP SIGNATURE-----\n'
+        '\n'
+        'iHUEABYKAB0WIQT4VWcxRJ4Oi7B1hUE+N9nh+1h2bgUCay8VwQAKCRA+N9nh+1h2\n'
+        'bgdrAP9Cwt1eWvrJNfguCwbqPcTTOKU//2EhgfsRVbBGXuKc2QEAop3nLLZd9Pae\n'
+        '6nXKC+o2NZqC6opTdGbAsnd/0r4R/QA=\n'
+        '=IKem\n'
+        '-----END PGP SIGNATURE-----\n'),
+}
+
+# The published v2.6.0 tag. The key shipped in updater.py must have signed it.
+PUBLISHED_TAG = {
+    'tag': 'v2.6.0',
+    'commit': '51a752625f0ee511f19c551a627f68e409b4aa42',
+    'payload': (
+        'object 51a752625f0ee511f19c551a627f68e409b4aa42\n'
+        'type commit\n'
+        'tag v2.6.0\n'
+        'tagger Gaston Release <gaoussoudiarra658@gmail.com> 1797973285 +0000\n'
+        '\n'
+        'Gaston v2.6.0\n'),
+    'signature': (
+        '-----BEGIN PGP SIGNATURE-----\n'
+        '\n'
+        'iHUEABYKAB0WIQRkUhrv4sJpjOU+acOOdEk+j1N/+AUCayrlJQAKCRCOdEk+j1N/\n'
+        '+HP+APsGSA2KtlF6CVAOm6t9UA9spqP5gC3X8uwEMdNr/KmvHgD/WewtiaAquae2\n'
+        '4EFdMkx0PdBAdwvQWmONn+Jy5GOmsA0=\n'
+        '=3l7s\n'
+        '-----END PGP SIGNATURE-----\n'),
+}
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+class ReleaseKey:
+    """Test-only Ed25519 signer producing the packets GnuPG writes for a Git tag."""
+
+    def __init__(self, name: str):
+        expanded = hashlib.sha512(name.encode()).digest()
+        self.scalar = (int.from_bytes(expanded[:32], 'little') & ((1 << 254) - 8)) | (1 << 254)
+        self.prefix = expanded[32:]
+        self.public = self.encode(updater._ed25519_multiply(self.scalar, updater._BASE))
+        self.fingerprint = hashlib.sha1(name.encode()).hexdigest()
+
+    @staticmethod
+    def encode(point) -> bytes:
+        inverse = pow(point[2], -1, updater._P)
+        x, y = point[0] * inverse % updater._P, point[1] * inverse % updater._P
+        return (y | (x & 1) << 255).to_bytes(32, 'little')
+
+    def trusted(self) -> dict:
+        return {self.fingerprint: {'created': 0, 'public_key': self.public.hex()}}
+
+    def sign(self, payload: str, *, claimed: str | None = None) -> str:
+        issuer = bytes.fromhex(claimed or self.fingerprint)
+        subpackets = b'\x16\x21\x04' + issuer + b'\x05\x02\x00\x00\x00\x01'
+        hashed = b'\x04\x00\x16\x0a' + len(subpackets).to_bytes(2, 'big') + subpackets
+        message = hashlib.sha512(payload.encode() + hashed + b'\x04\xff'
+                                 + len(hashed).to_bytes(4, 'big')).digest()
+        nonce = int.from_bytes(hashlib.sha512(self.prefix + message).digest(), 'little') % updater._L
+        commitment = self.encode(updater._ed25519_multiply(nonce, updater._BASE))
+        challenge = int.from_bytes(hashlib.sha512(commitment + self.public + message).digest(), 'little')
+        scalar = ((nonce + challenge * self.scalar) % updater._L).to_bytes(32, 'little')
+        body = hashed + b'\x00\x0a\x09\x10' + issuer[-8:] + message[:2]
+        for part in (commitment, scalar):
+            part = part.lstrip(b'\0')
+            bits = len(part) * 8 - (8 - part[0].bit_length())
+            body += bits.to_bytes(2, 'big') + part
+        packet = base64.b64encode(b'\x88' + bytes([len(body)]) + body).decode()
+        lines = [packet[i:i + 64] for i in range(0, len(packet), 64)]
+        return '\n'.join(['-----BEGIN PGP SIGNATURE-----', '', *lines, '-----END PGP SIGNATURE-----', ''])
+
+
+def signed_tag(key: ReleaseKey, tag: str, commit: str, **options) -> dict:
+    """The GitHub API's view of a tag it considers verified."""
+    payload = f'object {commit}\ntype commit\ntag {tag}\ntagger Test <test@example.invalid> 1 +0000\n\nTest\n'
+    return {'tag': tag, 'object': {'type': 'commit', 'sha': commit},
+            'verification': {'verified': True, 'reason': 'valid', 'payload': payload,
+                             'signature': key.sign(payload, **options)}}
+
+
+class ReleaseKeyTests(unittest.TestCase):
+    TAG, COMMIT = 'v9.9.9', 'b' * 40
+
+    def setUp(self):
+        self.key, self.other = ReleaseKey('release'), ReleaseKey('someone else')
+        trusted = patch.object(updater, 'TRUSTED_RELEASE_KEYS', self.key.trusted())
+        trusted.start()
+        self.addCleanup(trusted.stop)
+
+    def commit(self, signed, repository=updater.OFFICIAL_REPOSITORY):
+        def fetch(url):
+            if '/git/ref/tags/' in url:
+                return {'object': {'type': 'tag', 'sha': 'a' * 40}}
+            return signed
+        return updater.signed_release_commit(repository, self.TAG, fetch=fetch)
+
+    def test_ed25519_rfc8032_vectors(self):
+        vectors = [
+            ('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', '',
+             'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155'
+             '5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'),
+            ('3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c', '72',
+             '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da'
+             '085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'),
+        ]
+        for public, message, signature in vectors:
+            public, message, signature = map(bytes.fromhex, (public, message, signature))
+            self.assertTrue(updater._ed25519_valid(public, signature, message))
+            self.assertFalse(updater._ed25519_valid(public, signature, message + b'!'))
+            # The same signature with S + L is a known malleable form.
+            larger = int.from_bytes(signature[32:], 'little') + updater._L
+            self.assertFalse(updater._ed25519_valid(
+                public, signature[:32] + larger.to_bytes(32, 'little'), message))
+
+    def test_gnupg_signature_is_accepted(self):
+        keys = {GNUPG_TAG['fingerprint']: {'created': 0, 'public_key': GNUPG_TAG['public_key']}}
+        payload, signature = GNUPG_TAG['payload'], GNUPG_TAG['signature']
+        self.assertEqual(updater.release_key_commit(payload, signature, 'v9.9.9', keys=keys), 'c' * 40)
+        with self.assertRaisesRegex(updater.UpdateError, 'invalid release key signature'):
+            updater.release_key_commit(payload.replace('c' * 40, 'd' * 40), signature, 'v9.9.9', keys=keys)
+
+    def test_published_release_matches_the_shipped_key(self):
+        with patch.object(updater, 'TRUSTED_RELEASE_KEYS', SHIPPED_KEYS):
+            self.assertEqual(updater.release_key_commit(
+                PUBLISHED_TAG['payload'], PUBLISHED_TAG['signature'], PUBLISHED_TAG['tag']),
+                PUBLISHED_TAG['commit'])
+
+    def test_shipped_fingerprints_belong_to_their_public_keys(self):
+        for fingerprint, key in SHIPPED_KEYS.items():
+            # OpenPGP v4 fingerprint of an Ed25519 key (RFC 9580, section 5.5.4).
+            packet = (b'\x04' + key['created'].to_bytes(4, 'big') + b'\x16\x09'
+                      + bytes.fromhex('2b06010401da470f01') + b'\x01\x07\x40'
+                      + bytes.fromhex(key['public_key']))
+            self.assertEqual(
+                hashlib.sha1(b'\x99' + len(packet).to_bytes(2, 'big') + packet).hexdigest(), fingerprint)
+
+    def test_official_release_requires_the_release_key(self):
+        self.assertEqual(self.commit(signed_tag(self.key, self.TAG, self.COMMIT)), self.COMMIT)
+        verified_elsewhere = signed_tag(self.other, self.TAG, self.COMMIT)
+        for repository in ('GAUSST/gaston-agentic', 'gausst/Gaston-Agentic'):
+            with self.assertRaisesRegex(updater.UpdateError, 'not a Gaston release key'):
+                self.commit(verified_elsewhere, repository)
+        # A configured fork signs with its own key and keeps GitHub's check.
+        self.assertEqual(self.commit(verified_elsewhere, 'publisher/fork'), self.COMMIT)
+
+    def test_claiming_the_release_key_is_not_enough(self):
+        forged = signed_tag(self.other, self.TAG, self.COMMIT, claimed=self.key.fingerprint)
+        with self.assertRaisesRegex(updater.UpdateError, 'invalid release key signature'):
+            self.commit(forged)
+
+    def test_github_verification_is_still_required(self):
+        signed = signed_tag(self.key, self.TAG, self.COMMIT)
+        signed['verification'].update(verified=False, reason='expired_key')
+        with self.assertRaisesRegex(updater.UpdateError, 'not verified'):
+            self.commit(signed)
+
+    def test_signed_text_decides_tag_and_commit(self):
+        signed = signed_tag(self.key, self.TAG, self.COMMIT)
+        with self.assertRaisesRegex(updater.UpdateError, 'disagree'):
+            self.commit({**signed, 'object': {'type': 'commit', 'sha': 'd' * 40}})
+        older = signed_tag(self.key, 'v9.9.8', self.COMMIT)
+        with self.assertRaisesRegex(updater.UpdateError, 'does not name this release'):
+            self.commit({**older, 'tag': self.TAG})
+
+    def test_malformed_signatures_fail_closed(self):
+        signed = signed_tag(self.key, self.TAG, self.COMMIT)
+        good = signed['verification']['signature']
+        packet = base64.b64decode(''.join(good.splitlines()[2:-1]))
+        def armor(data):
+            return '-----BEGIN PGP SIGNATURE-----\n\n' + base64.b64encode(data).decode() + '\n-----END PGP SIGNATURE-----\n'
+        cases = [None, '', 'not armored', armor(b''), armor(packet + packet),
+                 good.replace('PGP', 'SSH'), good.replace('\n\n', '\n\n!', 1)]
+        cases += [armor(packet[:2] + bytes([packet[2] ^ 1]) + packet[3:])]
+        cases += [armor(bytes([0x88, size]) + packet[2:2 + size]) for size in range(len(packet) - 2)]
+        for signature in cases:
+            signed['verification']['signature'] = signature
+            with self.subTest(signature=signature), self.assertRaises(updater.UpdateError):
+                self.commit(signed)
+
+    def test_key_change_needs_a_release_signed_by_the_old_key(self):
+        import release_audit
+        old, new = self.key.trusted(), self.other.trusted()
+        def source(keys):
+            return 'TRUSTED_RELEASE_KEYS = ' + repr(keys) + '\n'
+        def raw(key):
+            verification = signed_tag(key, self.TAG, self.COMMIT)['verification']
+            return verification['payload'] + verification['signature']
+        with patch.object(updater, 'TRUSTED_RELEASE_KEYS', {**old, **new}):
+            check = release_audit.validate_release_signer
+            # The release introducing the key is signed by the old one.
+            self.assertEqual(check(raw(self.key), self.TAG, source(old)), self.COMMIT)
+            with self.assertRaisesRegex(updater.UpdateError, 'not a Gaston release key'):
+                check(raw(self.other), self.TAG, source(old))
+            # Once that release is out, the new key can sign.
+            self.assertEqual(check(raw(self.other), self.TAG, source({**old, **new})), self.COMMIT)
+            # Releases from before key pinning accept any verified tag.
+            self.assertEqual(check(raw(self.key), self.TAG, 'VERSION = 1\n'), self.COMMIT)
+        # A removed key can no longer sign.
+        with patch.object(updater, 'TRUSTED_RELEASE_KEYS', new):
+            with self.assertRaisesRegex(updater.UpdateError, 'not a Gaston release key'):
+                check(raw(self.key), self.TAG, source({**old, **new}))
+        updater_source = Path(updater.__file__).read_text(encoding='utf-8')
+        self.assertEqual(release_audit.release_keys(updater_source), SHIPPED_KEYS)
 
 
 class AuthenticatedTransportTests(unittest.TestCase):
