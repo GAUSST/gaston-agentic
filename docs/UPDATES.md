@@ -1,8 +1,23 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.8.0
 
-Corrections from a complete review of the toolkit. No command, Lead or Builder model, or permission default changes.
+Gaston opens faster, no longer refuses to open beside your other Claude Code and Codex sessions, fixes the 25 bugs found in a full review, and recovers when `dev init` was stopped partway. Most of its test checks now work on macOS and Windows too. Your commands, models and reasoning levels stay the same.
+
+### After you update
+
+- **Run `dev` once in each project.** It asks about anything an update cannot decide for you. You don't need `dev init`.
+- **If you use Codex, approve Gaston's hooks one more time.** Hooks are small safety scripts, for example to refuse edits to `.env`, and Codex skips them until you approve them. This approval lasts: later signed Gaston updates can change the scripts without Codex asking again.
+- **If you use Claude as Lead with an Advisor,** `dev` tells you once that it is now off. Anthropic turns the Advisor off on January 5, 2027 for most accounts.
+- **On Windows, open a new terminal.** Gaston no longer puts its private `python` and `pip` on your PATH, where they could run instead of yours.
+
+### What to know about test checks
+
+- **Windows:** these checks run directly on your computer, without isolation. Gaston asks each time, runs nothing without your yes, and marks the result as not isolated. Unit and integration checks for Node.js, Python, PHP and React Native stay blocked there; use WSL 2 for those.
+- **macOS:** these checks now run isolated, with one gap. If another program starts a local service during a check, Gaston stops the check when it sees the check connect to it, but a very short connection can be missed. Checks that use Docker still need Linux.
+- **Ubuntu 24.04:** the checks need one administrator setting. Gaston explains it and changes it only if you say yes.
+
+### Everything that changed
 
 - Acceptance: count tests that Gradle ran; report a failing test as failed even when its message mentions a denied or missing resource; stop requiring a Java API test for frontend routes; accept changes to documents under folders such as `.github`; find Playwright and Vite in npm, pnpm and Yarn workspaces; run build wrappers that lost their executable mode; stop reading "10 tests passed" as zero.
 - Evidence: large new files, nested repositories and links no longer make the workspace fingerprint unavailable. Untracked test and server caches are ignored, and a moved file reports both paths. Source named after secrets, or stored in a folder named build, dist or target, can be edited and is reviewed. Evidence recorded before the update may need to be produced again.
