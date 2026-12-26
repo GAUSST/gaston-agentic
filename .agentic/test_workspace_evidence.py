@@ -93,6 +93,15 @@ class FingerprintTests(Repository):
         self.write('.vendor/inner/lib.py', 'x = 2\n')
         self.assertNotEqual(self.fingerprint(), first)
 
+    def test_a_scaffolded_repository_without_commits_is_new_source(self):
+        self.write('tool/main.rs', 'fn main() {}')
+        self.git('init', '-q', cwd=self.root/'tool')
+        first = self.fingerprint()
+        self.assertEqual(workspace_git.changed_paths(self.root), ['tool/main.rs'])
+        self.assertIn('fn main', workspace_git.review_evidence(self.root)[0])
+        self.write('tool/main.rs', 'fn main() { }')
+        self.assertNotEqual(self.fingerprint(), first)
+
     def test_test_runs_do_not_invalidate_their_own_evidence(self):
         first = self.fingerprint()
         for name in ('app/__pycache__/main.pyc', '.pytest_cache/v/lastfailed', 'web/.next/build.json',

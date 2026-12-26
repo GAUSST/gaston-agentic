@@ -4,7 +4,7 @@
   "files": {
     ".agentic/test_command_lifecycle.py": "b1011246cf6faa64c6b365e0a9a0a237c6ae078ed170e400b8abb0d3343f3e1a",
     ".agentic/cli_arguments.py": "ef13be224cb49ca7880415cb78ffc1664f7ec143c50b00b8713c40932825292d",
-    ".agentic/test_workspace_evidence.py": "99fc09f6fe7d31634291691d9d5cfcb321001adca31ab57943beeb238fd05789",
+    ".agentic/test_workspace_evidence.py": "a21bf5b0cd2620b7a196b2e948aaaa001f63cb7bf622fcc10428e3fee9f6a64e",
     ".agentic/test_web_workspaces.py": "767aa435a15789c1c8a0cfae08bfed888ee854d6d639e5bd942ab340e28b028f",
     ".agentic/test_setup_limits.py": "3d8ccffdd39eba0f14bd045db6ed86ff863c63397687bb4bdcebc475e9173d15",
     ".agentic/test_project_move.py": "0cfed98619e6ce25697643b87712ef85d18ea0b30fc9c63277756228dd68fe56",
@@ -94,7 +94,7 @@
     ".agentic/verification_mcp.py": "5817b1d78e80fe7bcf3a60282b1220abd54ba3ea7c58d82b84c703b0c18633fa",
     ".agentic/verification_planner.py": "2017c18373207026036acbffa0dbe091dadcd5081006b63f8c4060f2499be467",
     ".agentic/workspace_checks.py": "561327b12561aae175a0eb9cfbeb37678d47c46610ebed4169fa59c46d48c729",
-    ".agentic/workspace_git.py": "cb92f67941af45380f4064953b4febffa060d3fc3f0e8602ddfa35f91b1ca154",
+    ".agentic/workspace_git.py": "f928bf9361c2631cdf9e3db66e567a65eca085d3f74027f6f1b4625db4d5b82d",
     ".agents/skills/backend-assurance/SKILL.md": "82386ff20403de7adc0c8b099e80fa4bd9831f6a9bde60dc29a6a4c2417ac764",
     ".agents/skills/e2e-feature/SKILL.md": "58d574ef5dbfd24cf74725fb5618b0ab67d69af74fbb9656ce07e1bde40e6786",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",

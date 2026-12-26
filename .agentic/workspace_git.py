@@ -305,6 +305,11 @@ def _tracking(root,project=None):
     import workspace_snapshot as snapshot
     root=Path(root).resolve()
     repos,unborn,missing=_coverage(root,project)
+    if not snapshot.enrolled(root):
+        # A scaffolding tool may run git init inside a tracked project. Without
+        # a commit there, its files are simply new files of the outer repository.
+        unborn={repo:index for repo,index in unborn.items()
+                if not any(repo.is_relative_to(outer) for outer in repos)}
     if not repos or unborn or missing or snapshot.enrolled(root):
         before=snapshot.load(root)
         after=snapshot.scan(root,repos,unborn)
@@ -391,7 +396,10 @@ def _untracked(repo: Path, covered=()) -> list[tuple[bytes, Path]] | None:
             continue
         target = repo / os.fsdecode(name)
         # Git lists a nested repository as one directory instead of its files.
-        if not target.is_symlink() and target.is_dir() and target.resolve() in covered:
+        if not target.is_symlink() and target.is_dir():
+            if target.resolve() not in covered:
+                items += [(os.fsencode(child.relative_to(repo)), child) for child in tree_entries(target, repo)
+                          if child.is_symlink() or child.is_file()]
             continue
         items.append((name, target))
     return items
