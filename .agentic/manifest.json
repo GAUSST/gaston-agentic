@@ -91,7 +91,7 @@
     ".agentic/token_intelligence.py": "6be5c589dcd0b7c1891cc293ab92971b404c42b45a54a71e9f8c705f0814f265",
     ".agentic/uninstall.py": "1e5eb5b94e1d7dac98691d610ec12a10c0f2f96d3d2be5768d40bbb1890bfda8",
     ".agentic/verification_brief.py": "1fdbbfae2f03075b51c1e38934d8c2f46c3bcba8e8b034efd00bb6bb5acf6a01",
-    ".agentic/verification_mcp.py": "325a74d9abca80752aff3765f870d0e40b7cf2f32416cc83cadc03a596c6f472",
+    ".agentic/verification_mcp.py": "3afd3cb818186ad9277f20b9b55f948ea7d356e7a880116b8fca762e6e96c504",
     ".agentic/verification_planner.py": "2017c18373207026036acbffa0dbe091dadcd5081006b63f8c4060f2499be467",
     ".agentic/workspace_checks.py": "561327b12561aae175a0eb9cfbeb37678d47c46610ebed4169fa59c46d48c729",
     ".agentic/workspace_git.py": "f928bf9361c2631cdf9e3db66e567a65eca085d3f74027f6f1b4625db4d5b82d",
@@ -170,7 +170,7 @@
     ".agentic/native_stack.py": "b0afec6254d683cd4b642b73e9a6f9a8983b0a7c30545b01710f0f9de367b82f",
     ".agentic/test_native_stack.py": "bf0e012fbfd036b4735255d7d99996ae8c827af5aba7591cc47fe84bbfc39847",
     ".agentic/codex_launch.py": "1b070435e1a04509e6eed1906f6d0026ac6cd8eb2812a2e8d28abf8ed87380f7",
-    ".agentic/test_model_call_savings.py": "b99e2ae2fd74375f0a1bdec5ad251c7f27a263f58e63dfa89692d30c084c8acf"
+    ".agentic/test_model_call_savings.py": "a0cb5a92bb3515bdc373d1437bbd0bbcd3f33f91510823e29d79915e569669d6"
   },
   "build": "2.7.0"
 }

@@ -3049,6 +3049,9 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
     CALLS[_alias]=(lambda args, alias=_alias, target=_target:CALLS[target](_offline_mcp_args(alias,args)))
 
 
+GOAL_ECHO_CHARS=300
+
+
 def compact_tool_response(name,out,args):
     if not isinstance(out,dict):return out
     compact_tools={
@@ -3068,10 +3071,18 @@ def compact_tool_response(name,out,args):
                 row.update({k:item[k] for k in ('goal','paths','acceptance_criteria') if k in item})
             items.append(row)
         return {**plan,'items':items,'detail_available':'work_plan_status(detailed=true); full evidence retained on disk'}
+    def shorten_goal(plan):
+        # The Lead already holds the request it planned. Repeating it on every
+        # call costs more than any other field; checkpoints keep the full text.
+        goal=plan.get('goal') if isinstance(plan,dict) else None
+        if not isinstance(goal,str) or len(goal)<=GOAL_ECHO_CHARS or name=='prepare_checkpoint_acceptance':return plan
+        return {**plan,'goal':f'{goal[:GOAL_ECHO_CHARS]}... [shortened from {len(goal)} characters; work_plan_status(detailed=true) returns the full request]'}
     result=dict(out)
     if name in ('record_lead_inspection','extend_work_plan','defer_work_item','supersede_work_item','work_plan_status') and not args.get('detailed'):
         result=compact(result,detail_ids=[args.get('item_id')])
-    if isinstance(result.get('work_plan'),dict):result['work_plan']=compact(result['work_plan'])
+    if isinstance(result.get('work_plan'),dict):result['work_plan']=shorten_goal(compact(result['work_plan']))
+    if name in ('plan_work','extend_work_plan','record_lead_inspection','defer_work_item','supersede_work_item','work_plan_status') and not args.get('detailed'):
+        result=shorten_goal(result)
     if name in ('task_code_review','record_code_review') and isinstance(result.get('review'),dict):
         # required_files is the authoritative list; only emit missing subset if
         # it differs. Never lose open findings or historical changed paths.

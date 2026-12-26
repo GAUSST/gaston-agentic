@@ -127,5 +127,27 @@ class SliceReviewTests(unittest.TestCase):
         self.assertEqual(self.review(task)['status'], 'blocked')
 
 
+class ResponseSizeTests(unittest.TestCase):
+    GOAL = 'Keep every numbered requirement. ' * 200
+
+    def plan(self):
+        return {'status': 'ready', 'plan_id': 'p', 'goal': self.GOAL, 'items': []}
+
+    def test_routine_results_do_not_repeat_the_request(self):
+        for name in ('plan_work', 'work_plan_status', 'extend_work_plan'):
+            with self.subTest(name=name):
+                goal = vm.compact_tool_response(name, self.plan(), {})['goal']
+                self.assertLess(len(goal), 450)
+                self.assertIn('work_plan_status(detailed=true)', goal)
+        for name in ('delegate_to_builder', 'review_work_slice'):
+            with self.subTest(name=name):
+                self.assertLess(len(vm.compact_tool_response(name, {'work_plan': self.plan()}, {})['work_plan']['goal']), 450)
+
+    def test_final_acceptance_and_detailed_status_keep_the_whole_request(self):
+        out = vm.compact_tool_response('prepare_checkpoint_acceptance', {'work_plan': self.plan()}, {})
+        self.assertEqual(out['work_plan']['goal'], self.GOAL)
+        self.assertEqual(vm.compact_tool_response('work_plan_status', self.plan(), {'detailed': True})['goal'], self.GOAL)
+
+
 if __name__ == '__main__':
     unittest.main()
