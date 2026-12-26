@@ -148,6 +148,18 @@ class ResponseSizeTests(unittest.TestCase):
         self.assertEqual(out['work_plan']['goal'], self.GOAL)
         self.assertEqual(vm.compact_tool_response('work_plan_status', self.plan(), {'detailed': True})['goal'], self.GOAL)
 
+    def test_wait_result_keeps_zeros_and_facts_and_drops_unmeasured_fields(self):
+        out = vm.compact_tool_response('wait_for_builder', {
+            'status': 'blocked', 'questions': [], 'implementation_outcome': {'classification': 'no_change', 'provider_summary': ''},
+            'metrics': {'builder_attempts': 2, 'correction_rounds': 0, 'lead_verification': None,
+                        'lead_takeover': False, 'note': 'kept',
+                        'provider_usage': {'model_calls': 4, 'tool_calls': None}}}, {})
+        self.assertEqual(out['implementation_outcome'], {'classification': 'no_change'})
+        self.assertIn('task_metrics', out['metrics'].pop('omitted'))
+        self.assertEqual(out['metrics'], {'builder_attempts': 2, 'correction_rounds': 0, 'lead_takeover': False,
+                                          'provider_usage': {'model_calls': 4}, 'note': 'kept'})
+        self.assertEqual((out['status'], out['questions']), ('blocked', []))
+
 
 if __name__ == '__main__':
     unittest.main()
