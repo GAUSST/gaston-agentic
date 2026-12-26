@@ -101,20 +101,25 @@ jobs:
         shell: bash
         run: |
           python - <<'PYCODE'
-          import json, os, sys, urllib.request
+          import json, os, subprocess, sys, urllib.request
           sys.path.insert(0, '.agentic')
-          from release_audit import validate_new_release
+          from release_audit import validate_new_release, validate_release_signer
           repo=os.environ['REPOSITORY']; tag=os.environ['TAG']; token=os.environ['GH_TOKEN']
           def fetch(path):
               req=urllib.request.Request('https://api.github.com/repos/'+repo+'/'+path,headers={'Authorization':'Bearer '+token,'User-Agent':'Gaston-release/1.5.5','Accept':'application/vnd.github+json'})
               with urllib.request.urlopen(req,timeout=15) as r: return json.load(r)
-          validate_new_release(tag,fetch('releases/latest')['tag_name'])
+          previous=fetch('releases/latest')['tag_name']
+          validate_new_release(tag,previous)
           ref=fetch('git/ref/tags/'+tag)
           assert ref['object']['type']=='tag', 'Release tag must be annotated and signed'
           obj=fetch('git/tags/'+ref['object']['sha'])
           assert obj['tag']==tag and obj['verification']['verified'] and obj['verification']['reason']=='valid', 'Release tag signature not verified'
           assert obj['object']['type']=='commit', 'Tag must point to a commit'
           assert obj['object']['sha'].lower()==os.environ['GITHUB_SHA'].lower(), 'Tag points to unexpected commit'
+          updater=subprocess.check_output(['git','show',previous+':.agentic/updater.py'],text=True,encoding='utf-8')
+          signature=obj['verification']
+          commit=validate_release_signer(signature['payload']+signature['signature'],tag,updater)
+          assert commit==os.environ['GITHUB_SHA'].lower(), 'Release key signed an unexpected commit'
           PYCODE
       - name: Publish pinned source release
         env:
