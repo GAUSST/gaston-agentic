@@ -110,6 +110,14 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 @playwright/test@1.51.1
           node "$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js" install chromium
           GASTON_REAL_POSTGRES=1 GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_offline_postgres.py' -v
+      - name: Real approved browser check on Windows
+        timeout-minutes: 8
+        if: runner.os == 'Windows' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/gaston-live-web" --no-audit --no-fund --fetch-retries=1 --fetch-timeout=30000 @playwright/test@1.51.1
+          node "$RUNNER_TEMP/gaston-live-web/node_modules/@playwright/test/cli.js" install chromium
+          GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_unisolated_browser_check.py' -v
       - name: Per-document review reuse regression
         run: python -m unittest discover -s .agentic -p 'test_documentation_review.py' -v
         env:

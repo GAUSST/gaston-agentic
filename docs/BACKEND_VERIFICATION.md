@@ -92,6 +92,12 @@ Offline managed backend/API/browser checks on Linux require private network, PID
 
 Browser and backend verification tools expose `timeout_seconds` (default 600 seconds; browser 1–3600, backend 1–1200). The timeout is part of the tool contract and should be set explicitly for known long-running suites; it does not change the network or Docker permissions for the run.
 
+### Approved checks on native Windows
+
+Native Windows has no isolated worker. `request_network_approval` accepts `task_backend`, `task_api` and `task_web` (goal `browser`) checks; after a genuine approval, pass it to `run_task_acceptance_check` with `allow_network=true`. The check then runs directly on the computer. It can reach the Internet and every local service, so it needs test accounts and test data. Gaston still stops every process it started and confirms that the application port is closed.
+
+The evidence records `isolation=none`, `network_enforced=false` and the approval. It can complete a task but is never reused as isolated evidence. Browser checks refuse this approval on Linux and macOS, where the isolated worker exists. Standalone browser checks and native unit and integration contracts have no approved path and stay blocked on Windows.
+
 ### Isolation on macOS
 
 macOS offers no private network namespace to an ordinary program. Gaston runs the whole worker under the system Seatbelt sandbox (`sandbox-exec`), which every descendant inherits and none can leave. No administrator rights are needed and no system setting changes.
@@ -207,7 +213,7 @@ Docker permission, immutable image IDs and cleanup separately. Docker-backed
 results are not reused across tasks. Relevant local retries require no separate consent.
 
 Do not combine this mode with `gaston-postgres.json` or online approval.
-Windows/macOS still fail closed when native isolation is unavailable.
+Windows/macOS still fail closed when native isolation is unavailable. On native Windows, a task-linked backend, API or browser check can run without isolation after the developer approves it, see below.
 Ordinary unit tests and compile-only gates require no Docker grant.
 
 ## Disposable PostgreSQL inside offline verification

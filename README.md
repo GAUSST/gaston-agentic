@@ -98,8 +98,9 @@ project's own tools. See [what works with your stack](docs/GUIDE.md#technology-c
 - **macOS:** Gaston's managed backend, API and browser checks run isolated, with a
   few [differences from Linux](docs/GUIDE.md#verification-by-operating-system). Checks
   that use Docker need Linux.
-- **Native Windows:** planning, coding and review work, but these managed checks need
-  Linux or WSL 2. A task that requires one of them cannot be completed there.
+- **Native Windows:** these managed checks are not isolated. Each one waits for your
+  approval, then runs directly on your computer and can reach the Internet and your
+  local services. WSL 2 keeps the isolation of Linux.
 - **Ubuntu 24.04:** supported, but these checks need one administrator setting first.
   Ubuntu blocks the private network space they run in by default. See
   [how to allow it](docs/GUIDE.md#allow-the-checks-on-ubuntu-2404).

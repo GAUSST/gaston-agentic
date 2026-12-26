@@ -1494,10 +1494,13 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
              optional=not backend_approved)
 
     if has_backend or has_web:
-        from network_isolation import unavailable_reason
+        from network_isolation import isolation_implemented, unavailable_reason
         with waiting(lang,*checking):
             reason = unavailable_reason()
         mark('Offline managed verification',reason is None,
+             tr(lang, 'This system cannot isolate task-linked backend, API and browser checks. Gaston asks for your approval, then runs them directly on this computer. ',
+                      'Ce système ne peut pas isoler les vérifications backend, API et navigateur liées aux tâches. Gaston demande votre accord, puis les lance directement sur cet ordinateur. ')
+             if not isolation_implemented() else
              tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
                       'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
              + (reason or ''),optional=True)
