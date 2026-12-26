@@ -51,9 +51,9 @@
     ".agentic/serena_tools.py": "91dece03cc2c34b02bd0176c5db61f7b25843a53b207e5ba4df5b3eadc5dfc5e",
     ".agentic/session_store.py": "40712d0d9119e570dbcc287983415efc2a4b4a8994be7c3671051861c4733074",
     ".agentic/setup_i18n.py": "7600e17d702681da91863de09a677574197f323c3bfde5b1dc3781916b28cc0b",
-    ".agentic/setup_wizard.py": "31cf3552e6ce9a05a1f22faa70ca87b3f646a6e789a3aaddacb00d8a2aff2cf0",
+    ".agentic/setup_wizard.py": "b4b1e85181fe03d3dafdc86e9da9b7654f594e6c6b1a89203e3251284bf98b75",
     ".agentic/task_runtime.py": "8e95e2fbe23c9d670fe56da5f43ffb2b9a6cbc6fedc3789254b52bc51dd6dae6",
-    ".agentic/terminal_ui.py": "50ec79561c90fc7e883fb586bbe74c0de85a53620eb31c32487149439c1fb687",
+    ".agentic/terminal_ui.py": "affc01f8f31cd3b6f6658a568f80eb292196de754070010d924a96a958348b59",
     ".agentic/test_builder_dependency_preparation.py": "0eaf7cc042392abb1babc6f14b9f47a70bf8a2cdb0798926655b6790d2583d0c",
     ".agentic/test_cli_bootstrap.py": "962cbb29cdd60361cce26e6d678ff1cbb1168c95b61db02b9c8eebe1eea4567a",
     ".agentic/test_database_diagnostics.py": "fca77822adbec4a2958d9bfb791c32500f3347aff54a2d938e96c1b8d0af3e7c",
@@ -113,7 +113,7 @@
     ".agentic/updater.py": "722ce20ec6ef119115f9bfab77c6283a7fee7714b2997ca719625dc8c5576de5",
     ".agentic/test_updater.py": "dcf2029bee2a4fd4e979799393b89921327a2ff16e78a2cc86a0d585fe50256c",
     ".github/workflows/release.yml": "cc9a535a957fc37cad1cdcd9778448a56981110aaf3d0f4a3709e9454c6b8ee9",
-    "docs/UPDATES.md": "3fbe479add56fbeb861e83f6bd1a31383754ac4b7cec281bfbb2c57c8d790c12",
+    "docs/UPDATES.md": "16aa40ef2fd75f96ee4b46619ac339e22393db5a406ab4f3e72fd99fd81f6953",
     ".agentic/test_engineering_quality_contract.py": "943336bdfee7430f7ebe8abb2045de7dcae634c11d9857641dded016129d83ae",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -172,7 +172,7 @@
     ".agentic/codex_launch.py": "dcb2f840fd311063e17ba9ee443e7d8a7b363027155c10b61c153b97f5e5796a",
     ".agentic/test_model_call_savings.py": "f55f3a7dfa2b29474f438bb5862952e75e12c86d4f1b372e57f5ebd56ea19eda",
     ".agentic/test_startup_scaling.py": "10d0c1c331755512b78721ad9eb12f1693b921c4cd6ac46a615555422a5ddfd9",
-    ".agentic/test_dependency_copies.py": "e4e658c306fb0894abdf4c7e4310aecaf02db31058aabb2a2024d85fb9998216"
+    ".agentic/test_dependency_copies.py": "7839194eaa9b5468297a34f2ffa8119e942eea9effa8de9137821bb926cb549d"
   },
   "build": "2.7.0"
 }

@@ -1,10 +1,12 @@
 """Downloaded SDKs and package caches inside a project are not its applications."""
 import contextlib
 import copy
+import functools
 import io
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -178,6 +180,22 @@ class DependencyCopyTests(unittest.TestCase):
         self.assertIn('Removed 12 checks that Gaston had generated for 4 folders', start())
         self.assertEqual(len(json.loads(saved.read_text(encoding='utf-8'))['checks']), 3)
         self.assertNotIn('Removed', start())
+
+    def test_a_slow_setup_scan_says_what_it_does_in_the_chosen_language(self):
+        for lang, expected in (('en', 'Still looking for the applications in this project ('),
+                               ('fr', 'Toujours en cours : recherche des applications du projet (')):
+            output, find = io.StringIO(), stack_inventory.discover
+            quick = functools.partial(setup_wizard.ui.slow_step, first=.05)
+
+            def slow(root):
+                time.sleep(.3)
+                return find(root)
+
+            with (self.subTest(lang=lang), patch.object(setup_wizard.ui, 'slow_step', quick),
+                  patch.object(stack_inventory, 'discover', slow),
+                  patch.object(setup_wizard, 'ok_bin', return_value=False), contextlib.redirect_stdout(output)):
+                setup_wizard.setup_preview(self.root, {}, lang, interactive=False)
+                self.assertIn(expected, output.getvalue())
 
 
 if __name__ == '__main__':

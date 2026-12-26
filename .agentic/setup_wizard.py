@@ -119,10 +119,18 @@ def report_registered_sessions(registry, builder: str, reviewer: str, lang: str)
                       '    Aucun identifiant de session à saisir.'))
 
 
+def waiting(lang, en, fr):
+    """Announce a silent setup step only when it turns out to be slow. Never wrap a question."""
+    return ui.slow_step(tr(lang, en, fr), prefix=tr(lang, 'Still', 'Toujours en cours :'))
+
+
 def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) -> bool:
     """Read-only preflight. Interactive installs require explicit GO consent."""
     root = Path(root).resolve()
-    discovered = discover_stacks(root)
+    from stack_inventory import discover as discover_inventory
+    with waiting(lang, 'looking for the applications in this project', 'recherche des applications du projet'):
+        discovered = discover_stacks(root)
+        inventory = discover_inventory(root)
     pref = current.get('preferences', {})
     selected_e2e = pref.get('mobile_e2e', 'maestro')
     ui.heading(TOOL_NAME, tr(lang, 'Setup plan', 'Plan d’installation'))
@@ -131,13 +139,13 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
           (', '.join(discovered['java']) if discovered['java'] else tr(lang, 'none', 'aucun')))
     print(tr(lang, '  Detected Flutter projects: ', '  Projets Flutter détectés : ') +
           (', '.join(discovered['flutter']) if discovered['flutter'] else tr(lang, 'none', 'aucun')))
-    from stack_inventory import discover as discover_inventory
-    for entry in discover_inventory(root):
+    for entry in inventory:
         print('  '+entry['path']+' : '+', '.join(entry['technologies']))
     def provider_status(agent):
         if not ok_bin(agent):
             return tr(lang, 'missing', 'absent')
-        auth = check_auth(agent)
+        with waiting(lang, f'checking the {agent} sign-in', f'vérification de la connexion {agent}'):
+            auth = check_auth(agent)
         status = tr(lang, 'signed in', 'connecté') if auth is True else (
             tr(lang, 'not signed in', 'non connecté') if auth is False else
             tr(lang, 'login unverified', 'connexion non vérifiée'))
@@ -1176,7 +1184,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         ui.note(tr(lang, 'WSL: prefer a workspace under your Linux home directory for private credentials and POSIX locks.', 'WSL : préférez un espace de travail dans votre dossier personnel Linux pour les identifiants et verrous POSIX.'),indent=4)
     mark('Git installed', ok_bin('git'), tr(lang,'Optional for filesystem-tracked projects','Facultatif pour les projets suivis par empreintes locales'),optional=True)
     mark('Python >= 3.10',sys.version_info >= (3,10),'Install Python 3.10+')
-    candidates=discover_stacks(root)
+    scanning=('looking for the applications in this project','recherche des applications du projet')
+    with waiting(lang,*scanning):
+        candidates=discover_stacks(root)
     pref=current.setdefault('preferences',{})
     existing_roots=current.get('project',{})
     java=choose_stack_root('Java', candidates['java'], existing_roots.get('java_root'), root,
@@ -1191,11 +1201,14 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # Include web and nested roots before checking the Git baseline.
     import workspace_checks
     saved=current
-    current,_=workspace_checks.refresh(root,current)
-    removed=workspace_checks.removed_copy_checks(root,saved,current)
+    with waiting(lang,*scanning):
+        current,_=workspace_checks.refresh(root,current)
+        removed=workspace_checks.removed_copy_checks(root,saved,current)
     if removed: ui.note(workspace_checks.removal_notice(removed,lang),indent=4)
     from workspace_git import tracked_roots,prepare_tracking
-    repos, missing_roots = tracked_roots(root,current['project'])
+    tracking_step=('checking the Git repositories and changed files','vérification des dépôts Git et des fichiers modifiés')
+    with waiting(lang,*tracking_step):
+        repos, missing_roots = tracked_roots(root,current['project'])
     if repos:
         print(tr(lang,'    Detected application Git repositories:',
                       '    Dépôts Git applicatifs détectés :'))
@@ -1204,7 +1217,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         print(tr(lang,'    No Git repositories found inside this workspace.',
                       '    Aucun dépôt Git trouvé dans cet espace de travail.'))
     try:
-        tracking=prepare_tracking(root,current['project'])
+        with waiting(lang,*tracking_step):
+            tracking=prepare_tracking(root,current['project'])
         mark(tr(lang,'Workspace change tracking','Suivi des modifications du projet'),True,'')
         if tracking!='git':
             ui.note(tr(lang,'Private filesystem hash baseline enabled; no Git repository or commit created.',
@@ -1228,8 +1242,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     pref.pop('postgres_integration_required', None)  # drop obsolete setup toggle
     current.setdefault('policy_files', [])  # Never enable a domain pack without developer selection.
     # Initial scan only; future agent tasks re-discover new repos automatically.
-    import workspace_checks
-    current, _ = workspace_checks.refresh(root, current)
+    with waiting(lang,*scanning):
+        current, _ = workspace_checks.refresh(root, current)
     current.setdefault('models', {'codex_builder':'', 'codex_reviewer':'',
                                   'claude_builder':'','claude_reviewer':''})
     current.setdefault('reasoning', {})
@@ -1297,7 +1311,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
             continue
         installed=ok_bin(agent) or install_agent(agent,interactive=interactive,lang=lang)
         mark(agent+' CLI',installed,f'Install {agent}',optional=False)
-        auth=check_auth(agent) if installed else False
+        with waiting(lang,f'checking the {agent} sign-in',f'vérification de la connexion {agent}'):
+            auth=check_auth(agent) if installed else False
         if installed and auth is False and interactive and yesno(f'Open {agent} login flow now?',interactive=True):
             command=['codex','login'] if agent=='codex' else ['claude','auth','login']
             visible_run(command,label=f'{agent.capitalize()} sign-in',timeout=240)
@@ -1321,7 +1336,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # Validate before accepting a selection or resuming a saved role. Only
     # persist a model after local validation; do not skip incompatible efforts.
     from model_menu import codex_catalog_details
-    catalog=codex_catalog_details() if 'codex' in required else None
+    with waiting(lang,'reading the Codex models','lecture des modèles Codex'):
+        catalog=codex_catalog_details() if 'codex' in required else None
     if 'codex' in required:
         mark('Codex CLI model catalog', bool(catalog),
              'Catalog unavailable; exact IDs can be checked directly if Codex is installed.', optional=True)
@@ -1388,7 +1404,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     # Only offer relevant setup. Native project commands stay project-owned.
     import native_stack
-    native_rows=native_stack.components(root)
+    with waiting(lang,*scanning):
+        native_rows=native_stack.components(root)
     native_backend=any(set(row['technologies']) & (native_stack.BACKENDS-{'Python'}) for row in native_rows)
     has_backend=java is not None or native_backend
     has_mobile=flutter is not None or any(set(row['technologies']) & native_stack.MOBILE for row in native_rows)
@@ -1403,7 +1420,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         database = select_database_engine(pref,interactive=interactive,lang=lang,change=change_database)
         pref['database_engine'] = database
         checkpoint('database_environment')
-    backend_before=backend_test_readiness(root, java, database=database, native_backend=native_backend)
+    checking=('checking the testing tools','vérification des outils de test')
+    with waiting(lang,*checking):
+        backend_before=backend_test_readiness(root, java, database=database, native_backend=native_backend)
     def approval_for(category):
         key = f'{category}:{mode}:{java or "no-java"}'
         return f'{key}:{database}' if category == 'backend' else key
@@ -1418,7 +1437,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         resume_approved=bool(progress.get('approvals',{}).get(approval_for('backend'))),
         on_approve=lambda:remember_approval('backend'))
     prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database,native_backend=native_backend)
-    backend_after=backend_test_readiness(root, java, database=database, native_backend=native_backend)
+    with waiting(lang,*checking):
+        backend_after=backend_test_readiness(root, java, database=database, native_backend=native_backend)
     if backend_approved and continue_without_missing('Backend testing', backend_after, interactive=interactive, lang=lang):
         backend_approved=False
         forget_approval('backend')
@@ -1431,7 +1451,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     if has_backend or has_web:
         from network_isolation import unavailable_reason
-        reason = unavailable_reason()
+        with waiting(lang,*checking):
+            reason = unavailable_reason()
         mark('Offline managed verification',reason is None,
              tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
                       'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
@@ -1498,7 +1519,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
             ui.note(report['project']+': Native acceptance contract not configured; tests are not verified.',indent=4)
 
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
-    mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
+    with waiting(lang,*checking):
+        mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
     checkpoint('backend_testing')
     mobile_approved=testing_category_approval('Mobile testing', mobile_before,
                                                 interactive=interactive, lang=lang,
@@ -1514,7 +1536,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     elif mobile_approved and e2e not in ('maestro','none'):
         print(tr(lang,'    Selected mobile runner is project-specific; Builder will configure missing app tests.',
                       '    Le test mobile choisi dépend du projet ; sa configuration sera assurée lors du développement.'))
-    mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
+    with waiting(lang,*checking):
+        mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
     if mobile_approved and continue_without_missing('Mobile testing', mobile_after, interactive=interactive, lang=lang):
         mobile_approved=False
         forget_approval('mobile')
@@ -1531,7 +1554,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # Web: one approval covers Playwright MCP, Test and Chromium. A previously
     # complete environment never triggers a prompt, even on repeated init.
     from playwright_tools import setup_readiness
-    web_before=setup_readiness(root) if has_web else {}
+    with waiting(lang,*checking):
+        web_before=setup_readiness(root) if has_web else {}
     checkpoint('mobile_testing')
     web_approved=testing_category_approval('Web E2E',web_before,
                                              interactive=interactive,lang=lang,
@@ -1543,7 +1567,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         if not web_before.get('npm',True) or not web_before.get('npx',True): missing_host.append('npm')
         host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
         playwright_setup(root,active_agents=lead_agents,interactive=True,approved=True)
-    web_after=setup_readiness(root) if has_web else {}
+    with waiting(lang,*checking):
+        web_after=setup_readiness(root) if has_web else {}
     if web_approved and continue_without_missing('Web E2E', web_after, interactive=interactive, lang=lang):
         web_approved=False
         forget_approval('web')
@@ -1551,7 +1576,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
     # Refresh after tooling installation. Do not replace real web-app gates
     # with a generic sandbox harness test command.
-    current, _ = workspace_checks.refresh(root, current)
+    with waiting(lang,*scanning):
+        current, _ = workspace_checks.refresh(root, current)
 
     # Local signed skills are part of normal setup, not a network plugin install.
     from project_layout import central_mode
