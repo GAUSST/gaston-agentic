@@ -171,7 +171,25 @@ def remove_owned_skills(root, *, output=print):
             output('Preserved unavailable or modified Gaston UI skill: '+relative)
 
 
-def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False, output=print):
+def _accessibility_text(status, *, asking, undecided):
+    """Say what is missing, whether it matters and what to do, not a status code."""
+    if status == 'available':
+        return 'ready'
+    if status not in ('missing_optional', 'install_failed'):
+        return status
+    text = ('could not be installed (optional).' if status == 'install_failed' else 'not installed (optional).')
+    text += (' Without the axe-core package, screenshot reviews of your web pages skip the automatic'
+             ' accessibility check. Nothing else is affected.')
+    if asking:
+        return text
+    if not shutil.which('npm'):
+        return text + ' To add it, install npm and run dev init.'
+    if undecided and status == 'missing_optional':
+        return text + ' The next dev asks if you want it.'
+    return text + ' To add it, run dev init.'
+
+
+def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False, asking=False, output=print):
     """Never replace user-authored content; new optional downloads need consent."""
     root = Path(root).resolve()
     from project_layout import read_project_marker
@@ -247,12 +265,17 @@ def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False
         for provider, result in statuses.items():
             output(f'Gaston UI skill ({provider}): {result}')
         if web:
-            output('Gaston accessibility diagnostics: '+axe)
+            output('Gaston accessibility diagnostics: '+_accessibility_text(
+                axe, asking=asking, undecided=not report['dependency_decided']))
     return report
 
 
-def reconcile(root, *, output=print, ask=None, retry_dependencies=False):
-    """First launch after an older updater and subsequent update repair."""
+def reconcile(root, *, output=print, ask=None, ask_again=False, retry_dependencies=False):
+    """First launch after an older updater and subsequent update repair.
+
+    Every updater since v2.5.0 runs this function of the release it installed,
+    with retry_dependencies, so it is also where an update names open setup steps.
+    """
     root = Path(root).resolve()
     import performance_engineering
     try:
@@ -261,16 +284,25 @@ def reconcile(root, *, output=print, ask=None, retry_dependencies=False):
         output('Gaston performance skill refresh incomplete: '+str(exc))
     state = _read(_safe(root, '.gaston/local/ui-tools.json'))
     approved = bool(state.get('dependency_opt_in'))
-    report = sync(root, install_dependencies=approved and (retry_dependencies or ask is not None), output=output)
-    if (ask is not None and report.get('accessibility') == 'missing_optional'
-            and not approved and not state.get('dependency_decided') and shutil.which('npm')):
+    asking = ask is not None and not approved and (ask_again or not state.get('dependency_decided')) and bool(shutil.which('npm'))
+    report = sync(root, install_dependencies=approved and (retry_dependencies or ask is not None), asking=asking, output=output)
+    if asking and report.get('accessibility') == 'missing_optional':
         if ask():
             report = sync(root, install_dependencies=True, output=output)
         else:
             report['dependency_decided']=True
             _write(_safe(root,'.gaston/local/ui-tools.json'),(json.dumps(report,indent=2,sort_keys=True)+'\n').encode())
+    if retry_dependencies:
+        import command_path
+        import readiness
+        from native_hooks import refresh_central_provider_hooks
+        command_path.correct_existing(output=output)
+        # The previous release ran this update and may have written its own style
+        # of hook path. Settle it before announcing what is still open.
+        with readiness.central_project(root):
+            refresh_central_provider_hooks(root)
+        readiness.announce(root, output=output)
     return report
-
 
 
 def design_context(root, project, decisions=None):

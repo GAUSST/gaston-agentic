@@ -94,6 +94,7 @@ class MissingToolTests(unittest.TestCase):
         for reason, restricted, outcome, offers in (('refused', True, 'declined', 1), ('refused', True, 'not_attempted', 1),
                                                     ('refused', False, None, 0), (None, True, None, 0)):
             with tempfile.TemporaryDirectory() as td, \
+                 patch.dict('os.environ', {'GASTON_GLOBAL_HOME': td + '/home'}), \
                  patch.object(isolation, 'unavailable_reason', return_value=reason), \
                  patch('linux_userns.restricted', return_value=restricted), \
                  patch('linux_userns.offer', return_value=outcome) as offer:

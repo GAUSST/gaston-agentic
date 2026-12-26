@@ -133,6 +133,23 @@ class ReleaseIntegrityTests(unittest.TestCase):
             self.assertEqual(result['status'],'fail')
             self.assertTrue(any('Historical release heading' in x for x in result['failures']))
 
+    def test_audit_refuses_a_runtime_file_the_manifest_lost(self):
+        # Installs and updates copy only declared files, so a merge that drops
+        # an entry would publish an engine without that module.
+        with tempfile.TemporaryDirectory() as tmp:
+            copy=Path(tmp)/'copy'
+            manifest=evolution.manifest(ROOT)
+            evolution.snapshot(ROOT,copy,manifest)
+            evolution.rebuild(copy,manifest)
+            self.assertEqual(release_audit.audit(copy,publication=True)['status'],'pass')
+            path=copy/release_audit.MANIFEST
+            declared=json.loads(path.read_text())
+            for rel in ('.agentic/orchestration.py','gaston_cli.py'):
+                self.assertIn(rel,declared['files'])
+                path.write_text(json.dumps({**declared,'files':{k:v for k,v in declared['files'].items() if k!=rel}}))
+                self.assertEqual(release_audit.audit(copy,publication=True)['failures'],
+                                 ['Runtime file missing from the manifest: '+rel])
+
     def test_audit_rejects_reintroduced_provider_document_prompt_even_with_valid_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             copy=Path(tmp)/'copy'

@@ -95,6 +95,20 @@ def validate_release_signer(tag_object, tag, previous_updater):
     return commit
 
 
+def runtime_files(root):
+    """List the runtime files present in the source, whether or not they are declared.
+
+    Installation and updates copy only what the manifest declares, so a file
+    lost from it in a merge would be missing on every updated machine.
+    """
+    engine = Path(root)/'.agentic'
+    private = {'local', 'runs', 'tasks', 'custom', '__pycache__'}
+    found = {path.relative_to(root).as_posix() for path in engine.rglob('*')
+             if path.suffix in ('.py', '.md') and path.is_file()
+             and not private.intersection(path.relative_to(engine).parts)}
+    return found | {'gaston_cli.py'}
+
+
 def audit(root, *, publication=False):
     """Check every declared file; semantic and provider verification remain separate."""
     import uninstall
@@ -120,6 +134,9 @@ def audit(root, *, publication=False):
             failures.append('Noncanonical release identity')
     if not isinstance(files, dict) or not files:
         raise ValueError('Missing or invalid manifest file map')
+    if publication:
+        failures.extend('Runtime file missing from the manifest: ' + rel
+                        for rel in sorted(runtime_files(root) - set(files)))
     for rel, expected in sorted(files.items()):
         path = root / rel
         if (not uninstall._known_manifest_path(rel) or rel == MANIFEST or rel == '.agentic/config.json'

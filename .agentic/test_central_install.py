@@ -147,17 +147,17 @@ class CentralInstallTests(unittest.TestCase):
             args += ['--wheel', str(Path(wheel).resolve())]
         if os.name == 'nt':
             # A regression test must not write the real user's registry.
-            # Exercise the native executable, but isolate PATH registration.
+            # Exercise the published dev.exe, but isolate PATH registration.
             code = ('import sys; from pathlib import Path; '
-                    'sys.path.insert(0, sys.argv.pop(1)); import central_install as i; '
-                    'i.register_path = lambda env: None; raise SystemExit(i.main())')
+                    'sys.path.insert(0, sys.argv.pop(1)); import central_install as i; import command_path; '
+                    'i.register_path = lambda env: command_path.publish(env.parent); raise SystemExit(i.main())')
             args = [sys.executable, '-c', code, str(bootstrap.parent), *args[2:]]
         for _ in range(2):
             result = subprocess.run(args, cwd=self.source, env=env, text=True,
                                     capture_output=True, timeout=240)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         shutil.rmtree(self.source)
-        command = (base / 'bootstrap/Scripts/dev.exe' if os.name == 'nt'
+        command = (base / 'bin/dev.exe' if os.name == 'nt'
                    else home / '.local/bin/dev')
         for name in ('project-one', 'project-two'):
             project = self.root / name
