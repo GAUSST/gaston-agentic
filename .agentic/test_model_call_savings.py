@@ -52,6 +52,28 @@ class CodexWaitTests(unittest.TestCase):
                 self.assertEqual(codex_launch.builder_wait_args('/project'), [])
 
 
+class ClaudeLeadCacheTests(unittest.TestCase):
+    def environment(self, role, **variables):
+        with patch.dict(os.environ, variables, clear=True):
+            return eng.claude_advisor_env(role, {'advisor': {'claude_reviewer': 'claude-opus-5-5'}})
+
+    def test_only_the_waiting_lead_uses_the_longer_cache(self):
+        self.assertEqual(self.environment('reviewer').get('ENABLE_PROMPT_CACHING_1H'), '1')
+        self.assertNotIn('ENABLE_PROMPT_CACHING_1H', self.environment('builder'))
+
+    def test_a_builder_started_by_the_lead_does_not_inherit_gastons_default(self):
+        self.assertNotIn('ENABLE_PROMPT_CACHING_1H', self.environment('builder', **self.environment('reviewer')))
+        self.assertEqual(self.environment('builder', ENABLE_PROMPT_CACHING_1H='1')['ENABLE_PROMPT_CACHING_1H'], '1')
+        resumed = self.environment('reviewer', **self.environment('reviewer'))
+        self.assertNotIn('ENABLE_PROMPT_CACHING_1H', self.environment('builder', **resumed))
+
+    def test_an_explicit_developer_choice_wins(self):
+        self.assertEqual(self.environment('reviewer', ENABLE_PROMPT_CACHING_1H='0')['ENABLE_PROMPT_CACHING_1H'], '0')
+        for name in ('FORCE_PROMPT_CACHING_5M', 'DISABLE_PROMPT_CACHING', 'DISABLE_PROMPT_CACHING_OPUS'):
+            with self.subTest(name=name):
+                self.assertNotIn('ENABLE_PROMPT_CACHING_1H', self.environment('reviewer', **{name: '1'}))
+
+
 class SliceReviewTests(unittest.TestCase):
     """Fewer Lead calls per slice, with the same evidence required."""
     setUp = test_v36.CoordinationTests.setUp
