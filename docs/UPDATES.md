@@ -8,6 +8,8 @@
 
 - Refresh public documentation around developer outcomes, supported product types and verified compatibility. Add read-only technology inventory for React Native/Expo, Node.js, Python and PHP alongside existing managed stacks. Avoid treating React Native Android builds as separate Java services. Require Serena at fresh interactive setup, with consent-gated private uv/Python preparation and unchanged runtime delegation fallback.
 
+- Select Serena's individual semantic tools explicitly when the installed CLI supports that option. Serena 2.x otherwise starts a Python REPL interface, which left agents with no usable semantic tools although setup reported Serena ready. Earlier compatible Serena versions start unchanged. A server that offers no semantic tools is now recorded as an outage in the startup diagnostic.
+
 ## v2.4.2
 
 - Add an end-to-end deadline to managed verification MCP calls, separate from the subprocess test budget. On expiry, request cancellation, report a single blocked outcome, and retain local timeout diagnostics even when the original worker or transport stalls. Do not release a live verification reservation prematurely or accept a cancelled result. Isolated worker output is file-backed and cancellation stops its owned process group.
