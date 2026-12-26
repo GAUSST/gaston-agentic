@@ -128,7 +128,7 @@ class CodexSessionTests(unittest.TestCase):
 class ClaudeLeadCacheTests(unittest.TestCase):
     def environment(self, role, **variables):
         with patch.dict(os.environ, variables, clear=True):
-            return eng.claude_advisor_env(role, {'advisor': {'claude_reviewer': 'claude-opus-5-5'}})
+            return eng.claude_role_env(role)
 
     def test_only_the_waiting_lead_uses_the_longer_cache(self):
         self.assertEqual(self.environment('reviewer').get('ENABLE_PROMPT_CACHING_1H'), '1')
