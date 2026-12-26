@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -41,6 +42,30 @@ class NativeRecoveryTests(unittest.TestCase):
         orch.put(self.lock/'owner.json', {'pid':pid,'host':socket.gethostname(),**extra})
         if marker:
             orch.put(self.marker, {'root':str(self.root),'session_id':SID,'started_at':'2026-11-19T16:43:00+00:00'})
+
+    @unittest.skipUnless(sys.platform=='linux','Uses real processes and /proc')
+    def test_killed_builder_recovers_while_the_same_provider_lead_is_open(self):
+        binary = self.root/'codex'
+        shutil.copy(shutil.which('sleep'), binary)
+        def native(*argv):
+            child = subprocess.Popen(argv, cwd=self.root, start_new_session=True)
+            self.addCleanup(child.wait); self.addCleanup(child.kill)
+            for _ in range(100):  # wait for exec: the command name identifies the provider
+                if (Path('/proc')/str(child.pid)/'comm').read_text().strip() == Path(argv[0]).name: break
+                time.sleep(.02)
+            return child
+        lead = native(str(binary),'60')
+        orch.put(self.store.locks/'codex-reviewer/owner.json',
+                 {'pid':os.getpid(),'host':socket.gethostname(),**process_identity(os.getpid()),
+                  'child':{'pid':lead.pid,**process_identity(lead.pid)}})
+        self.records(self.dead_process())
+        orphan = native(str(binary),'61')
+        with self.assertRaisesRegex(RuntimeError,'may still be active'):
+            self.store.reconcile('codex','builder')
+        orphan.kill(); orphan.wait()
+        self.assertEqual(self.store.reconcile('codex','builder'),'cleared stale lock')
+        self.assertIsNone(lead.poll())
+        self.assertTrue((self.store.locks/'codex-reviewer/owner.json').is_file())
 
     def test_reported_v38_defect_dead_lock_and_marker(self):
         # The old implementation checks this marker before trying stale recovery.
