@@ -86,9 +86,11 @@ any language. Automated checks go deeper for some stacks than others. See
 
 - **macOS and native Windows:** planning, coding and review work, but Gaston's
   managed backend, API and browser checks need Linux or WSL 2. A task that requires
-  one of them cannot be completed there. Ubuntu 24.04 restricts these checks by
-  default. See
+  one of them cannot be completed there. See
   [verification by operating system](docs/GUIDE.md#verification-by-operating-system).
+- **Ubuntu 24.04:** supported, but these checks need one administrator setting first.
+  Ubuntu blocks the private network space they run in by default. See
+  [how to allow it](docs/GUIDE.md#allow-the-checks-on-ubuntu-2404).
 - **Usage and cost:** both agents use your own Claude or Codex allowance. Gaston
   does not bypass provider limits and does not promise savings or bug-free code.
 - **Safety:** Gaston does not deploy, buy services or update itself automatically.

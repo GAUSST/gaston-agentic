@@ -124,12 +124,35 @@ space that only Linux provides today.
 
 | System | Conversations, planning, delegation | Task-linked backend, API and browser checks |
 |---|---|---|
-| Linux | Available | Available when private user namespaces are allowed. Ubuntu 24.04 restricts them by default. |
+| Linux | Available | Available. Ubuntu 24.04 needs [one setting](#allow-the-checks-on-ubuntu-2404) first. |
 | Windows with WSL 2 | Available inside WSL | As on Linux |
 | macOS, native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
 
 `dev init` tests this on your machine and shows the result as
 "Offline managed verification". It never changes system security settings.
+
+### Allow the checks on Ubuntu 24.04
+
+The checks run without Internet access, in a private space that Gaston creates
+without administrator rights. The Linux feature behind this is called unprivileged
+user namespaces. Ubuntu 24.04 blocks it for most programs, because attackers have
+used it to exploit kernel bugs. Everything else in Gaston works without it.
+
+If `dev init` reports "This Linux system refuses private user namespaces", an
+administrator can turn the restriction off:
+
+```bash
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-gaston-userns.conf
+sudo sysctl --system
+```
+
+This applies to every program on the machine, not only Gaston, and removes one of
+Ubuntu's protections. Do it on a development machine you control, not on a shared
+or production server. To restore the protection, delete that file and run
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1`.
+
+If you leave the restriction on, the checks are reported as blocked and a task that
+requires one of them cannot be completed on that machine.
 
 ## Troubleshooting
 
