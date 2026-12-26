@@ -179,16 +179,14 @@ def _edited_copy_check(root: Path, check: dict) -> bool:
 def removed_copy_checks(root: Path, before: dict, after: dict) -> list[dict]:
     """Generated checks that a refresh dropped because they tested a dependency copy."""
     kept={(c.get('name'),c.get('cwd')) for c in after.get('checks',[])}
-    folders: dict[str, bool] = {}
+    seen: dict[Path, bool] = {}
     removed=[]
     for check in before.get('checks',[]):
         cwd=check.get('cwd')
         if (check.get('managed_by') != MANAGED or not isinstance(cwd,str)
                 or (check.get('name'),cwd) in kept):
             continue
-        if cwd not in folders:
-            folders[cwd]=stack_inventory.in_dependency_copy(root,cwd)
-        if folders[cwd]:
+        if stack_inventory.in_dependency_copy(root,cwd,seen):
             removed.append(check)
     return removed
 

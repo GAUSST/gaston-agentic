@@ -66,6 +66,7 @@ def _read_bytes(path, *, retain=False):
 
 def scan(root, git_roots, unborn):
     from workspace_git import OUTPUT_FOLDERS
+    from stack_inventory import is_dependency_copy
     root=Path(root).resolve();git_roots=set(git_roots);unborn=set(unborn)
     files={};visited=0;size=0;started=time.monotonic()
     def budget():
@@ -94,6 +95,9 @@ def scan(root, git_roots, unborn):
         if any(here.is_relative_to(repo) for repo in git_roots):
             dirs[:]=[];continue
         if ('.git' in dirs or '.git' in names) and here not in unborn:
+            if here!=root and is_dependency_copy(here,dirs,names):
+                # A cloned SDK is not project source, so it is not in repositories().
+                dirs[:]=[];continue
             raise ValueError('Existing Git metadata could not be inspected: '+here.relative_to(root).as_posix()+'; preserve it and repair Git access')
         kept=[]
         for name in sorted(dirs):

@@ -170,6 +170,12 @@ def require_setup_complete(*, require_models=True):
         if not isinstance(saved_project, str) or not saved_project or Path(saved_project).resolve() != ROOT.resolve():
             fail(f'Setup is incomplete: this project was set up in {saved_project or "an unknown folder"}. '
                  'If you moved, renamed or copied it, run dev init here to continue.')
+        if data.get('ready') is False:
+            from setup_wizard import settle_project_choice
+            settled = settle_project_choice(ROOT, LOCAL, CFG_FILE)
+            if settled:
+                print(settled, flush=True)
+                data = json.loads(status.read_text(encoding='utf-8'))
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')

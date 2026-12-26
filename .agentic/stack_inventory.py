@@ -74,17 +74,28 @@ def is_dependency_copy(here, dirs, files):
     return here.name=='mod' and (here/'cache/download').is_dir()  # Go modules
 
 
-def in_dependency_copy(root, relative):
-    """Whether a workspace-relative folder is, or is inside, such a copy."""
-    root=Path(root).resolve()
-    here=root
+def is_dependency_folder(here):
+    """The same decision for a folder that no scan is visiting."""
+    try:
+        children=list(Path(here).iterdir())
+    except OSError:
+        return False
+    return is_dependency_copy(here,{c.name for c in children if c.is_dir()},{c.name for c in children if c.is_file()})
+
+
+def in_dependency_copy(root, relative, seen=None):
+    """Whether a workspace-relative folder is, or is inside, such a copy.
+
+    Callers that ask about many folders pass one dict as seen, so that shared
+    parents are read once.
+    """
+    seen={} if seen is None else seen
+    here=Path(root).resolve()
     for part in Path(relative).parts:
         here=here/part
-        try:
-            children=list(here.iterdir())
-        except OSError:
-            return False
-        if is_dependency_copy(here,{c.name for c in children if c.is_dir()},{c.name for c in children if c.is_file()}):
+        if here not in seen:
+            seen[here]=is_dependency_folder(here)
+        if seen[here]:
             return True
     return False
 
