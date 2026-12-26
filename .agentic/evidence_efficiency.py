@@ -46,7 +46,7 @@ def environment_fingerprint(root: Path, project: str) -> str | None:
     is_maven=(directory/'pom.xml').is_file()
     wrapper = directory / (('mvnw.cmd' if is_maven else 'gradlew.bat') if os.name=='nt' else ('mvnw' if is_maven else 'gradlew'))
     default_binary = 'mvn' if is_maven else 'gradle'
-    runner = wrapper if wrapper.is_file() and (os.name=='nt' or os.access(wrapper,os.X_OK)) else Path(shutil.which(default_binary) or '')
+    runner = wrapper if wrapper.is_file() else Path(shutil.which(default_binary) or '')
     if not runner or str(runner)=='.' or not _file_identity(runner):
         return None
     # Never persist environment values: the whole canonical payload is hashed.
@@ -157,7 +157,10 @@ def standalone_context(root,kind,project):
             if backend is None:return None
             java=environment_fingerprint(root,backend)
             node=shutil.which('node')
-            modules=folder/'node_modules'
+            import workspace_checks
+            runner=workspace_checks.installed_package(root,folder,'@playwright/test/cli.js')
+            if runner is None:return None
+            modules=runner.parents[2]
             inputs=[Path(node) if node else None,modules,modules/'@playwright/test/cli.js',
                     modules/'playwright-core/package.json',modules/'playwright-core/browsers.json']
             identities=[_file_identity(path) for path in inputs]

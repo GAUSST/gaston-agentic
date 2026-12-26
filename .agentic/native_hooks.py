@@ -52,6 +52,22 @@ def atomic_json(path: Path, obj: dict):
         if os.path.exists(temporary): os.unlink(temporary)
 
 
+def in_workspace(cwd: object) -> bool:
+    """A conversation belongs to this project wherever its shell has moved inside it.
+
+    Claude Code reports the current shell folder, so an exact comparison turned
+    every guard off after one `cd backend`. Provider worktrees are separate
+    checkouts used by native subagents and keep their own native rules.
+    """
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    try:
+        relative = Path(cwd).resolve().relative_to(ROOT.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return relative.parts[:2] not in (('.claude', 'worktrees'), ('.codex', 'worktrees'))
+
+
 def registered_role(provider: str, event: dict) -> str | None:
     """Resolve ONLY explicitly enrolled role+session+workspace combinations."""
     if provider not in ('codex','claude') or not isinstance(event,dict): return None
@@ -59,9 +75,7 @@ def registered_role(provider: str, event: dict) -> str | None:
     try:
         from session_store import Store
         sid=event.get('session_id')
-        cwd=event.get('cwd')
-        if not isinstance(sid,str) or not isinstance(cwd,str): return None
-        if Path(cwd).resolve()!=ROOT.resolve(): return None
+        if not isinstance(sid,str) or not in_workspace(event.get('cwd')): return None
         return Store(ROOT).enrolled_role(provider,sid)
     except (OSError,KeyError,ValueError,TypeError,RuntimeError):
         return None
@@ -128,7 +142,7 @@ def block_native_builder_tool(event):
     tool=str(event.get('tool_name',''))
     if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
     try:
-        paths=_native_edit_paths(tool,event.get('tool_input'))
+        paths=_event_edit_paths(tool,event)
         if not paths or any(not isinstance(name,str) for name in paths):
             raise ValueError('Unrecognized direct edit input')
         for name in paths:
@@ -164,6 +178,16 @@ def _claude_memory_target(value, event, provider):
         return False
 
 
+def _event_edit_paths(tool, event):
+    """Read a relative edit path from the folder the provider reported it in."""
+    paths = _native_edit_paths(tool, event.get('tool_input'))
+    cwd = event.get('cwd')
+    if not in_workspace(cwd) or Path(cwd).resolve() == ROOT.resolve():
+        return paths
+    return [os.path.normpath(Path(cwd).resolve() / name)
+            if isinstance(name, str) and name and not Path(name).is_absolute() else name for name in paths]
+
+
 def _native_edit_paths(tool, info):
     """Extract paths from known provider editing tools, not arbitrary shell."""
     if tool in ('apply_patch','ApplyPatch'):
@@ -190,7 +214,7 @@ def block_native_reviewer_tool(event: dict, provider=None):
     if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
     import orchestration as orch
     try:
-        paths=_native_edit_paths(tool,event.get('tool_input'))
+        paths=_event_edit_paths(tool,event)
         if not paths or any(not isinstance(p,str) for p in paths):
             raise ValueError('Unrecognized direct edit input')
         names=[]
@@ -312,10 +336,10 @@ def receive(provider: str, event: dict) -> str:
     role=registered_role(provider,event)
     if (event.get('hook_event_name')=='PreToolUse'
             and (role=='builder' or (role is None and os.environ.get('GASTON_BUILDER_TASK_ID')))
-            and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve()):
+            and in_workspace(event.get('cwd'))):
         block_native_builder_tool(event)
     if role is None:
-        if event.get('hook_event_name')=='PreToolUse' and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve():
+        if event.get('hook_event_name')=='PreToolUse' and in_workspace(event.get('cwd')):
             from session_store import Store
             store=Store(ROOT)
             for candidate in ('claude','codex'):
@@ -418,6 +442,33 @@ def schedule_worker():
                          stdout=log, stderr=log, **__import__('platform_compat').popen_kwargs())
 
 
+# Claude Code replaces hook output over 10,000 characters with a 2 KB preview.
+CLAUDE_CONTEXT_LIMIT = 9500
+
+
+def claude_session_context(role: str, session_id: str) -> str:
+    """Give a Claude session the state that exists nowhere else in its context.
+
+    The full role guidance is already in the system prompt Gaston starts it
+    with. Repeating it here pushed the checkpoint and plan past the CLI limit.
+    """
+    from context_brief import PROJECT_INSTRUCTION_GUIDANCE
+    guidance = PROJECT_INSTRUCTION_GUIDANCE + ' Follow the Gaston role guidance in your system prompt.'
+    if role != 'reviewer':
+        return guidance
+    import efficiency_runtime, project_continuity, token_intelligence
+    plan = efficiency_runtime.bound_plan_context(ROOT, 'claude', session_id)[:4000]
+    checkpoint = token_intelligence.checkpoint_context(
+        ROOT, 'claude', session_id, limit=min(6000, CLAUDE_CONTEXT_LIMIT - 1000 - len(guidance) - len(plan)))
+    state = '\n'.join(part for part in (guidance, plan, checkpoint) if part)
+    remaining = CLAUDE_CONTEXT_LIMIT - len(state) - 1
+    # Documents that do not fit are named, so the Lead reads them on disk.
+    project = project_continuity.startup_context(ROOT, budget=max(0, remaining - 1200))
+    if len(project) > remaining:
+        project = project[:max(0, remaining - 60)] + ' [Shortened. Call project_roadmap_status.]'
+    return state + '\n' + project
+
+
 def command_line():
     parser = argparse.ArgumentParser()
     parser.add_argument('provider', choices=['codex','claude'])
@@ -439,12 +490,12 @@ def command_line():
                         (args.provider=='claude' and role=='reviewer')):
                     from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
                                                LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE)
-                    guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + (LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else BUILDER_ENGINEERING_GUIDANCE)
-                    if role=='reviewer':
-                        guidance+=' '+LEAD_TOOL_GUIDANCE
-                        if args.provider=='claude':
-                            import project_continuity as continuity
-                            guidance+='\n'+continuity.startup_context(ROOT)+'\n'+__import__('token_intelligence').checkpoint_context(ROOT,args.provider,event['session_id'])+'\n'+__import__('efficiency_runtime').bound_plan_context(ROOT,args.provider,event['session_id'])
+                    if args.provider=='claude':
+                        guidance=claude_session_context(role,event['session_id'])
+                    elif role=='reviewer':
+                        guidance=' '.join((PROJECT_INSTRUCTION_GUIDANCE,LEAD_ENGINEERING_GUIDANCE,LEAD_TOOL_GUIDANCE))
+                    else:
+                        guidance=PROJECT_INSTRUCTION_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE
                     print(json.dumps({'hookSpecificOutput':{
                         'hookEventName':'SessionStart','additionalContext':guidance}}))
             if (args.provider=='claude' and event.get('hook_event_name')=='Stop' and result=='ordinary-chat'

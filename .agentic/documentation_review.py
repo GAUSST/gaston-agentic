@@ -1,10 +1,12 @@
 """Per-document content-hash review reuse plus current-revision integration review."""
 from pathlib import Path, PurePosixPath
-import hashlib,json,time
+import hashlib,json,os,time
 import acceptance_audit
 import task_runtime
 
 INTEGRATION_KEY='__integration__'
+# Gaston's own state and Git internals are never project documentation.
+PRIVATE_FOLDERS={'.git','.gaston','.agentic'}
 
 
 def required_paths(paths):
@@ -12,7 +14,7 @@ def required_paths(paths):
     for value in paths or []:
         if not isinstance(value,str):continue
         p=PurePosixPath(value.replace('\\','/')); name=p.name.lower()
-        if p.is_absolute() or '..' in p.parts:continue
+        if p.is_absolute() or '..' in p.parts or PRIVATE_FOLDERS.intersection(p.parts):continue
         if p.suffix.lower() in ('.md','.rst','.adoc','.puml','.plantuml','.uml','.drawio','.mmd') or (
                 ('docs' in p.parts or 'documentation' in p.parts) and p.suffix.lower() in ('.txt','.yaml','.yml','.json','.xml','.pdf','.svg','.html')) or (
                 any(x in name for x in ('openapi','swagger','asyncapi')) and p.suffix.lower() in ('.json','.yaml','.yml')):
@@ -33,16 +35,24 @@ def _required(folder):
 def _document_digest(folder, name, *, allow_deleted=False):
     root=folder.parent.parent.parent.resolve()
     raw=Path(name)
-    if not name or raw.is_absolute() or '..' in raw.parts or any(part.startswith('.') for part in raw.parts):
+    # Whatever this module requires must also be recordable, including .github.
+    if not name or raw.is_absolute() or '..' in raw.parts or (
+            any(part.startswith('.') for part in raw.parts) and not required_paths([name])):
         raise ValueError('Unsafe documentation path: '+name)
     if raw.suffix.lower() not in ('.md','.rst','.adoc','.puml','.plantuml','.uml','.drawio','.mmd','.txt','.yaml','.yml','.json','.xml','.pdf','.svg','.html'):
         raise ValueError('Choose a real documentation or contract file: '+name)
     path=root/raw
-    if not path.resolve().is_relative_to(root) or any((root/parent).is_symlink() for parent in (raw,*raw.parents)):
+    if any((root/parent).is_symlink() for parent in raw.parents):
         raise ValueError('Unsafe documentation path: '+name)
+    h=hashlib.sha256()
+    if path.is_symlink():
+        # One document may point to another: review the link and what it shows.
+        target=path.resolve()
+        if not target.is_relative_to(root) or PRIVATE_FOLDERS.intersection(target.relative_to(root).parts):
+            raise ValueError('Unsafe documentation path: '+name)
+        h.update(b'symlink\0'+os.fsencode(os.readlink(path))+b'\0')
     if allow_deleted and not path.exists():return '<deleted>'
     if not path.is_file():raise ValueError('Relevant document not found: '+name)
-    h=hashlib.sha256()
     with path.open('rb') as f:
         for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
     return h.hexdigest()

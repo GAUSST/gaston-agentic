@@ -1,5 +1,16 @@
 # Publishing and updating Gaston
 
+## Next release
+
+Corrections from a complete review of the toolkit. No command, model or permission default changes.
+
+- Acceptance: count tests that Gradle ran; report a failing test as failed even when its message mentions a denied or missing resource; stop requiring a Java API test for frontend routes; accept changes to documents under folders such as `.github`; find Playwright and Vite in npm, pnpm and Yarn workspaces; run build wrappers that lost their executable mode; stop reading "10 tests passed" as zero.
+- Evidence: large new files, nested repositories and links no longer make the workspace fingerprint unavailable. Untracked test and server caches are ignored, and a moved file reports both paths. Source named after secrets, or stored in a folder named build, dist or target, can be edited and is reviewed. Evidence recorded before the update may need to be produced again.
+- Conversations: deliver the Lead's checkpoint and plan at Claude session start; keep hook protections active after the working folder changes; bound Claude Builder work by its deadline, not by 24 turns; recover a killed Builder while the Lead is open.
+- Git: `git_commit` accepts renames, leaves the staging area as it was when it refuses, and reports trailing spaces instead of refusing them. Unresolved conflict markers still stop it.
+- Setup: `dev init` recovers a moved, renamed or copied project, can continue without a tool that could not be installed, tests whether offline managed verification works on the machine, and ends with a message when input closes. Help and init options work before a project exists. `dev uninstall` finishes and removes Gaston's hooks.
+- Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](../README.md#verification-by-operating-system).
+
 ## v2.7.0
 
 - Add project-owned native unit/integration acceptance contracts for React Native, Node.js, Python and PHP; explicit Android APK/Maestro contract for React Native/Expo; relevant init dependency and database setup. No inferred device or framework-specific service startup proof.

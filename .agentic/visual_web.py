@@ -16,6 +16,7 @@ from urllib.request import build_opener, ProxyHandler
 from project_layout import project_state
 from platform_compat import popen_kwargs, stop_owned
 import web_acceptance as web
+import workspace_checks
 
 SCRIPT = r"""
 const fs = require('fs');
@@ -202,17 +203,17 @@ def _contract(root, project, routes, widths, height, visible):
     if type(height) is not int or not 400 <= height <= 1800:
         raise ValueError('height must be from 400 to 1800')
     node = shutil.which('node')
-    vite = folder/'node_modules/vite/bin/vite.js'
+    vite = workspace_checks.installed_package(root, folder, 'vite/bin/vite.js')
     static=not (folder/'package.json').exists() and (folder/'index.html').is_file() and not (folder/'index.html').is_symlink()
-    if not node or (not static and not vite.is_file()):
+    if not node or (not static and vite is None):
         raise ValueError('Visual runner requires Node and existing local Vite or a standalone index.html; no automatic installation')
     if static:vite=None
-    module = folder/'node_modules/@playwright/test'
-    if not (module/'package.json').is_file():
-        import playwright_tools
-        module = playwright_tools.test_workspace(root)/'node_modules/@playwright/test'
-    if not (module/'package.json').is_file():
+    import playwright_tools
+    manifest = (workspace_checks.installed_package(root, folder, '@playwright/test/package.json')
+                or playwright_tools.package_manifest(root))
+    if manifest is None:
         raise ValueError('Installed Playwright Test/Chromium is required; no automatic download')
+    module = manifest.parent
     descriptor = folder/'gaston-web-e2e.json'
     cfg = json.loads(descriptor.read_text(encoding='utf-8')) if descriptor.is_file() else {}
     if descriptor.is_symlink() or not isinstance(cfg, dict):

@@ -258,8 +258,8 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
             import docker_gateway
             docker_gateway.environment(env,True)
         wrapper=project/('mvnw.cmd' if os.name=='nt' else 'mvnw')
-        binary=str(wrapper) if wrapper.is_file() else shutil.which('mvn')
-        if not binary:raise ValueError('Maven unavailable')
+        launcher=backend_runner.wrapper_command(wrapper) or [shutil.which('mvn')]
+        if not launcher[0]:raise ValueError('Maven unavailable')
         if not network_allowed and wrapper.is_file() and not backend_runner._wrapper_distribution_cached(
                 project/'.mvn/wrapper/maven-wrapper.properties',Path(env['MAVEN_USER_HOME']),'maven'):
             return {'status':'blocked','project':relative_path,'managed_application':False,
@@ -276,7 +276,7 @@ def _run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_time
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     base=f'http://127.0.0.1:{port}'
     env['AGENTIC_TEST_API_BASE_URL']=base
-    cmd=[binary,'-B','-ntp',f'-Dmaven.repo.local={cache/"maven-repository"}']
+    cmd=[*launcher,'-B','-ntp',f'-Dmaven.repo.local={cache/"maven-repository"}']
     if not network_allowed:cmd.append('-o')
     cmd += ['-Dspring-boot.run.main-class='+main,'-Dspring-boot.run.profiles=gaston-e2e',
             f'-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port={port}',

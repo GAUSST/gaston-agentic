@@ -21,6 +21,22 @@ CONFIGS = ('playwright.config.ts', 'playwright.config.js', 'playwright.config.mj
 TEST_PATTERN = re.compile(r'\.(?:spec|test)\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$')
 
 
+def installed_package(root: Path, folder: Path, entry: str) -> Path | None:
+    """Find a package file the way Node does: nearest node_modules first.
+
+    npm, pnpm and Yarn workspaces install shared packages beside the workspace
+    root, not in each application. The search never leaves the Gaston workspace.
+    """
+    root, current = Path(root).resolve(), Path(folder).resolve()
+    while current.is_relative_to(root):
+        if (current/'node_modules'/entry).exists():
+            return current/'node_modules'/entry
+        if current == root:
+            break
+        current = current.parent
+    return None
+
+
 def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
     """Find package-based web projects and standalone static HTML sites."""
     root = Path(root).resolve()

@@ -44,6 +44,7 @@ def test_workspace(root: Path) -> Path:
     An application setup must have both Playwright Test installed and an actual
     Playwright configuration to be treated as ready.
     """
+    import workspace_checks
     root=Path(root).resolve()
     local=root/HARNESS
     if (local/'node_modules/@playwright/test/package.json').is_file():
@@ -52,21 +53,25 @@ def test_workspace(root: Path) -> Path:
         folder=(root/relative).resolve()
         if not folder.is_relative_to(root):
             continue
-        if not (folder/'node_modules/@playwright/test/package.json').is_file():
+        if workspace_checks.installed_package(root,folder,'@playwright/test/package.json') is None:
             continue
         if any((folder/('playwright.config.'+ext)).is_file()
                for ext in ('js','cjs','mjs','ts','mts','cts')):
             return folder
-    import workspace_checks
     for relative in workspace_checks.web_projects(root):
         folder=(root/relative).resolve()
-        if (folder/'node_modules/@playwright/test/package.json').is_file():return folder
+        if workspace_checks.installed_package(root,folder,'@playwright/test/package.json'):return folder
     return local
 
 
+def package_manifest(root: Path) -> Path | None:
+    """package.json of the Playwright Test that the selected workspace runs."""
+    import workspace_checks
+    return workspace_checks.installed_package(root,test_workspace(root),'@playwright/test/package.json')
+
+
 def package_installed(root: Path) -> bool:
-    folder=test_workspace(root)
-    return (folder/'node_modules/@playwright/test/package.json').is_file()
+    return package_manifest(root) is not None
 
 
 def test_files(root: Path) -> list[Path]:

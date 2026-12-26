@@ -69,8 +69,10 @@ def _central_launch(root: Path) -> int:
     return launch()
 
 
-def _central_init(*, fresh=False) -> int:
+def _central_init(options: list[str] | None = None, *, fresh=False) -> int:
     """Opt-in: write only .gaston/project.json into an existing project."""
+    options = list(options or [])
+    interactive = sys.stdin.isatty() and '--non-interactive' not in options
     from importlib import metadata, util
     target = Path(os.environ.get('GASTON_ROOT') or Path.cwd()).expanduser().resolve()
     spec = util.find_spec('gaston_engine')
@@ -82,7 +84,7 @@ def _central_init(*, fresh=False) -> int:
         print('Gaston central project adapter created: ' + str(root / '.gaston/project.json'))
     else:
         print('Gaston central project adapter already exists: ' + str(root / '.gaston/project.json'))
-    if sys.stdin.isatty():
+    if interactive:
         os.environ['GASTON_ENGINE_PROJECT'] = str(root)
         os.environ['GASTON_ENGINE_MODE'] = 'central'
         from importlib import util
@@ -93,7 +95,7 @@ def _central_init(*, fresh=False) -> int:
         if directory not in sys.path:
             sys.path.insert(0, directory)
         from gaston_engine.eng import main as start_engine
-        start_engine(['init', '--non-interactive'] if not sys.stdin.isatty() else ['init'])
+        start_engine(['init', *options])
     else:
         print('Project adapter initialized. Run dev init in an interactive terminal to configure providers.')
     return 0
@@ -229,19 +231,25 @@ def main():
             if arguments and arguments[0] == 'update':
                 update_root, update_kind = find_project(start, allow_new=True)
                 return _global_update(arguments[1:], None if update_kind == 'new' else update_root)
-            if arguments == ['init'] and sys.stdin.isatty():
+            initializing = arguments[:1] == ['init']
+            if ((initializing or {'-h', '--help'}.intersection(arguments))
+                    and find_project(start, allow_new=True)[1] == 'new'):
+                # Help and option errors need no project. Exits here for either.
+                # An existing project keeps its own version and recovery checks.
+                _central_module('cli_arguments', start).parser().parse_args(arguments)
+            if initializing and sys.stdin.isatty() and '--non-interactive' not in arguments:
                 _central_module('central_update', start).suggest_update()
             if mode == 'central':
-                if arguments == ['init']:
-                    return _central_init()
-                root, kind = find_project(start)
+                root, kind = find_project(start, allow_new=initializing)
+                if initializing and (kind == 'new' or arguments == ['init']):
+                    return _central_init(arguments[1:])
                 if kind == 'central' and arguments == ['uninstall']:
                     return _central_uninstall(root)
                 return _central_launch(root)
 
-            root, kind = find_project(start, allow_new=arguments == ['init'])
-            if kind == 'new' and arguments == ['init']:
-                return _central_init()
+            root, kind = find_project(start, allow_new=initializing)
+            if kind == 'new' and initializing:
+                return _central_init(arguments[1:])
             if kind == 'central':
                 if arguments == ['init']:
                     return _central_init()
@@ -259,6 +267,9 @@ def main():
     except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
         print('Gaston: '+str(exc),file=sys.stderr)
         return 2
+    except (EOFError, KeyboardInterrupt):
+        print('\n'+_central_module('cli_arguments').interrupted_message(sys.argv[1:]),file=sys.stderr)
+        return 130
 
 
 if __name__ == '__main__':

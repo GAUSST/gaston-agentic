@@ -113,11 +113,18 @@ class EngineeringQualityContractTests(unittest.TestCase):
                             context=json.loads(terminal.getvalue())['hookSpecificOutput']
                             self.assertEqual(context['hookEventName'],'SessionStart')
                             self.assertIn('not a blocker',context['additionalContext'])
-                            self.assertIn(eng.LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else eng.BUILDER_ENGINEERING_GUIDANCE, context['additionalContext'])
+                            role_guidance=eng.LEAD_ENGINEERING_GUIDANCE if role=='reviewer' else eng.BUILDER_ENGINEERING_GUIDANCE
+                            if provider=='codex':
+                                self.assertIn(role_guidance,context['additionalContext'])
+                            else:
+                                # Claude cuts long hook output; its system prompt carries this instead.
+                                self.assertNotIn(role_guidance,context['additionalContext'])
+                                self.assertIn(role_guidance,eng.lead_runtime_brief() if role=='reviewer' else eng.builder_runtime_brief())
+                                self.assertIn('system prompt',context['additionalContext'])
                             self.assertNotRegex(context['additionalContext'].lower(),r'\b(?:agents?|claude)\.md\b')
                             self.assertIn('supersedes earlier Gaston guidance',context['additionalContext'])
                             self.assertIn('Do not search for, request or create',context['additionalContext'])
-                            self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer')
+                            self.assertEqual('not Maestro' in context['additionalContext'],role=='reviewer' and provider=='codex')
                             self.assertEqual('approved fixture' in context['additionalContext'],provider=='claude' and role=='reviewer')
                         else:
                             self.assertEqual(terminal.getvalue(),'')

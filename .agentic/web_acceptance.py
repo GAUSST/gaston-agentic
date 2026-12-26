@@ -63,7 +63,7 @@ def run_local(root, project, *, execute, local_check=None):
         npm = shutil.which('npm')
         if not npm or not names:
             raise ValueError('Require installed npm and project unit test plus typecheck/lint/build scripts')
-        if not (folder/'node_modules').is_dir():
+        if workspace_checks.installed_package(root, folder, '') is None:
             raise ValueError('Project dependencies are missing; prepare them explicitly')
         if local_check is not None:
             if not isinstance(local_check,str) or local_check not in names:
@@ -82,7 +82,7 @@ def run_local(root, project, *, execute, local_check=None):
         if result.get('exit_code') != 0:
             return {'status':'blocked' if result.get('exit_code') is None else 'fail',
                     'project':project,'checks':results,'reason':'Project script failed: '+name}
-        if name.startswith('test') and re.search(r'no tests (?:found|to run)|0 tests passed',result.get('stdout','')+'\n'+result.get('stderr',''),re.I):
+        if name.startswith('test') and re.search(r'no tests (?:found|to run)|(?<![\d.,])0 tests passed',result.get('stdout','')+'\n'+result.get('stderr',''),re.I):
             return {'status':'blocked','project':project,'checks':results,'reason':'No actual unit tests executed'}
     return {'status':'pass','project':project,'checks':results,'note':'Executed selected current project scripts; not browser acceptance'}
 
@@ -123,9 +123,9 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             raise ValueError('Provide a nonempty Playwright title regex after title:')
         folder = _project(root, project)
         configs = [folder/name for name in workspace_checks.CONFIGS if (folder/name).is_file()]
-        runner = folder/'node_modules/@playwright/test/cli.js'
+        runner = workspace_checks.installed_package(root, folder, '@playwright/test/cli.js')
         node = shutil.which('node')
-        if len(configs) != 1 or not runner.is_file() or not node or not workspace_checks._test_files(folder):
+        if len(configs) != 1 or runner is None or not node or not workspace_checks._test_files(folder):
             raise ValueError('Require one Playwright config, installed local runner and real browser specs')
         config = configs[0]
         source = config.read_text(encoding='utf-8')
@@ -243,12 +243,12 @@ def execute_with_diagnostics(argv, *, cwd, env, timeout, local):
 
 def execute_owned(argv, *, cwd, env, timeout, log_dir=None):
     """Playwright webServer and browser processes belong to this invocation."""
-    from platform_compat import popen_kwargs, stop_owned
+    from platform_compat import communicate_owned, popen_kwargs, stop_owned
     proc=None
     result={'exit_code':None}
     try:
         proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,**popen_kwargs())
-        out,err=proc.communicate(timeout=timeout)
+        out,err=communicate_owned(proc,timeout)
         from platform_compat import persist_verification_log
         log_path=persist_verification_log(log_dir,out,err)
         result.update(exit_code=proc.returncode,stdout=out[-9000:],stderr=err[-9000:])

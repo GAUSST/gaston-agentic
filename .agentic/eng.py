@@ -6,7 +6,6 @@ never enables unrestricted CLI permissions, deploys, merges or contacts producti
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import queue
 import re
@@ -167,7 +166,8 @@ def require_setup_complete(*, require_models=True):
             raise ValueError('Invalid role configuration')
         saved_project = data.get('project')
         if not isinstance(saved_project, str) or not saved_project or Path(saved_project).resolve() != ROOT.resolve():
-            fail('Setup is incomplete: the saved setup status belongs to a different or unknown workspace. Run dev init first.')
+            fail(f'Setup is incomplete: this project was set up in {saved_project or "an unknown folder"}. '
+                 'If you moved, renamed or copied it, run dev init here to continue.')
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
@@ -412,6 +412,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
     import task_runtime
     completed = False
     stopped = False
+    readers = {}
     try:
         if ai:
             SESSIONS.record_child(p.pid, isolated_group=isolated_group)
@@ -432,13 +433,15 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                 events.put((kind, None, exc))
             finally:
                 events.put((kind, None, None))
-        threading.Thread(target=reader, args=(p.stdout,'out'), daemon=True).start()
-        threading.Thread(target=reader, args=(p.stderr,'err'), daemon=True).start()
+        readers = {stream: threading.Thread(target=reader, args=(stream,kind), daemon=True)
+                   for stream, kind in ((p.stdout,'out'),(p.stderr,'err'))}
+        for thread in readers.values(): thread.start()
         stdout_lines, stderr_lines = [], []
         reader_errors = []
         quota_summaries = set()
         last_progress = started
         ended = set()
+        exited_at = None
         tty = bool(getattr(sys.stdout, 'isatty', lambda: False)())
         spinner_frames = '|/-\\'
         spinner_index = 0
@@ -453,6 +456,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         with output.open('w', encoding='utf-8') as log:
             while len(ended) < 2:
                 now = time.monotonic()
+                if exited_at is None and p.poll() is not None: exited_at = now
                 if now - started > timeout:
                     task_runtime.stop_owned_process(p, isolated_group=isolated_group)
                     stopped = True
@@ -464,6 +468,14 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                     kind, line, error = events.get(timeout=0.25 if tty else 1)
                 except queue.Empty:
                     kind, line, error = None, '', None
+                # The command is finished when its process is. A server it left
+                # behind holds the pipes open: allow a quiet moment for late
+                # output, or 30 seconds of it, then stop that owned group.
+                if exited_at is not None and now - exited_at >= (2 if kind is None else 30):
+                    log.write('\nStopped background processes left by the finished command\n')
+                    if not stopped: task_runtime.stop_owned_process(p, isolated_group=isolated_group)
+                    stopped = True
+                    break
                 if error is not None:
                     reader_errors.append((kind, error))
                     diagnostic = f'STREAM READ ERROR ({kind}): {type(error).__name__}: {error}'
@@ -519,7 +531,11 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         if not completed and not stopped:
             task_runtime.stop_owned_process(p, isolated_group=isolated_group)
         for stream in (p.stdin, p.stdout, p.stderr):
-            if stream:
+            thread = readers.get(stream)
+            if thread is not None: thread.join(timeout=1)
+            # Closing would wait forever while a detached process keeps the
+            # pipe open and the reader blocked; the daemon thread ends with us.
+            if stream and not (thread is not None and thread.is_alive()):
                 stream.close()
 
 
@@ -1093,7 +1109,7 @@ def claude_structured(prompt: str, schema: dict, path: Path, model: str, *, role
             session_args = ['--session-id', session_id]
         # The Lead can execute independent, allowlisted verification via its
         # private MCP; native tools use Claude permissions and the Lead role contract.
-        cmd = ['claude', '-p', *session_args, *(['--model', claude_model_id(model)] if model else []), '--max-turns', '16',
+        cmd = ['claude', '-p', *session_args, *(['--model', claude_model_id(model)] if model else []),
                *claude_effort_args('claude','reviewer'), *claude_advisor_args('reviewer'),
                '--mcp-config', str(lead_verification_mcp_config()),
                *claude_prompt_refresh_args(),
@@ -1230,7 +1246,7 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                    *(['--model', claude_model_id(model)] if model else []),
                    *claude_builder_permission_args(planning=role=='plan'), *claude_builder_mcp_args(),
                    *claude_prompt_refresh_args(),
-                   '--append-system-prompt', builder_runtime_brief(), '--max-turns', '24',
+                   '--append-system-prompt', builder_runtime_brief(),
                    '--json-schema', json.dumps(schema, separators=(',', ':')),
                    '--output-format', 'json']
             cmd += claude_effort_args('claude','builder')
@@ -1882,6 +1898,9 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
       'preferences': {'builder':'codex','reviewer':'claude', 'mobile_e2e':'maestro'},
       'policy_files':DEFAULT_POLICIES.copy(), 'checks':[]}
     with SESSIONS.lead_gate():
+        import project_move
+        project_move.reconcile(ROOT, interactive=not non_interactive,
+                               lang=language or current.get('preferences', {}).get('setup_language') or 'en')
         SESSIONS.assert_idle_for_setup()
         return run_setup(ROOT,current, interactive=not non_interactive,
                          maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure, write_json=write_json,
@@ -2832,18 +2851,8 @@ def recover_before_lead_start():
 
 def main(argv: list[str] | None = None) -> None:
     """Preserve the approved public command surface; dev update is dispatched by the launcher."""
-    parser=argparse.ArgumentParser(
-        description='Gaston Agentic — dev opens the Engineering Lead; tools run through the agents.',
-        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update')
-    sub=parser.add_subparsers(dest='command')
-    init=sub.add_parser('init',help='Configure this workspace and its tools')
-    init.add_argument('--non-interactive',action='store_true')
-    init.add_argument('--yes',action='store_true')
-    init.add_argument('--lang',choices=['en','fr'],default=None)
-    sub.add_parser('sessions',help='View enrolled sessions and recent activity')
-    sub.add_parser('models',help='Interactively choose model, effort and Claude Advisor')
-    sub.add_parser('uninstall',help='Remove Gaston Agentic from this workspace')
-    args=parser.parse_args(argv)
+    from cli_arguments import parser
+    args=parser().parse_args(argv)
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
@@ -2885,6 +2894,10 @@ if __name__ == '__main__':
             save_state(ACTIVE_RUN,'blocked', reason=str(exc))
         print('ERROR:',exc,file=sys.stderr)
         raise SystemExit(2)
+    except (EOFError, KeyboardInterrupt):
+        from cli_arguments import interrupted_message
+        print('\n'+interrupted_message(sys.argv[1:]),file=sys.stderr)
+        raise SystemExit(130)
     except SystemExit as exc:
         if ACTIVE_RUN is not None and exc.code not in (0, None):
             if not isinstance(exc.code,int):

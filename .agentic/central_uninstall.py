@@ -6,8 +6,9 @@ Python distribution, user Git metadata or external provider transcripts.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
+import sys
 
 from .project_layout import read_project_marker
 
@@ -21,18 +22,61 @@ def _state(root: Path) -> Path:
     return data
 
 
-def _assert_no_active_workers(data: Path) -> None:
+def _use_engine_modules(root: Path) -> None:
+    """Engine modules import each other by name and read this project's state."""
+    engine = str(Path(__file__).resolve().parent)
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    os.environ['GASTON_ENGINE_PROJECT'] = str(root)
+    os.environ['GASTON_ENGINE_MODE'] = 'central'
+
+
+def _managed_hook(command: object, root: Path, provider: str) -> bool:
+    """Recognize Gaston's hook of any engine version, present or already removed."""
+    from native_hooks import _hook_command_args
+    if not isinstance(command, str):
+        return False
+    try:
+        args = _hook_command_args(command, provider)
+    except ValueError:
+        return False
+    if len(args) != 3 or args[2] != provider:
+        return False
+    script = (PureWindowsPath if os.name == 'nt' else PurePosixPath)(args[1])
+    return script.is_absolute() and script.parts[-2:] == ('gaston_engine', 'native_hooks.py')
+
+
+def _settle_finished_work(root: Path, data: Path) -> None:
+    """Clear records of processes that are proven to have ended.
+
+    A lock file stays on disk after normal use, so its existence says nothing
+    about a running worker. Ask the operating system instead.
+    """
+    local = data / 'local'
+    worker = local / 'native-hooks' / 'feedback-worker.lock'
+    if any(path.is_symlink() for path in (local, worker.parent, worker, local/'locks', worker.parent/'active')):
+        raise RuntimeError('Refusing symbolic link in Gaston activity state')
+    from runtime_recovery import feedback_worker_busy
+    from session_store import PROVIDERS, ROLES, Store
+    if (worker.exists() or (worker.parent / 'worker-lock').exists()) and feedback_worker_busy(root):
+        raise RuntimeError('Managed Gaston feedback worker is active; close it before uninstalling')
+    if any(path.is_dir() and any(path.iterdir()) for path in (local/'locks', worker.parent/'active')):
+        store = Store(root)
+        for provider in PROVIDERS:
+            for role in ROLES:
+                store.active(provider, role)
+
+
+def _assert_no_active_workers(root: Path, data: Path) -> None:
+    _settle_finished_work(root, data)
     local = data / 'local'
     active = local / 'native-hooks' / 'active'
     locks = local / 'locks'
-    worker = local / 'native-hooks' / 'feedback-worker.lock'
     for path in (active, locks):
         if path.is_symlink():
             raise RuntimeError('Refusing symbolic link in Gaston activity state')
         if path.is_dir() and any(path.iterdir()):
             raise RuntimeError('Managed Gaston session or worker is active; close it before uninstalling')
-    if worker.exists() or worker.is_symlink():
-        raise RuntimeError('Managed Gaston feedback worker may be active; close it before uninstalling')
 
 
 _PLAYWRIGHT_BIN_LINKS = {
@@ -70,12 +114,19 @@ def _assert_no_links(data: Path) -> None:
 
 def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
     """Require explicit selection and confirmation; preserve context by default."""
+    root = Path(root).resolve()
     data = _state(root)
-    _assert_no_active_workers(data)
+    _use_engine_modules(root)
+    from uninstall import _remove_hooks
+    _assert_no_active_workers(root, data)
     marker = data / 'project.json'
     output('GASTON CENTRAL — PROJECT UNINSTALL')
     output('  Keep (default): remove project adapter; retain ALL project context.')
     output('  Erase: delete local .gaston data after separate explicit approval.')
+    hooks = _remove_hooks(root, apply=False, owned=_managed_hook)
+    output('  Both remove the Gaston hooks from this project\'s provider settings.')
+    for line in hooks:
+        output('    ' + line)
     output('  Application files, legacy .agentic, external provider transcripts')
     output('  and the globally installed engine/CLI will NOT be removed.')
     selection = input_fn('Mode [keep/erase] (default: keep; other answers cancel): ').strip().lower()
@@ -97,7 +148,9 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
 
     # Refuse unsafe ownership changes while the user answers prompts.
     _state(root)
-    _assert_no_active_workers(data)
+    _assert_no_active_workers(root, data)
+    # Hooks first: a leftover hook would call an engine this project no longer uses.
+    _remove_hooks(root, apply=True, owned=_managed_hook)
     from .ui_quality import remove_owned_skills
     remove_owned_skills(Path(root), output=output)
     from .performance_engineering import remove_owned_skills as remove_performance_skills
