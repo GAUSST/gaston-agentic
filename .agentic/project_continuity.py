@@ -340,7 +340,7 @@ def record(root, *, milestones, approved_decisions, next_milestone_id, developer
     return status(root)
 
 
-def startup_context(root):
+def startup_context(root, *, budget=8000):
     """Inject approved facts from the developer's own documents, without guessing."""
     found = status(root)
     if found['status'] != 'ready':
@@ -360,7 +360,6 @@ def startup_context(root):
                ' (fingerprint ' + found['sha256'][:12] + ').')
     if found.get('next_milestone_id') and found.get('next_milestone_title'):
         summary += ' Explicit next: ' + found['next_milestone_id'] + ' — ' + found['next_milestone_title'] + '.'
-    budget = 8000
     for rel in paths:
         try:
             _, content = _read_text(root, rel)
