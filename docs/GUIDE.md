@@ -161,7 +161,7 @@ the check is reported as blocked. It never runs unprotected without your approva
 
 | System | Conversations, planning, delegation | Task-linked backend, API and browser checks |
 |---|---|---|
-| Linux | Available | Available. Ubuntu 24.04 needs [one setting](#allow-the-checks-on-ubuntu-2404) first. |
+| Linux | Available | Available. Ubuntu 24.04 needs [one permission](#allow-the-checks-on-ubuntu-2404) first. |
 | Windows with WSL 2 | Available inside WSL | As on Linux |
 | macOS | Available | Available, with the differences below. Checks that use Docker need Linux. |
 | Native Windows | Available | Not isolated. Each check waits for your approval, then runs directly on your computer |
@@ -185,29 +185,117 @@ you say yes to that exact change.
 ### Allow the checks on Ubuntu 24.04
 
 The checks run without Internet access, in a private space that Gaston creates
-without administrator rights. The Linux feature behind this is called unprivileged
-user namespaces. Ubuntu 24.04 blocks it for most programs, because attackers have
-used it to exploit kernel bugs. Everything else in Gaston works without it.
+without administrator rights. Ubuntu 24.04 and later stop most programs from doing
+this, because attackers have used it to exploit kernel bugs. Gaston leaves that
+protection on and adds a permission for itself. Everything else in Gaston works
+without it.
 
-When this restriction stops the checks, `dev init` explains it and offers to turn it
-off. After an update, the next `dev` makes the same offer once. The default answer is
-no, and a run without a terminal never changes it. If you
-say yes and the checks still do not work, setup restores the protection.
+When the permission is missing, `dev init` explains it and asks once whether to add
+it. After an update, the next `dev` asks the same question once. A run without a
+terminal never changes anything, and a permission that does not make the checks work
+is removed again.
 
-To do it yourself, an administrator runs:
+| Your system | What Gaston asks to do |
+|---|---|
+| Ubuntu 26.04 with bubblewrap installed | Nothing. The checks already work. |
+| Ubuntu 26.04 without it | Install the standard `bubblewrap` package. |
+| Ubuntu 24.04 | Install `bubblewrap` if it is missing, and add the two files below. |
 
-```bash
-echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-gaston-userns.conf
-sudo sysctl -p /etc/sysctl.d/60-gaston-userns.conf
+If Gaston v2.8.0 or v2.9.0 turned the protection off on your machine, Gaston offers to
+turn it back on. The checks keep working.
+
+**What the permission allows.** Only `bubblewrap`, the program that builds the private
+space, gets the powers it needs, and only when Gaston's launcher starts it. Your
+project's code, tests and tools run inside without them. A test that starts Chromium
+with its own sandbox enabled cannot do so inside; Playwright leaves that off by default.
+
+**What it does not stop.** Malicious software already running under your account, and
+written to take over `bubblewrap` with debugging tools, could still get those powers.
+The same is true of the programs that Ubuntu itself allows.
+
+To add it yourself, an administrator runs `sudo apt install bubblewrap`, then creates
+`/usr/local/libexec/gaston-isolation`, owned by root with mode 755:
+
+```sh
+#!/bin/sh
+# Started by Gaston. /etc/apparmor.d/gaston-isolation applies to this path only.
+exec /usr/bin/bwrap "$@"
 ```
 
-This applies to every program on the machine, not only Gaston, and removes one of
-Ubuntu's protections. Do it on a development machine you control, not on a shared
-or production server. To restore the protection, delete that file and run
-`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1`.
+and `/etc/apparmor.d/gaston-isolation`, owned by root with mode 644:
 
-If you leave the restriction on, the checks are reported as blocked and a task that
-requires one of them cannot be completed on that machine.
+```
+# Lets Gaston run isolated checks while Ubuntu's protection stays on.
+#
+# Ubuntu stops programs from getting administrator powers inside a private
+# space of their own (kernel.apparmor_restrict_unprivileged_userns). Only
+# bubblewrap, started by the launcher below, gets them here, to build the space.
+# Everything it starts, the checks included, has none and cannot get any.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile gaston-isolation /usr/local/libexec/gaston-isolation flags=(attach_disconnected) {
+  # The launcher itself may only start bubblewrap. The uppercase C removes
+  # LD_PRELOAD and similar, so a caller cannot load code into bubblewrap.
+  file rwkm /{**,},
+  unix,
+  signal,
+  /usr/bin/bwrap Cx -> bwrap,
+
+  profile bwrap flags=(attach_disconnected) {
+    capability,
+    userns,
+    mount,
+    umount,
+    pivot_root,
+
+    # bubblewrap sets no_new_privs, so the checks run under both profiles.
+    # This one must therefore also allow what the checks do.
+    file rwlkm /{**,},
+    network,
+    unix,
+    signal,
+    mqueue,
+    io_uring,
+    dbus,
+    # bubblewrap looks up its own processes. The checks may debug each other,
+    # never bubblewrap itself.
+    ptrace (read, readby) peer=gaston-isolation//bwrap,
+    ptrace peer=gaston-isolation//bwrap//&gaston-isolation//checks,
+
+    px /** -> gaston-isolation//bwrap//&gaston-isolation//checks,
+  }
+
+  profile checks flags=(attach_disconnected) {
+    # Deliberately no capability, userns, mount, umount or pivot_root.
+    file rwlkm /{**,},
+    network,
+    unix,
+    signal,
+    mqueue,
+    io_uring,
+    dbus,
+    ptrace peer=gaston-isolation//bwrap//&gaston-isolation//checks,
+
+    pix /** -> &gaston-isolation//checks,
+  }
+}
+```
+
+and loads it with `sudo apparmor_parser -r /etc/apparmor.d/gaston-isolation`. It is loaded again at
+every start of the machine.
+
+To remove it:
+
+```bash
+sudo apparmor_parser -R /etc/apparmor.d/gaston-isolation
+sudo rm -f /etc/apparmor.d/gaston-isolation /usr/local/libexec/gaston-isolation
+```
+
+Without the permission, the checks are reported as blocked and a task that requires
+one of them cannot be completed on that machine.
 
 ## Troubleshooting
 

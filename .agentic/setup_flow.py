@@ -515,7 +515,7 @@ class Setup:
         elif self.jobs:
             notes.append(self.t('No system packages. Your code is not changed.', 'Aucun paquet système. Votre code n’est pas modifié.'))
         if self.setting_open:
-            notes.append(self.t('An Ubuntu setting blocks the isolated checks, asked separately.', 'Un réglage d’Ubuntu bloque les vérifications isolées, demandé à part.'))
+            notes.append(self.t('Isolated checks need a permission on Ubuntu, asked separately.', 'Les vérifications isolées ont besoin d’une autorisation sur Ubuntu, demandée à part.'))
         if self.hooks_open and all(self.providers.get(agent) in ('ready', 'unknown') for agent in self.required()):
             notes.append(self.t('First, Codex asks you to approve Gaston’s hooks.', 'D’abord, Codex vous demande d’approuver les hooks Gaston.'))
         if notes:
@@ -605,7 +605,7 @@ class Setup:
         self.serena_ready = serena_tools.supported(serena_tools.executable(self.root))
         self.hooks_open = 'codex' in self.required() and self.codex_review_open()
         from network_isolation import unavailable_reason
-        self.setting_open = (self.has_backend or self.has_web) and linux_userns.restricted() and unavailable_reason() is not None
+        self.setting_open = (self.has_backend or self.has_web) and linux_userns.needs_permission(unavailable_reason)
         self.jobs = self.plan_jobs(database, e2e, lead)
 
     def codex_review_open(self):
@@ -981,8 +981,8 @@ class Setup:
             ui.status_line('note', self.t('Backend, API and browser checks linked to tasks stay blocked on this machine.',
                                           'Les vérifications backend, API et navigateur liées aux tâches restent bloquées sur cette machine.'))
             if linux_userns.restricted():
-                ui.note(self.t(f'The system setting {linux_userns.SETTING} prevents them. See {linux_userns.GUIDE}',
-                               f'Le réglage système {linux_userns.SETTING} les empêche. Voir {linux_userns.GUIDE}'))
+                ui.note(self.t(f'Ubuntu blocks them until Gaston has its own permission. See {linux_userns.GUIDE}',
+                               f'Ubuntu les bloque tant que Gaston n’a pas sa propre autorisation. Voir {linux_userns.GUIDE}'))
             else:
                 ui.note(translate(self.isolation))
         if self.wants('dev_database') and 'dev_database' not in self.failures:
