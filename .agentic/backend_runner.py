@@ -76,6 +76,21 @@ def executed_tests(directory: Path, before: dict) -> dict | None:
     return {'reports':reports,'total':total,'failed':failed,'skipped':skipped}
 
 
+def _build_tool_output(text: str, tests: dict | None) -> str | None:
+    """Return the part of a failed run that can explain a missing dependency or cache.
+
+    A failing test may print any message, including "Access is denied". It must
+    not be mistaken for the build tool's own failure. None means tests failed.
+    """
+    maven = re.findall(r'Tests run:\s*\d+,\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)', text)
+    if (tests and tests['failed']) or any(int(a) or int(b) for a, b in maven):return None
+    if not maven and not (tests and tests['reports']):return text
+    # Other modules passed first. Keep only Maven's error lines and Gradle's
+    # failure summary, not what the passing tests printed.
+    lines = [line for line in text.splitlines() if re.match(r'\s*\[(?:ERROR|FATAL)\]', line)]
+    return '\n'.join(lines)+'\n'+'\n'.join(re.findall(r'^\* What went wrong:(.*?)(?=^\* |\Z)', text, re.M | re.S))
+
+
 # Gradle skips an unchanged test task and still exits 0. Acceptance needs an
 # actual run, without recompiling everything as --rerun-tasks would.
 GRADLE_RUN_TESTS = """allprojects {
@@ -427,7 +442,7 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
         logs=str(log_file.relative_to(root))
     except OSError:
         logs=None  # Never turn a successful test into a false failure.
-    combined=(stdout+'\n'+stderr).lower()
+    combined=(_build_tool_output(stdout+'\n'+stderr,tests) or '').lower()
     cache_failure=any(x in combined for x in (
         'read-only file system','could not create local repository',
         'failed to create local repository','permission denied while writing',
