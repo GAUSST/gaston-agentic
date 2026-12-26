@@ -113,6 +113,14 @@ def _run(args, *, cwd: Path, timeout=30):
         return None
 
 
+def _nearest_git_folder(folder: Path, root: Path) -> Path | None:
+    while not (folder / '.git').exists():
+        if folder == root:
+            return None
+        folder = folder.parent
+    return folder
+
+
 def repositories(root: Path, project: dict | None = None) -> list[Path]:
     """Discover Git roots within workspace; respects configured source directories.
 
@@ -154,8 +162,12 @@ def repositories(root: Path, project: dict | None = None) -> list[Path]:
                    and not (here / d).is_symlink()]
         if (here / '.git').exists():
             candidates.append(here)
+    # Sources below the same .git share one repository, so ask Git only once.
+    # A source without .git inside the workspace cannot belong to one of its repositories.
+    holders = {holder for candidate in candidates
+               if (holder := _nearest_git_folder(candidate, root)) is not None}
     output: set[Path] = set()
-    for candidate in candidates:
+    for candidate in sorted(holders):
         probe = _run(['rev-parse', '--show-toplevel'], cwd=candidate, timeout=6)
         if probe and probe.returncode == 0:
             actual = Path(os.fsdecode(probe.stdout.strip())).resolve()

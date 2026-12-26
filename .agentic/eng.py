@@ -41,6 +41,7 @@ import serena_tools
 from native_hooks import install_native_hooks, installed as native_hooks_installed, LOCAL as HOOK_LOCAL, session_active
 
 from project_layout import project_root, project_state, project_state_name, runtime_script, central_mode
+from terminal_ui import slow_step
 ROOT = project_root()
 STATE = project_state(ROOT)
 CFG_FILE = STATE / 'config.json'
@@ -2373,11 +2374,14 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     if role not in ('builder','reviewer') or prefs.get(role)!=agent:
         fail(f'{agent}/{role} is not an enrolled role in this project')
     try:
-        cfg=refresh_workspace_checks(cfg,persist=True)
-        workspace_git.prepare_tracking(ROOT,cfg.get('project'))
+        with slow_step('looking for the applications in this project'):
+            cfg=refresh_workspace_checks(cfg,persist=True)
+        with slow_step('checking the Git repositories and changed files'):
+            workspace_git.prepare_tracking(ROOT,cfg.get('project'))
     except (OSError,ValueError,RuntimeError) as exc:
         fail('Workspace change tracking: '+str(exc))
-    ensure_local_context()
+    with slow_step('preparing the project context'):
+        ensure_local_context()
     # Refresh version-pinned project hooks before any provider process starts,
     # including the first Codex bootstrap session after an engine update.
     if central_mode():
