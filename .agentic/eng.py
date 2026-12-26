@@ -623,6 +623,7 @@ LEAD_NATIVE_APPROVAL_EXCLUSIONS=frozenset({
     'git_commit','workspace_preview','workspace_housekeeping','workspace_document',
     'validate_evolution','export_toolkit','recover_verification_reservation','run_native_project_tests',
     'record_ui_design',  # New tool retains native approval; existing grants are unchanged.
+    'run_performance_benchmark','performance_environment','estimate_capacity_workload','compare_performance_benchmarks','prepare_performance_tools',
 })
 
 
@@ -796,7 +797,7 @@ def lead_safe_mcp_permissions() -> str:
 
 def builder_runtime_brief() -> str:
     """Both providers retain native implementation capabilities, not Lead authority."""
-    return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. Serena is optional; if unavailable, use native source navigation and continue. '
+    return ('You are the Gaston Builder. Implement the authorized task using native tools, skills, research, connected MCP servers, local commands and scoped tests under provider-native permissions. Serena is a standard fresh-setup tool; if it becomes unavailable, use native source navigation, report the outage and continue. '
             'Use the declared write scope as a coordination plan, not a file-edit permission list. Make necessary project changes, preserve unrelated work and self-review the diff, integration contracts and architecture boundaries. Optimize for production-quality correctness and maintainability, not minimum code. Explain non-obvious invariants. '
             'Run focused self-tests and correct discovered implementation defects for the authorized task before handoff. For Java, the optional offline-only builder_compile helper records compile evidence; use it when useful. Report real results and missing dependencies; ordinary native project dependency downloads and public research are permitted. The Lead can use prepare_builder_dependencies for the managed cache when needed. Keep explicitly offline verification offline. Do not bypass native permissions, expose secrets, touch production, or use the private Lead verifier. '
             'The Lead independently reviews and verifies the outcome. Your own self-test is not acceptance. Never stage, commit, publish or perform destructive operations without explicit authorization. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE + ' ' + __import__('ui_quality').BUILDER_GUIDANCE)
@@ -2352,7 +2353,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         builder_found=builder in ('claude','codex') and command_exists(builder)
         semantic_found=bool(serena_tools.executable(ROOT))
         print('Builder CLI: '+(builder if builder_found else 'not detected or configured')+
-              '; Serena executable: '+('detected' if semantic_found else 'not detected (optional; Builder still supports native tools)')+
+              '; Serena executable: '+('detected' if semantic_found else 'not detected (required for fresh setup; runtime native fallback available)')+
               '. Provider login and MCP health require actual tool execution.',flush=True)
         import project_continuity as continuity
         roadmap=continuity.status(ROOT)

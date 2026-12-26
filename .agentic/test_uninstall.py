@@ -134,7 +134,7 @@ class UninstallPackageTests(unittest.TestCase):
         result = self.cli('\nUNINSTALL\n')
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('under symbolic links', result.stderr)
-        self.assertTrue((target / 'VERIFICATION.md').exists())
+        self.assertTrue((target / 'BACKEND_VERIFICATION.md').exists())
         self.assertTrue(self.state.exists())
 
     def test_unknown_cache_files_preserved(self):
