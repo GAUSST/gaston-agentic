@@ -160,6 +160,9 @@ def required_java_release(project: Path) -> int | None:
 
 
 _JDK_VERSIONS={}
+# The first Java start can take well over 5 seconds, as seen on hosted Windows
+# machines. Stopping it early makes an installed JDK look missing.
+_JDK_START_TIMEOUT=30
 
 
 def _jdk_identity(home: Path):
@@ -189,7 +192,7 @@ def _probe_jdk_version(home: Path) -> int | None:
     if not javac.is_file() or not java.is_file():return None
     try:
         proc=subprocess.run([str(javac),'-version'],stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,text=True,timeout=5,check=False)
+                            stderr=subprocess.PIPE,text=True,timeout=_JDK_START_TIMEOUT,check=False)
     except (OSError,subprocess.TimeoutExpired):return None
     if proc.returncode!=0:return None
     match=re.search(r'javac\s+(?:1\.)?(\d+)(?:[.\s+_-]|$)',proc.stdout+' '+proc.stderr)
@@ -214,11 +217,13 @@ def installed_jdks() -> list[dict]:
             if parent.is_dir():
                 try:candidates.extend(x/'Contents/Home' for x in sorted(parent.iterdir()))
                 except OSError:pass
-    found={}
+    found={};asked=set()
     for candidate in candidates:
         try: candidate=candidate.resolve(strict=True)
         except (OSError,RuntimeError):continue
-        if str(candidate) in found:continue
+        # JAVA_HOME and PATH usually name the same JDK; ask a broken one only once too.
+        if candidate in asked:continue
+        asked.add(candidate)
         version=_jdk_version(candidate)
         if version:found[str(candidate)]={'home':str(candidate),'version':version}
     return sorted(found.values(),key=lambda item:(item['version'],item['home']))

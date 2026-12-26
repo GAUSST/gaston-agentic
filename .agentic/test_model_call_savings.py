@@ -264,6 +264,38 @@ class JavaDiscoveryTests(unittest.TestCase):
             self.assertEqual(backend_runner._jdk_version(home), 25)
 
 
+class SlowJavaStartTests(unittest.TestCase):
+    """A cold start took over 5 seconds on hosted Windows machines."""
+
+    def discover(self, seconds_needed):
+        asked = []
+
+        def start(argv, **options):
+            asked.append(argv)
+            if options['timeout'] < seconds_needed:
+                raise subprocess.TimeoutExpired(argv, options['timeout'])
+            return subprocess.CompletedProcess(argv, 0, 'javac 17.0.21', '')
+
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve() / 'jdk'
+            (home / 'bin').mkdir(parents=True)
+            suffix = '.exe' if os.name == 'nt' else ''
+            tools = {name: home / 'bin' / (name + suffix) for name in ('java', 'javac')}
+            for tool in tools.values():
+                tool.write_bytes(b'')
+            with patch.dict(os.environ, {'JAVA_HOME': str(home)}), \
+                    patch.object(backend_runner.shutil, 'which', side_effect=lambda name: str(tools[name])), \
+                    patch.object(backend_runner.subprocess, 'run', side_effect=start):
+                found = [jdk['version'] for jdk in backend_runner.installed_jdks() if jdk['home'] == str(home)]
+            return found, sum(argv[0] == str(tools['javac']) for argv in asked)
+
+    def test_slow_first_start_is_still_found(self):
+        self.assertEqual(self.discover(seconds_needed=15), ([17], 1))
+
+    def test_jdk_that_never_answers_is_asked_once_per_lookup(self):
+        self.assertEqual(self.discover(seconds_needed=float('inf')), ([], 1))
+
+
 @unittest.skipIf(os.name == 'nt', 'POSIX process groups')
 class ProviderExitTests(unittest.TestCase):
     def run_provider(self, store, helper_seconds):
