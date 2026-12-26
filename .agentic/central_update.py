@@ -280,6 +280,12 @@ def _refresh_project_hooks(root: Path | None, engine_script: Path, *, output=pri
     return refreshed
 
 
+def _note_codex_review(refreshed: dict, output) -> None:
+    """After a rollback the older release does not mention the review Codex can require."""
+    if refreshed.get("codex"):
+        output("If Codex asks you to review the changed hooks before it runs them, dev init opens that review.")
+
+
 def _refresh_ui_tools(root, engine_script, *, output=print):
     """Execute only the activated release's signed project-local reconciler."""
     if root is None or not (Path(root)/'.gaston/project.json').is_file():
@@ -327,7 +333,7 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
                 raise CentralUpdateError("Refusing linked global pointer")
             pointer.unlink()
             output("Gaston reverted to base installation " + previous + ".")
-            _refresh_project_hooks(root, _current_hook_script(folder), output=output)
+            _note_codex_review(_refresh_project_hooks(root, _current_hook_script(folder), output=output), output)
             return 0
         previous_dir = _safe_child(folder / "versions" / previous, folder)
         manifest_file = previous_dir / "gaston_engine" / "manifest.json"
@@ -339,9 +345,9 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
             return 0
         activate(folder, previous, expected_manifest_sha256=wanted)
         output("Gaston reverted to " + previous + ".")
-        _refresh_project_hooks(
+        _note_codex_review(_refresh_project_hooks(
             root, previous_dir / "gaston_engine" / "native_hooks.py", output=output
-        )
+        ), output)
         return 0
 
     # Publisher identity and release contents are verified before the one
@@ -386,7 +392,11 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
 
 def main(args: list[str], *, root: Path | None = None) -> int:
     try:
-        return command(args, root=root)
+        result = command(args, root=root)
+        # Outside a project, no project refresh does this after the update.
+        import command_path
+        command_path.correct_existing()
+        return result
     except (CentralUpdateError, OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print("Gaston global update: " + str(exc), file=sys.stderr)
         return 2

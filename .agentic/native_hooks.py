@@ -260,12 +260,69 @@ def claude_write_guard_configured(root: Path) -> bool:
             for hook in group.get('hooks', []):
                 from platform_compat import parse_command
                 args = _hook_command_args(hook.get('command', ''), 'claude')
-                expected = Path(runtime_script('native_hooks.py') if central_mode() else root / '.agentic/native_hooks.py')
+                expected = hook_script(root)
                 if hook.get('type') == 'command' and len(args) == 3 and Path(args[1]).resolve() == expected.resolve() and args[2] == 'claude':
                     return True
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return False
+
+
+# Releases before the fixed entry only recognize hook paths shaped like
+# versions/vX.Y.Z/gaston_engine/native_hooks.py. Keeping that shape lets them
+# retarget the hooks after a rollback, and lets uninstall find them. No release
+# can have this number, so the folder never collides with an installed one.
+STABLE_HOOK_ENTRY = Path('versions/v0.0.0/gaston_engine/native_hooks.py')
+
+
+def _base_hook_script() -> Path:
+    """The hook file of the engine that the installer itself provided."""
+    from importlib import metadata
+    return Path(metadata.distribution('gaston-agentic-cli').locate_file('gaston_engine/native_hooks.py')).resolve()
+
+
+def stable_hook_script(script: Path) -> Path:
+    """Return the fixed hook path that runs this installed release, creating it if needed.
+
+    Codex approves the exact hook command, so a fixed path keeps that approval
+    across updates. A release without the entry, after a rollback, or an engine
+    outside the version store keeps its own path.
+    """
+    from central_update import home
+    from importlib import metadata
+    script = Path(script).resolve()
+    source = script.with_name('hook_entry.py')
+    if source.is_symlink() or not source.is_file():
+        return script
+    base = home()
+    if not (script.parent.parent.parent == base/'versions' and script.parent.name == 'gaston_engine'):
+        try:
+            if script != _base_hook_script():
+                return script
+        except metadata.PackageNotFoundError:
+            return script
+    entry = base/STABLE_HOOK_ENTRY
+    if any(path.is_symlink() for path in (entry, entry.parent, entry.parent.parent, entry.parent.parent.parent)):
+        raise OSError('Refusing linked Gaston hook entry: ' + str(entry))
+    content = source.read_bytes()
+    if not entry.is_file() or entry.read_bytes() != content:
+        entry.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix='.hook-', dir=entry.parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(content)
+                stream.flush(); os.fsync(stream.fileno())
+            os.replace(temporary, entry)
+        finally:
+            if os.path.exists(temporary): os.unlink(temporary)
+    return entry
+
+
+def hook_script(root: Path) -> Path:
+    """The file that this project's provider hooks must run."""
+    if not central_mode():
+        return Path(root).resolve()/'.agentic/native_hooks.py'
+    return stable_hook_script(runtime_script('native_hooks.py'))
 
 
 def refresh_central_provider_hooks(root: Path) -> dict:
@@ -280,9 +337,9 @@ def refresh_central_provider_hooks(root: Path) -> dict:
     from importlib import metadata
     from platform_compat import parse_command
     root=Path(root).resolve()
-    current=runtime_script('native_hooks.py').resolve()
+    current=hook_script(root)
     try:
-        base=Path(metadata.distribution('gaston-agentic-cli').locate_file('gaston_engine/native_hooks.py')).resolve()
+        base=_base_hook_script()
     except metadata.PackageNotFoundError:
         return {'claude':False,'codex':False}
     versions=home()/'versions'
@@ -590,7 +647,8 @@ def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
         raise ValueError('Hook installer must run from the kit project root')
     if not approve:
         return False
-    script = str(runtime_script('native_hooks.py') if central_mode() else ROOT / '.agentic' / 'native_hooks.py')
+    managed_script = hook_script(root)
+    script = str(managed_script)
     selected = selected_providers(root)
     targets = [(provider, root / relative) for provider, relative in
                (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.local.json'))
@@ -619,7 +677,6 @@ def install_native_hooks(root: Path, *, approve: bool = False) -> bool:
                 if not isinstance(entry, dict): continue
                 sub = entry.get('hooks', [])
                 if not isinstance(sub, list): continue
-                managed_script = Path(runtime_script('native_hooks.py') if central_mode() else ROOT / '.agentic' / 'native_hooks.py')
                 sub[:] = [h for h in sub if not (isinstance(h, dict) and
                     _managed_hook_command(str(h.get('command','')), provider, managed_script))]
             # Remove empty groups created from older kit hook entries.
@@ -634,8 +691,8 @@ def codex_review_fingerprint(root: Path) -> str | None:
     """Identify the local hook declarations presented for review.
 
     This is a Gaston UI bookkeeping digest, NOT a Codex trust hash. It never
-    establishes trust or modifies provider records. A version-pinned hook
-    refresh, profile change or edited declaration requires a new review.
+    establishes trust or modifies provider records. A changed hook command,
+    profile change or edited declaration requires a new review.
     """
     root = Path(root).resolve()
     path = root/'.codex/hooks.json'
@@ -685,7 +742,7 @@ def codex_trust_status(root: Path = ROOT, *, home: Path | None = None, include_e
         hooks=json.loads(path.read_text(encoding='utf8')).get('hooks',{})
         if not isinstance(states,dict) or not isinstance(hooks,dict):
             return result('unknown')
-        script=runtime_script('native_hooks.py') if central_mode() else root/'.agentic/native_hooks.py'
+        script=hook_script(root)
         # Parse from the right: Windows drive letters and POSIX workspace
         # names may contain colons. Match the entire source, not a substring.
         source=os.path.normcase(os.path.normpath(str(path)))
@@ -739,7 +796,7 @@ def selected_providers(root: Path) -> set[str]:
 
 def hook_configuration_issues(root: Path) -> list[str]:
     """Report missing declarations without exposing unrelated hook commands or settings."""
-    script = runtime_script('native_hooks.py') if central_mode() else Path(root).resolve() / '.agentic' / 'native_hooks.py'
+    script = hook_script(root)
     selected = selected_providers(root)
     issues = []
     for provider, name in (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.local.json')):

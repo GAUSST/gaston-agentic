@@ -2974,6 +2974,10 @@ def main(argv: list[str] | None = None) -> None:
     """Preserve the approved public command surface; dev update is dispatched by the launcher."""
     from cli_arguments import parser
     args=parser().parse_args(argv)
+    if central_mode():
+        # An update from outside a project, or by an older release, may not have done this yet.
+        import command_path
+        command_path.correct_existing()
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
@@ -3003,6 +3007,10 @@ def main(argv: list[str] | None = None) -> None:
                 if sys.stdin.isatty() else None)
         except (OSError, ValueError) as exc:
             print('Gaston UI tooling setup incomplete: '+str(exc))
+        from native_hooks import refresh_central_provider_hooks
+        import readiness
+        refresh_central_provider_hooks(ROOT)
+        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=cfg.get('preferences',{}).get('setup_language') or 'en')
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
         fail('Engineering Lead is not configured. Run dev init.')

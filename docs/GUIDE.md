@@ -24,6 +24,7 @@ Gaston maintains a private baseline for unversioned workspaces.
 Install the engine once outside your application, as described in the
 [quick install](../README.md#quick-install). It uses a per-user environment and does not
 need to be copied into each project. On Unix, ensure `~/.local/bin` is on your PATH.
+On Windows, the installer adds one folder to your user PATH, and it holds only `dev`.
 Run `dev init` interactively inside each workspace. Non-interactive initialization
 creates the adapter only; run interactive setup before starting the agents.
 
@@ -170,7 +171,8 @@ user namespaces. Ubuntu 24.04 blocks it for most programs, because attackers hav
 used it to exploit kernel bugs. Everything else in Gaston works without it.
 
 When this restriction stops the checks, `dev init` explains it and offers to turn it
-off. The default answer is no, and a run without a terminal never changes it. If you
+off. After an update, the next `dev` makes the same offer once. The default answer is
+no, and a run without a terminal never changes it. If you
 say yes and the checks still do not work, setup restores the protection.
 
 To do it yourself, an administrator runs:
@@ -202,6 +204,22 @@ requires one of them cannot be completed on that machine.
 | An update is available | Run `dev update`, review and approve the signed release. Do not uninstall just to update. |
 
 ## Update, migrate or uninstall
+
+An update brings existing projects to the same state as a new one. When something new
+needs your answer, `dev update` names it and the next `dev` asks about it once:
+
+- the Ubuntu setting for isolated checks;
+- your approval of Gaston's hooks in Codex, once for each project;
+- Serena, if the project was set up before it became standard.
+
+Nothing changes without a yes, and Gaston keeps working after a no. Run `dev init` to
+be asked again.
+
+Gaston's hooks are small safety scripts that Codex runs, for example to refuse edits to
+`.env`. Codex skips them until you approve them. Your approval covers later signed
+Gaston updates: they can change what the hooks do without Codex asking again. Codex
+asks again only if the hook command itself changes, or after `dev update --rollback` to
+v2.7.0 or older.
 
 `dev update` activates a verified signed release after approval. Legacy engine
 workspaces can be consolidated into the central integration with backups;

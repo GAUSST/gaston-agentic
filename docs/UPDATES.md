@@ -1,8 +1,23 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.8.0
 
-Corrections from a complete review of the toolkit. No command, Lead or Builder model, or permission default changes.
+Gaston opens faster, no longer refuses to open beside your other Claude Code and Codex sessions, fixes the 25 bugs found in a full review, and recovers when `dev init` was stopped partway. Most of its test checks now work on macOS and Windows too. Your commands, models and reasoning levels stay the same.
+
+### After you update
+
+- **Run `dev` once in each project.** It asks about anything an update cannot decide for you. You don't need `dev init`.
+- **If you use Codex, approve Gaston's hooks one more time.** Hooks are small safety scripts, for example to refuse edits to `.env`, and Codex skips them until you approve them. This approval lasts: later signed Gaston updates can change the scripts without Codex asking again.
+- **If you use Claude as Lead with an Advisor,** `dev` tells you once that it is now off. Anthropic turns the Advisor off on January 5, 2027 for most accounts.
+- **On Windows, open a new terminal.** Gaston no longer puts its private `python` and `pip` on your PATH, where they could run instead of yours.
+
+### What to know about test checks
+
+- **Windows:** these checks run directly on your computer, without isolation. Gaston asks each time, runs nothing without your yes, and marks the result as not isolated. Unit and integration checks for Node.js, Python, PHP and React Native stay blocked there; use WSL 2 for those.
+- **macOS:** these checks now run isolated, with one gap. If another program starts a local service during a check, Gaston stops the check when it sees the check connect to it, but a very short connection can be missed. Checks that use Docker still need Linux.
+- **Ubuntu 24.04:** the checks need one administrator setting. Gaston explains it and changes it only if you say yes.
+
+### Everything that changed
 
 - Acceptance: count tests that Gradle ran; report a failing test as failed even when its message mentions a denied or missing resource; stop requiring a Java API test for frontend routes; accept changes to documents under folders such as `.github`; find Playwright and Vite in npm, pnpm and Yarn workspaces; run build wrappers that lost their executable mode; stop reading "10 tests passed" as zero.
 - Evidence: large new files, nested repositories and links no longer make the workspace fingerprint unavailable. Untracked test and server caches are ignored, and a moved file reports both paths. Source named after secrets, or stored in a folder named build, dist or target, can be edited and is reviewed. Evidence recorded before the update may need to be produced again.
@@ -24,6 +39,11 @@ Corrections from a complete review of the toolkit. No command, Lead or Builder m
 - macOS: run task-linked backend, API, native test and headless browser checks in isolation. Outside connections and services that were already running are denied by the system sandbox, every process of a check is stopped, and a check is stopped when Gaston sees it connect to a service that another program started meanwhile. A very short connection of that kind can be missed. The native PostgreSQL fixture also finds Homebrew and Postgres.app servers. Scoped Docker and visible browser checks still need Linux.
 - Windows: task-linked browser checks can run directly on the computer after the developer approves the exact check, as backend and API checks already could. The approval question now says that these runs are not isolated and can reach local services, and their results are marked as not isolated. Without approval they stay blocked; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 - On Ubuntu 24.04, which refuses the private space offline checks need, `dev init` explains the setting and its tradeoff and offers to change it. The default answer is no, noninteractive runs never change the system, and a change that does not help is undone. A blocked check names the setting and the fix.
+- An update now gives existing projects what a new project gets. `dev update` names each setup step that is still open, and the next `dev` asks about it once: the Ubuntu 24.04 setting, the approval of Gaston's hooks in Codex, and Serena. A no is remembered; `dev init` asks again. This also works when v2.6.0 or v2.7.0 performs the update.
+- Codex asks you to approve Gaston's hooks once for each project instead of after every update. The hook command now names one fixed file, which checks the installed release against its signed manifest and then runs that release's hooks. Later signed updates can therefore change the hook scripts without a new Codex approval. An open conversation keeps the hooks of the release it started with.
+- On Windows, Gaston no longer puts its private `python` and `pip` on your PATH, where typing `python` could run them instead of yours. Only `dev` is offered. `dev update`, or the next `dev`, replaces the entry that an older installer added and leaves the rest of your PATH unchanged; open a new terminal to use it. macOS and Linux were not affected.
+- The "accessibility diagnostics" line says what is missing, that it is optional and how to add it, instead of `missing_optional`. `dev init` offers it again after an earlier no.
+- The release check refuses a release whose file list lost a runtime file, for example in a merge.
 
 ## v2.7.0
 
@@ -281,7 +301,7 @@ Corrections from a complete review of the toolkit. No command, Lead or Builder m
 
 Run `dev update` from anywhere. It always updates the globally installed Gaston engine: it verifies the latest signed annotated release and exact-commit manifest, asks one yes/no question (default Yes), stages the verified engine in the global version store, and activates it through the version pointer.
 
-When invoked inside a central project, `dev update` also refreshes only recognized Gaston hook commands in `.claude/settings.local.json` and `.codex/hooks.json` so they target the active engine. Unrelated provider hooks and trust records are preserved. The updater does not scan project state or recursively inspect project folders. It reads only the central project marker and provider hook settings needed for that refresh. It never moves, migrates, archives, overwrites or deletes project files or folders. Existing `.agentic/` and `.gaston/` contents remain untouched. Running the command outside a project updates only the global engine. `dev update --rollback` restores a recorded previous version and refreshes managed hooks to that version. The version you left stays in the version store: a later `dev update` switches back to it if its files still match the signed release, and refuses to use or overwrite them if they do not. `dev migrate` is disabled. An ordinary Gaston launch never installs an update automatically. Explicit legacy mode retains its own updater and publisher trust configuration.
+When invoked inside a central project, `dev update` also refreshes only recognized Gaston hook commands in `.claude/settings.local.json` and `.codex/hooks.json` so they target the active engine. Current releases use one fixed hook path; a rollback to v2.7.0 or older restores the version-specific path of that release. Unrelated provider hooks and trust records are preserved. The updater does not scan project state or recursively inspect project folders. It reads only the central project marker and provider hook settings needed for that refresh. It never moves, migrates, archives, overwrites or deletes project files or folders. Existing `.agentic/` and `.gaston/` contents remain untouched. Running the command outside a project updates only the global engine. `dev update --rollback` restores a recorded previous version and refreshes managed hooks to that version. The version you left stays in the version store: a later `dev update` switches back to it if its files still match the signed release, and refuses to use or overwrite them if they do not. `dev migrate` is disabled. An ordinary Gaston launch never installs an update automatically. Explicit legacy mode retains its own updater and publisher trust configuration.
 
 On Windows, a Python certificate-chain verification failure is retried using the operating system's own curl.exe with native certificate verification, a bounded HTTPS request and explicit GitHub-only redirects. This does not require pip or truststore. Certificate checks and the signed release/manifest verification remain mandatory. Existing versions without this transport fallback may require a one-time verified bootstrap update before the normal command can use it.
 
