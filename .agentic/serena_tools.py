@@ -23,12 +23,18 @@ def executable(root):
     return shutil.which('serena')
 
 
-def supported(binary):
-    if not binary:return False
+def cli_help(binary):
+    """Return the MCP server help text, or an empty string if the CLI cannot run."""
+    if not binary:return ''
     try:
         p=subprocess.run([binary,'start-mcp-server','--help'],capture_output=True,text=True,timeout=15)
-        return p.returncode==0 and all(x in p.stdout for x in ('--project','--context','--mode','--enable-web-dashboard','--open-web-dashboard'))
-    except (OSError,subprocess.TimeoutExpired):return False
+        return p.stdout if p.returncode==0 else ''
+    except (OSError,subprocess.TimeoutExpired):return ''
+
+
+def supported(binary, help_text=None):
+    if help_text is None:help_text=cli_help(binary)
+    return all(x in help_text for x in ('--project','--context','--mode','--enable-web-dashboard','--open-web-dashboard'))
 
 
 def setup(root, *, approved=False):
@@ -88,8 +94,12 @@ def codex_args(root):
     return ['-c','mcp_servers.gaston_serena.command='+json.dumps(conf['command']),'-c','mcp_servers.gaston_serena.args='+json.dumps(conf['args']),'-c','mcp_servers.gaston_serena.startup_timeout_sec=90','-c','mcp_servers.gaston_serena.tool_timeout_sec=120']
 
 
-def server_args(root,provider,binary):
-    return [binary,'start-mcp-server','--project',str(Path(root).resolve()),'--context','claude-code' if provider=='claude' else 'codex','--mode','no-memories','--enable-web-dashboard','false','--open-web-dashboard','false']
+def server_args(root,provider,binary,help_text=''):
+    # Serena 2.x defaults to a REPL interface that executes Python and hides the
+    # individual semantic tools. Older CLIs reject this option and always expose
+    # those tools, so select the interface only when the CLI advertises it.
+    interface=['--agent-interface','tools'] if '--agent-interface' in help_text else []
+    return [binary,'start-mcp-server','--project',str(Path(root).resolve()),'--context','claude-code' if provider=='claude' else 'codex','--mode','no-memories','--enable-web-dashboard','false','--open-web-dashboard','false',*interface]
 
 
 def safe_call(root,params):
@@ -174,13 +184,14 @@ def main():
     root=project_root()
     if len(sys.argv)!=3 or sys.argv[1] not in ('claude','codex'):return 2
     provider,binary=sys.argv[1:3]
-    if not supported(binary):
+    help_text=cli_help(binary)
+    if not supported(binary,help_text):
         record_startup(root,provider,'unsupported_or_unavailable')
         return 2
     env=dict(os.environ)
     for key in ('GASTON_LEAD_TOKEN','GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA'):env.pop(key,None)
     try:
-        p=subprocess.Popen(server_args(root,provider,binary),cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+        p=subprocess.Popen(server_args(root,provider,binary,help_text),cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
     except OSError:
         record_startup(root,provider,'spawn_failed')
         return 2
@@ -210,6 +221,9 @@ def main():
                     ok=isinstance(out.get('result'),dict) and 'error' not in out
                     if ok:initialized.set()
                     record_startup(root,provider,'initialized' if ok else 'initialization_failed')
+                if method=='tools/list' and isinstance(out.get('result'),dict) and not out['result'].get('tools'):
+                    # A running server without semantic tools is an outage, not readiness.
+                    record_startup(root,provider,'no_semantic_tools')
                 if method=='tools/call':
                     result=out.get('result',{});record_usage(root,sys.argv[1],tool,'error' if 'error' in out or result.get('isError') else 'returned',len(json.dumps(result,ensure_ascii=False).encode()),time.monotonic()-started)
                 send(out)
