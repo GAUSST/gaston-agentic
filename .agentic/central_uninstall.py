@@ -168,4 +168,8 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
         except OSError:
             pass
         output('Gaston project adapter removed. Project context preserved.')
+    from linux_userns import uninstall_notice
+    notice = uninstall_notice()
+    if notice:
+        output(notice)
     return True

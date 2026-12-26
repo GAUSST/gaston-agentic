@@ -1425,7 +1425,13 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
 
     if has_backend or has_web:
         from network_isolation import unavailable_reason
+        import linux_userns
         reason = unavailable_reason()
+        if reason is not None and linux_userns.restricted():
+            outcome = linux_userns.offer(interactive=interactive, ask=yesno, probe=unavailable_reason, lang=lang)
+            reason = unavailable_reason()
+            if reason is not None and outcome == 'not_attempted':
+                reason += '. ' + linux_userns.blocked_hint()  # The offer explains it otherwise.
         mark('Offline managed verification',reason is None,
              tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
                       'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
