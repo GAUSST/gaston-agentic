@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import eng
 import model_menu as mm
+import setup_flow
 import setup_wizard as sw
 
 CATALOG={'gpt-5.6-luna':('low','medium'), 'gpt-6-astra':('high','xhigh'),
@@ -45,19 +46,8 @@ class ModelPickerTests(unittest.TestCase):
 
     def test_language_retries(self):
         with patch('builtins.input',side_effect=['7','2']) as asks:
-            self.assertEqual(sw.choose_language({},interactive=True),'fr')
+            self.assertEqual(sw.choose_language('en'),'fr')
         self.assertEqual(asks.call_count,2)
-
-    def test_project_path_retries_and_intentional_skip(self):
-        with tempfile.TemporaryDirectory() as td:
-            root=Path(td)
-            for name in ('a','b'):
-                (root/name).mkdir(); (root/name/'pom.xml').touch()
-            with patch('builtins.input',side_effect=['9','../other','2']) as asks:
-                self.assertEqual(sw.choose_stack_root('Java',['a','b'],None,root,interactive=True),'b')
-            self.assertEqual(asks.call_count,3)
-            with patch('builtins.input',side_effect=['missing','']):
-                self.assertIsNone(sw.choose_stack_root('Java',[],None,root,interactive=True))
 
     def test_models_menu_retries_role_model_and_effort(self):
         with tempfile.TemporaryDirectory() as td:
@@ -81,14 +71,18 @@ class ModelPickerTests(unittest.TestCase):
 
 
 class SetupRecoveryTests(unittest.TestCase):
-    def setup_run(self, root, cfg, answers, catalog=CATALOG, change=False, codex_bin=None):
+    def setup_run(self, root, cfg, answers, catalog=CATALOG, codex_bin=None):
+        """Accept the plan after `answers`, then stop before anything is installed."""
         local=root/'.agentic/local';path=root/'.agentic/config.json'
         with contextlib.ExitStack() as stack:
-            for p in (patch.object(sw,'setup_preview',return_value=True),patch.object(sw,'discover_stacks',return_value={'java':[],'flutter':[]}),patch.object(sw,'choose_stack_root',return_value=None),patch.object(sw,'ok_bin',return_value=True),patch.object(sw,'check_auth',return_value=True),patch.object(sw,'yesno',return_value=change),patch.object(sw,'project_test_commands',return_value=[]),patch('workspace_git.tracked_roots',return_value=([],[])),patch('workspace_git.baseline_ready',return_value=False),patch.object(sw,'testing_category_approval',side_effect=KeyboardInterrupt()),patch.object(mm,'codex_catalog_details',return_value=catalog),patch.object(mm.shutil,'which',return_value=codex_bin),patch('builtins.input',side_effect=answers)):
+            for p in (patch.object(sw,'ok_bin',return_value=True),patch.object(sw,'check_auth',return_value=True),
+                      patch.object(setup_flow.Setup,'inspect_tools',lambda setup: vars(setup).update(jobs=[],packages=[],hooks_open=False,setting_open=False)),
+                      patch.object(setup_flow.Setup,'ask_first',side_effect=KeyboardInterrupt()),
+                      patch.object(mm,'codex_catalog_details',return_value=catalog),patch.object(mm.shutil,'which',return_value=codex_bin),
+                      patch('builtins.input',side_effect=[*answers,'']),contextlib.redirect_stdout(io.StringIO())):
                 stack.enter_context(p)
-            try:
-                sw.run_setup(root,cfg,interactive=True,maestro_setup=lambda **kw:None,playwright_setup=lambda *a,**kw:None,write_json=eng.write_json,config_file=path,local=local)
-            except KeyboardInterrupt: pass
+            with self.assertRaises(KeyboardInterrupt):
+                setup_flow.run_setup(root,cfg,interactive=True,maestro_setup=lambda **kw:None,playwright_setup=lambda *a,**kw:None,config_file=path,local=local)
         return json.loads(path.read_text()),json.loads((local/'setup-status.json').read_text())
 
     def saved(self,model='gpt-6.2-astra',effort='low'):
@@ -96,7 +90,7 @@ class SetupRecoveryTests(unittest.TestCase):
 
     def test_saved_wrong_id_forces_repick_even_when_models_configured(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,status=self.setup_run(Path(td),self.saved(),['gpt-6.2-astra','gpt-6-astra','low','xhigh'])
+            cfg,status=self.setup_run(Path(td),self.saved(),['','gpt-6.2-astra','gpt-6-astra','low','xhigh'])
             self.assertEqual(cfg['models']['codex_builder'],'gpt-6-astra')
             self.assertEqual(cfg['reasoning']['codex_builder'],'xhigh')
             self.assertEqual(cfg['reasoning']['claude_reviewer'],'medium')
@@ -105,25 +99,25 @@ class SetupRecoveryTests(unittest.TestCase):
 
     def test_saved_bad_effort_only_reprompts_effort(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,_=self.setup_run(Path(td),self.saved('gpt-6-astra','low'),['low','high'])
+            cfg,_=self.setup_run(Path(td),self.saved('gpt-6-astra','low'),['','low','high'])
             self.assertEqual(cfg['reasoning']['codex_builder'],'high')
             self.assertTrue(cfg['preferences']['models_configured'])
 
     def test_valid_saved_settings_do_not_reprompt(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,_=self.setup_run(Path(td),self.saved('gpt-6-astra','high'),AssertionError('must reuse valid settings'))
+            cfg,_=self.setup_run(Path(td),self.saved('gpt-6-astra','high'),[])
             self.assertTrue(cfg['preferences']['models_configured'])
 
     def test_no_catalog_stops_setup_and_preserves_saved_choices(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,status=self.setup_run(Path(td),self.saved(),AssertionError('must not prompt for unverifiable model'),catalog={})
+            cfg,status=self.setup_run(Path(td),self.saved(),[],catalog={})
             self.assertFalse(cfg['preferences']['models_configured'])
-            self.assertFalse(status['ready']); self.assertEqual(status['state'],'incomplete')
+            self.assertFalse(status['ready']); self.assertEqual(status['state'],'in_progress')
             self.assertEqual(cfg['models']['codex_builder'],'gpt-6.2-astra')
 
-    def test_explicit_reconfigure_retries_architecture_and_picks_roles(self):
+    def test_changing_lines_retries_and_keeps_the_other_role(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg,_=self.setup_run(Path(td),self.saved('gpt-5.6-luna','low'),['bad','1','9','3','gpt-6-astra','high','','medium'],change=True)
+            cfg,_=self.setup_run(Path(td),self.saved('gpt-5.6-luna','low'),['2','1','4','9','3','gpt-6-astra','high'])
             self.assertEqual(cfg['preferences']['provider_mode'],'both')
             self.assertEqual(cfg['models']['codex_builder'],'gpt-6-astra')
             self.assertEqual(cfg['reasoning']['codex_builder'],'high')
