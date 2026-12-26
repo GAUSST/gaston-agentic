@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 import workspace_git
 
@@ -19,12 +20,14 @@ MAX_FILES = 250
 MAX_DIFF = 48000
 
 
-def _git(repo: Path, *args: str, timeout: int = 20) -> subprocess.CompletedProcess:
+def _git(repo: Path, *args: str, timeout: int = 20, index: Path | None = None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     # Status/diff/read commands cannot create Git index lock files.
     env['GIT_OPTIONAL_LOCKS'] = '0'
     env['GIT_TERMINAL_PROMPT'] = '0'
     env['GIT_PAGER'] = 'cat'
+    if index is not None:
+        env['GIT_INDEX_FILE'] = str(index)
     return subprocess.run(['git', '-c', 'color.ui=false', *args], cwd=repo, env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           timeout=timeout, check=False)
@@ -179,6 +182,40 @@ def _literal_paths(repo: Path, paths: list[str]) -> list[str]:
     return result
 
 
+def _names(result: subprocess.CompletedProcess) -> list[str]:
+    return sorted(os.fsdecode(name) for name in result.stdout.split(b'\0') if name)
+
+
+def _patch_problems(repo: Path, index: Path) -> tuple[list[str], list[str]]:
+    """Split Git's patch check into unresolved conflicts and whitespace remarks.
+
+    Trailing spaces are meaningful in Markdown and CRLF is a project choice, so
+    they never refuse a commit the developer asked for.
+    """
+    check = _git(repo, 'diff', '--cached', '--no-renames', '--check', index=index)
+    if not check.returncode:
+        return [], []
+    markers: dict[str, list[str]] = {}
+    remarks = []
+    for line in _text(check.stdout).splitlines():
+        found = re.match(r'(.*):(\d+): (leftover conflict marker)?', line)
+        if not found or line.startswith('+'):
+            continue
+        if not found[3]:
+            remarks.append(line)
+            continue
+        try:
+            content = (repo/found[1]).read_text(encoding='utf-8', errors='replace').splitlines()[int(found[2])-1]
+        except (OSError, IndexError):
+            content = ''
+        markers.setdefault(found[1], []).append(content.strip())
+    # A lone ======= underlines a Markdown heading; a real conflict has a side too.
+    conflicts = sorted(path for path, lines in markers.items() if set(lines) != {'======='})
+    if not conflicts and not remarks and not markers:
+        return [_text(check.stdout+check.stderr, 300) or 'Git patch check failed'], []
+    return conflicts, remarks
+
+
 def commit(root: Path, project: dict | None = None, *, repository: str,
            paths: list[str], message: str, explicit_user_request: bool,
            requested_by_user: str) -> dict:
@@ -197,15 +234,20 @@ def commit(root: Path, project: dict | None = None, *, repository: str,
         entries = _status_entries(repo)
         # Inspection excludes private files; commit preflight must inspect the
         # entire index by name, without ever reading excluded file contents.
-        index = _git(repo, 'diff', '--cached', '--name-only', '-z')
+        # A rename is always two paths here: the new file and the removed one.
+        staged_names = ('diff', '--cached', '--no-renames', '--name-only', '-z')
+        index = _git(repo, *staged_names)
         if index.returncode != 0:
             return {'status':'blocked','reason':'Cannot establish complete staged-file scope'}
-        unrelated_staged=[os.fsdecode(name) for name in index.stdout.split(b'\0')
-                          if name and os.fsdecode(name) not in set(selected)]
+        origins = {e['previous_path'] for e in entries if 'previous_path' in e and e['path'] in selected}
+        unrelated_staged = [name for name in _names(index) if name not in set(selected)]
         if unrelated_staged:
-            return {'status':'blocked','reason':'Unrelated staged files detected; refusing to include them in the commit',
-                    'staged_paths':unrelated_staged[:75]}
-        changed = {e['path'] for e in entries}
+            sources = sorted(origins.intersection(unrelated_staged))
+            return {'status':'blocked',
+                    'reason':('Select the previous path of each renamed file as well' if set(sources)==set(unrelated_staged)
+                              else 'Unrelated staged files detected; refusing to include them in the commit'),
+                    'staged_paths':unrelated_staged[:75], **({'renamed_from':sources} if sources else {})}
+        changed = {e['path'] for e in entries} | {e['previous_path'] for e in entries if 'previous_path' in e}
         # Deletions, modifications and untracked files must be explicit.
         unexpected = [p for p in selected if p not in changed]
         if unexpected:
@@ -213,32 +255,50 @@ def commit(root: Path, project: dict | None = None, *, repository: str,
         selected_specs = [':(literal)' + name for name in selected]
         # Avoid git hooks executing arbitrary scripts behind a benign commit tool.
         args = ['-c', 'core.hooksPath=/dev/null']
-        add = _git(repo, *args, 'add', '-A', '--', *selected_specs)
-        if add.returncode != 0:
-            return {'status':'blocked','reason':'Git add failed', 'error':_text(add.stderr,600)}
-        stage = _git(repo, 'diff', '--cached', '--name-only', '-z')
-        staged = sorted(os.fsdecode(x) for x in stage.stdout.split(b'\0') if x)
-        if stage.returncode or not staged or set(staged) != set(selected):
-            # Do not commit anything not explicitly selected.
-            return {'status':'blocked','reason':'Staging was not exactly the selected file set; nothing committed',
-                    'staged_files':staged, 'manual_review_required':True}
-        check = _git(repo, 'diff', '--cached', '--check')
-        if check.returncode:
-            return {'status':'blocked','reason':'Staged patch failed whitespace/conflict check; nothing committed',
-                    'evidence':_text(check.stdout+check.stderr,900)}
-        before = _git(repo, 'rev-parse', '--verify', 'HEAD')
-        done = _git(repo, *args, 'commit', '-m', message.strip(), timeout=60)
-        if done.returncode:
-            return {'status':'blocked','reason':'Git commit failed; staged paths may remain',
-                    'evidence':_text(done.stdout+done.stderr,1300)}
+        location = _git(repo, 'rev-parse', '--git-path', 'index')
+        if location.returncode:
+            return {'status':'blocked','reason':'Cannot locate the Git index'}
+        real_index = repo/os.fsdecode(location.stdout).rstrip('\n')
+        # Build the commit in a copy of the index. Until it succeeds, the
+        # developer's own staging area stays exactly as they left it.
+        with tempfile.TemporaryDirectory(prefix='gaston-commit-') as scratch:
+            trial = Path(scratch)/'index'
+            if real_index.is_file():
+                shutil.copy2(real_index, trial)
+            # A deletion staged earlier is in neither place, and git add rejects it.
+            tracked = set(_names(_git(repo, 'ls-files', '-z', '--', *selected_specs, index=trial)))
+            present = [':(literal)' + name for name in selected
+                       if name in tracked or os.path.lexists(repo/name)]
+            add = _git(repo, *args, 'add', '-A', '--', *present, index=trial) if present else None
+            if add is not None and add.returncode != 0:
+                return {'status':'blocked','reason':'Git add failed; nothing staged or committed', 'error':_text(add.stderr,600)}
+            stage = _git(repo, *staged_names, index=trial)
+            staged = _names(stage)
+            if stage.returncode or set(staged) != set(selected):
+                return {'status':'blocked','reason':'The selected files do not match the resulting changes; nothing staged or committed',
+                        'staged_files':staged, 'manual_review_required':True}
+            conflicts, whitespace = _patch_problems(repo, trial)
+            if conflicts:
+                return {'status':'blocked','reason':'Unresolved merge conflict markers; nothing staged or committed',
+                        'evidence':conflicts[:75]}
+            before = _git(repo, 'rev-parse', '--verify', 'HEAD')
+            done = _git(repo, *args, 'commit', '-m', message.strip(), timeout=60, index=trial)
+            if done.returncode:
+                return {'status':'blocked','reason':'Git commit failed; nothing staged or committed',
+                        'evidence':_text(done.stdout+done.stderr,1300)}
+        # Only the committed paths move in the real index, to what was committed.
+        settled = _git(repo, 'reset', '-q', '--', *selected_specs)
         after = _git(repo, 'rev-parse', '--verify', 'HEAD')
-        committed = _git(repo, 'diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD')
-        actual = sorted(os.fsdecode(x) for x in committed.stdout.split(b'\0') if x)
-        return {'status':'pass' if after.returncode == 0 and actual == staged else 'blocked',
+        actual = _names(_git(repo, 'diff-tree', '--root', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', 'HEAD'))
+        matches = after.returncode == 0 and actual == staged
+        return {'status':'pass' if matches else 'blocked',
+                **({} if matches else {'reason':'The commit was created but could not be confirmed; inspect HEAD before retrying'}),
                 'repository':repo.relative_to(root.resolve()).as_posix(),
                 'previous_head':_text(before.stdout,60).strip() if before.returncode == 0 else None,
                 'commit':_text(after.stdout,60).strip() if after.returncode == 0 else None,
                 'committed_files':actual,
+                **({'whitespace_remarks':whitespace[:20]} if whitespace else {}),
+                **({'index_note':'Committed, but the staging area could not be refreshed: '+_text(settled.stderr,300)} if settled.returncode else {}),
                 'note':'Local commit only; never pushed. Commit hooks disabled for bounded execution. Developer authorization is enforced by policy/host permission, not inferred from this argument.'}
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         return {'status':'blocked','reason':str(exc)[:650]}
