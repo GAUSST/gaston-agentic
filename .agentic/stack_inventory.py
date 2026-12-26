@@ -28,6 +28,78 @@ SKIP = {'.git','.gaston','.agentic','.agents','.claude','.serena','.venv','venv'
         'Pods','coverage','.cache','.m2','.tox','.pytest_cache','examples','example','tests','test'}
 
 
+# What package managers name the folders they unpack downloads into.
+HOSTED_PACKAGE = re.compile(r'.+-\d+\.\d+\.\d+[-+.\w]*')
+GIT_PACKAGE = re.compile(r'.+-[0-9a-f]{40}')
+CACHE_TAG = b'Signature: 8a477f597d28d172789f06886806bc55'
+
+
+def _has_child(folder, pattern, entry=''):
+    try:
+        return any(pattern.fullmatch(child.name) and (child/entry).exists() for child in folder.iterdir())
+    except OSError:
+        return False
+
+
+def is_dependency_copy(here, dirs, files):
+    """Whether this folder is a downloaded SDK or package cache, not project source.
+
+    Decided by the layout those tools create, never by where a project keeps
+    them. Git-ignored is deliberately not a sign: an outer repository often
+    ignores the real application repositories below it.
+    """
+    here=Path(here)
+    if 'pyvenv.cfg' in files or here.name=='site-packages':
+        return True
+    if 'CACHEDIR.TAG' in files:
+        try:
+            with (here/'CACHEDIR.TAG').open('rb') as tag:
+                return tag.read(len(CACHE_TAG))==CACHE_TAG
+        except OSError:
+            return False
+    if 'bin' in dirs and 'packages' in dirs:  # Flutter SDK
+        return ((here/'packages/flutter/pubspec.yaml').is_file() and
+                (here/'packages/flutter_tools/pubspec.yaml').is_file() and
+                any((here/'bin'/name).is_file() for name in ('flutter','flutter.bat')))
+    if 'platform-tools' in dirs and ('platforms' in dirs or 'build-tools' in dirs):  # Android SDK
+        return (here/'platform-tools/source.properties').is_file()
+    if here.name=='hosted':  # Pub cache: hosted/<server>/<package>-<version>
+        return any(_has_child(here/server,HOSTED_PACKAGE,'pubspec.yaml') for server in dirs)
+    if here.name=='git':  # Pub cache: git/<package>-<commit>
+        return _has_child(here,GIT_PACKAGE,'.git')
+    if here.name=='caches':  # Gradle user home
+        return any(re.fullmatch(r'modules-\d+',name) for name in dirs)
+    if here.name=='dists':
+        return here.parent.name=='wrapper'
+    return here.name=='mod' and (here/'cache/download').is_dir()  # Go modules
+
+
+def is_dependency_folder(here):
+    """The same decision for a folder that no scan is visiting."""
+    try:
+        children=list(Path(here).iterdir())
+    except OSError:
+        return False
+    return is_dependency_copy(here,{c.name for c in children if c.is_dir()},{c.name for c in children if c.is_file()})
+
+
+def in_dependency_copy(root, relative, seen=None):
+    """Whether a workspace-relative folder is, or is inside, such a copy.
+
+    Callers that ask about many folders pass one dict as seen, so that shared
+    parents are read once.
+    """
+    seen={} if seen is None else seen
+    here=Path(root).resolve()
+    for part in Path(relative).parts:
+        here=here/part
+        if here not in seen:
+            seen[here]=is_dependency_folder(here)
+        if seen[here]:
+            return True
+    return False
+
+
 def read_text(path):
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 200_000:
@@ -78,17 +150,16 @@ def is_web(deps,scripts):
 def discover(root, *, max_depth=7, max_dirs=10000):
     root=Path(root).resolve()
     records=[]
-    covered_web=[]
-    native_roots=[]
-    flutter_roots=[]
-    ignored_native=lambda here, owner: here.is_relative_to(owner/'android') or here.is_relative_to(owner/'ios')
+    # Sets keep the cost of a folder independent of how many were found before it.
+    covered_web=set()
+    generated_native=set()
     for index,(current,dirs,files) in enumerate(os.walk(root,topdown=True,followlinks=False)):
         if index>=max_dirs:
             break
         here=Path(current)
         depth=len(here.relative_to(root).parts)
         dirs[:]=sorted(d for d in dirs if d not in SKIP and not (here/d).is_symlink()) if depth<max_depth else []
-        if any(ignored_native(here,p) for p in native_roots+flutter_roots):
+        if here in generated_native or here!=root and is_dependency_copy(here,dirs,files):
             dirs[:]=[]
             continue
         names={name for name in files if not (here/name).is_symlink()}
@@ -97,7 +168,7 @@ def discover(root, *, max_depth=7, max_dirs=10000):
             deps,scripts=package(here/'package.json')
             if is_native(deps):
                 labels.add('Expo' if 'expo' in deps else 'React Native')
-                native_roots.append(here)
+                generated_native.update((here/'android',here/'ios'))
             if deps & NODE_SERVERS:
                 labels.add('Node.js backend')
             elif not is_native(deps) and not is_web(deps,scripts):
@@ -106,7 +177,7 @@ def discover(root, *, max_depth=7, max_dirs=10000):
                 labels.add('Web frontend / full stack')
         if 'pubspec.yaml' in names and re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$|^flutter\s*:',read_text(here/'pubspec.yaml')):
             labels.add('Flutter')
-            flutter_roots.append(here)
+            generated_native.update((here/'android',here/'ios'))
         if names & {'pom.xml','build.gradle','build.gradle.kts'}:
             labels.add('Java / JVM')
         if names & {'manage.py','pyproject.toml','requirements.txt','Pipfile','setup.py','setup.cfg'}:
@@ -123,11 +194,11 @@ def discover(root, *, max_depth=7, max_dirs=10000):
             composer=read_text(here/'composer.json')
             labels.add('Laravel' if 'artisan' in names or '"laravel/framework"' in composer
                         else 'Symfony' if '"symfony/framework-bundle"' in composer else 'PHP')
-        if 'index.html' in names and not any(here.is_relative_to(path) for path in covered_web):
+        if 'index.html' in names and here not in covered_web and covered_web.isdisjoint(here.parents):
             if not labels:
                 labels.add('Static website')
         if labels & {'Web frontend / full stack','Static website'}:
-            covered_web.append(here)
+            covered_web.add(here)
         if labels:
             records.append({'path':here.relative_to(root).as_posix(),'technologies':sorted(labels)})
     return records

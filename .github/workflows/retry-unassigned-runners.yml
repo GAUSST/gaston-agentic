@@ -1,0 +1,36 @@
+name: Retry validation jobs that got no machine
+on:
+  workflow_run:
+    workflows: ["Gaston native CLI validation"]
+    types: [completed]
+
+permissions:
+  contents: read
+concurrency:
+  group: retry-unassigned-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    # Runs trusted code from the default branch and never code from the tested commit.
+    if: >-
+      github.repository == 'GAUSST/gaston-agentic' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Retry only when no machine was ever assigned
+        run: python3 .github/scripts/retry_unassigned_runners.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
