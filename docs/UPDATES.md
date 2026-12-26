@@ -2,7 +2,7 @@
 
 ## Next release
 
-Corrections from a complete review of the toolkit. No command, model or permission default changes.
+Corrections from a complete review of the toolkit. No command, Lead or Builder model, or permission default changes.
 
 - Acceptance: count tests that Gradle ran; report a failing test as failed even when its message mentions a denied or missing resource; stop requiring a Java API test for frontend routes; accept changes to documents under folders such as `.github`; find Playwright and Vite in npm, pnpm and Yarn workspaces; run build wrappers that lost their executable mode; stop reading "10 tests passed" as zero.
 - Evidence: large new files, nested repositories and links no longer make the workspace fingerprint unavailable. Untracked test and server caches are ignored, and a moved file reports both paths. Source named after secrets, or stored in a folder named build, dist or target, can be edited and is reviewed. Evidence recorded before the update may need to be produced again.
@@ -12,6 +12,7 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Fewer model calls: a Codex Lead (0.148.0 or later) stays in one call while the Builder works, instead of being asked again about every 10 seconds, and a new Codex Lead conversation no longer needs a setup call. `wait_for_builder` lists the files to review and `review_work_slice` accepts the source review through `code_review`, with the same required evidence; `task_code_review` and `record_code_review` still work.
 - Less repeated context: routine plan results shorten a long request (final acceptance and `work_plan_status(detailed=true)` keep it whole), the Builder receives its role guidance once, and the wait result omits fields that were not measured (recorded zeros stay).
 - Claude Lead sessions use the 1-hour prompt cache, because a Builder often works longer than the 5-minute default. This matters mainly with API billing, where storing costs 2 times the input price instead of 1.25. To keep the short cache, set `FORCE_PROMPT_CACHING_5M=1` before starting `dev`. Builder sessions are unchanged.
+- The Claude Lead no longer uses Claude Code's Advisor, which Anthropic turns off on January 5, 2027 for most accounts. The choice is gone from `dev models` and `dev init`. If your project had one, `dev` says so once and keeps your Lead model and reasoning. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` no longer stops the Lead from opening. See [the guide](GUIDE.md) to choose a stronger Lead or keep the Advisor for now.
 - Installed Java versions are looked up once per run instead of before every Java check.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
 - On Ubuntu 24.04, which refuses the private space offline checks need, `dev init` explains the setting and its tradeoff and offers to change it. The default answer is no, noninteractive runs never change the system, and a change that does not help is undone. A blocked check names the setting and the fix.

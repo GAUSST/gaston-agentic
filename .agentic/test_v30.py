@@ -59,7 +59,7 @@ class ModelPickerTests(unittest.TestCase):
             with patch('builtins.input',side_effect=['missing','']):
                 self.assertIsNone(sw.choose_stack_root('Java',[],None,root,interactive=True))
 
-    def test_models_menu_retries_role_model_effort_and_advisor(self):
+    def test_models_menu_retries_role_model_and_effort(self):
         with tempfile.TemporaryDirectory() as td:
             path=Path(td)/'config.json'
             cfg={'preferences':{'builder':'codex','reviewer':'claude'},'models':{'codex_builder':'gpt-6.2-astra','claude_reviewer':'claude-sonnet-5-5'},'reasoning':{'codex_builder':'low','claude_reviewer':'medium'}}
@@ -68,9 +68,9 @@ class ModelPickerTests(unittest.TestCase):
                 with patch('builtins.input',side_effect=['9','1','gpt-6.2-astra','gpt-6-astra','low','xhigh']), patch.object(mm.shutil,'which',return_value=None):
                     eng.models_command()
                 saved=json.loads(path.read_text()); self.assertEqual(saved['models']['codex_builder'],'gpt-6-astra'); self.assertEqual(saved['reasoning']['codex_builder'],'xhigh')
-                with patch('builtins.input',side_effect=['2','nope','','9','medium','bad','off']):
+                with patch('builtins.input',side_effect=['2','nope','','9','high']):
                     eng.models_command()
-                self.assertEqual(json.loads(path.read_text())['advisor']['claude_reviewer'],'off')
+                self.assertEqual(json.loads(path.read_text())['reasoning']['claude_reviewer'],'high')
 
     def test_interrupt_before_effort_does_not_save_model_menu_partial_change(self):
         with tempfile.TemporaryDirectory() as td:

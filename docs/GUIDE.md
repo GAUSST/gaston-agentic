@@ -67,8 +67,15 @@ provider allowance. Failed checks are not saved as successful. Claude
 model/effort availability depends on your installed CLI and account. Gaston
 does not silently downgrade a selected model or effort.
 
-When Claude is Lead, the native Advisor configuration can be reviewed and
-changed in the same menu. Provider account access, supported models and billing
+Gaston no longer uses Claude Code's Advisor, which Anthropic turns off on
+January 5, 2027 for most accounts. For harder work, choose a stronger Lead model
+in `dev models`. You can also ask your Lead for a second opinion on one
+decision, for example "ask a subagent on Opus to challenge this design". Its
+tokens are extra usage. To keep the Advisor while Anthropic still allows it, set
+`CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1`, restart `dev`, and choose a model with
+`/advisor` in the Lead conversation.
+
+Provider account access, supported models and billing
 remain the developer's responsibility. Gaston does not opt into extra charges.
 
 The wizard reuses registered role sessions; it does not require you to copy

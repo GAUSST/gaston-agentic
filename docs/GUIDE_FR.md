@@ -70,7 +70,7 @@ Répéter jusqu’à satisfaction des critères ou décision du développeur. Un
 | Commande | Utilisation |
 | --- | --- |
 | `dev sessions` | Consulter les sessions, fournisseurs et activités récentes. |
-| `dev models` | Modifier les modèles, le raisonnement et l’Advisor du Lead. |
+| `dev models` | Modifier les modèles et le raisonnement. |
 | `dev init` | Reprendre ou modifier la configuration du projet. |
 | `dev uninstall` | Retirer Gaston du projet après confirmation ; conserver ou effacer son contexte. Le code applicatif est préservé. |
 

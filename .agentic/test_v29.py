@@ -20,10 +20,7 @@ class ModelIDs(unittest.TestCase):
         model_menu.normalize_models(config)
         self.assertEqual(config['models'],{'claude_builder':'claude-haiku-5-5',
                          'claude_reviewer':'claude-sonnet-5-5','codex_builder':'gpt-6-astra'})
-        self.assertEqual(config['advisor']['claude_reviewer'],'claude-opus-5-5')
-        for choice in ('claude-fable-5','claude-fable-5-2','off'):
-            config['advisor']['claude_reviewer']=choice
-            self.assertEqual(model_menu.normalize_models(config)['advisor']['claude_reviewer'],choice)
+        self.assertEqual(config['advisor'],{'claude_reviewer':'fable'},'kept until the developer has been told')
 
     def test_exact_ids_only_in_menu(self):
         self.assertTrue(all(m==label and m.startswith('claude-')
@@ -47,18 +44,18 @@ class ModelIDs(unittest.TestCase):
                 eng.models_command()
             self.assertEqual(json.loads(path.read_text())['models']['codex_builder'],'gpt-6-astra')
 
-    def test_direct_claude_and_advisor_ids_persist(self):
+    def test_direct_claude_id_persists_without_an_advisor_question(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'config.json'
             path.write_text(json.dumps({'preferences':{'builder':'codex','reviewer':'claude'},
                 'models':{'codex_builder':'gpt-6-luna','claude_reviewer':'sonnet'},
                 'reasoning':{'codex_builder':'low','claude_reviewer':'medium'}}))
             with patch.object(eng,'CFG_FILE',path),patch.object(eng.sys.stdin,'isatty',return_value=True),\
-                 patch('builtins.input',side_effect=['2','claude-opus-5-5','','claude-opus-5-5']):
+                 patch('builtins.input',side_effect=['2','claude-opus-5-5','']):
                 eng.models_command()
             cfg=json.loads(path.read_text())
             self.assertEqual(cfg['models']['claude_reviewer'],'claude-opus-5-5')
-            self.assertEqual(cfg['advisor']['claude_reviewer'],'claude-opus-5-5')
+            self.assertNotIn('advisor',cfg)
 
     def test_codex_id_absent_from_catalog_reprompts_without_saving_invalid_model(self):
         with tempfile.TemporaryDirectory() as tmp:
