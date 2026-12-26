@@ -45,6 +45,8 @@ There is no special prompt format. For example:
 
 - "Add password reset to the dashboard and the API, then test the whole journey."
 - "Build a responsive website for my business with a contact form."
+- "Build a mobile expense tracker that keeps its data offline."
+- "How many users can this API handle, and what server does it need?"
 - "Review this application for usability problems and technical debt. Fix what you
   find and verify it."
 
@@ -58,18 +60,27 @@ The Lead then follows the same cycle for each piece of work:
 
 ## What you get
 
-- **One conversation.** The Lead delegates, follows up and corrects for you.
-- **Independent review.** The Builder's code is judged by a separate agent, which
-  looks for deep architectural reasoning, not just passing tests.
-- **Real evidence.** Backend, API, browser and mobile checks where supported, plus
-  load tests on request.
+- **Less supervision.** One conversation. The Lead delegates, follows up and sends
+  defects back for you.
+- **Code you can maintain.** The Builder's code is judged by a separate agent, which
+  looks for deep architectural reasoning and readable code, not just passing tests.
+- **Products that look designed.** Built-in UI/UX guidance, and reviews of the real
+  screens for layout, accessibility and interactions.
+- **Real evidence.** Backend, API, browser and mobile checks where supported.
+- **Capacity answers.** On request, measured load tests that look for bottlenecks and
+  help size a server.
+- **Less repeated work.** Targeted code search, short handoffs and reuse of test
+  results that are still valid.
 - **Continuity.** Requirements, decisions and task history survive restarts and
   long projects.
 - **Your choices.** Use Claude, Codex or both, and pick the model for each role.
+  Gaston never changes your selection.
 
-Gaston is project-agnostic: new or existing products, one repository or several,
-any language. Automated checks go deeper for some stacks than others. See
-[what works with your stack](docs/GUIDE.md#technology-compatibility).
+Gaston is project-agnostic. Start from an empty directory, an existing application or
+several repositories: websites, mobile apps, APIs, libraries and command-line tools.
+Specialized checks cover common web, Flutter, React Native, Java, Node.js, Python and
+PHP projects, with PostgreSQL or MySQL, to different depths. Other stacks use your
+project's own tools. See [what works with your stack](docs/GUIDE.md#technology-compatibility).
 
 ## Commands
 
