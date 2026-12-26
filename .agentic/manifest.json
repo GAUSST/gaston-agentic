@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.8.0",
+  "release": "v2.9.0",
   "files": {
     ".agentic/test_workspace_evidence.py": "a21bf5b0cd2620b7a196b2e948aaaa001f63cb7bf622fcc10428e3fee9f6a64e",
     ".agentic/test_web_workspaces.py": "767aa435a15789c1c8a0cfae08bfed888ee854d6d639e5bd942ab340e28b028f",
@@ -109,11 +109,11 @@
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "16320fbb02c365ee022b46b0265ecb6d6f951070aa547d30de03eb3eae9b35cd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "gaston_cli.py": "b8dabcbe87baee54b2e0bf55b6b8286c2af4e44ce47a78074f29d9bf35de79e2",
-    "pyproject.toml": "c2f5d25ac3e7b27112f06eb97e935b26f7245add53d2ac10df47d2303e07df0e",
+    "pyproject.toml": "e8930546846dae63ccda98028ddb6261e9666f4b403c18b4849e7efe915e5945",
     ".agentic/updater.py": "722ce20ec6ef119115f9bfab77c6283a7fee7714b2997ca719625dc8c5576de5",
     ".agentic/test_updater.py": "dcf2029bee2a4fd4e979799393b89921327a2ff16e78a2cc86a0d585fe50256c",
     ".github/workflows/release.yml": "cc9a535a957fc37cad1cdcd9778448a56981110aaf3d0f4a3709e9454c6b8ee9",
-    "docs/UPDATES.md": "6d86280cd6d70e50757bb626c7b5940a846c8573367095481e6506d0215fca81",
+    "docs/UPDATES.md": "37ecb3d1d6dfc64797f16cc93a1557945f1b6198cebece8e230ac30a5aedd89b",
     ".agentic/test_engineering_quality_contract.py": "943336bdfee7430f7ebe8abb2045de7dcae634c11d9857641dded016129d83ae",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -190,5 +190,5 @@
     ".agentic/setup_flow.py": "95402c7dcb63c08ee4809a3aa22cf26778e921a4fbcafa0a910a3142395a25ec",
     ".agentic/test_setup_flow.py": "926d74b65f7e08c9122487d6c5a28c339e143c78c34ef5c15040b58d438b1696"
   },
-  "build": "2.8.0"
+  "build": "2.9.0"
 }
