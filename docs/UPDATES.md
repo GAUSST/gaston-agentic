@@ -1,6 +1,12 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.9.0
+
+Setting up a project with `dev init` is now one screen, and one Enter accepts the suggested setup. Your commands, models and reasoning levels stay the same.
+
+Projects that already work need nothing after the update. If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280).
+
+### Everything that changed
 
 - `dev init` is one screen instead of about 15 questions. It looks at the project first, suggests a complete setup and lists every download. Enter accepts it, a number changes one line, and nothing is saved before that. Work then runs without questions, with command output in `.gaston/local/setup.log`. A project that is ready starts with one Enter. Projects that already work need nothing after the update.
 - On a machine without Claude Code or Codex, setup asks which one you have an account for, offers its official installer and opens its own sign-in. One is enough. If Docker is missing, stopped or in the wrong mode, setup says which.
