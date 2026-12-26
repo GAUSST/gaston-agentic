@@ -14,7 +14,13 @@ import subprocess
 
 EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh', '.env', '.dart_tool', 'node_modules',
             'build', 'dist', '.gradle', '.idea', 'target', '.venv', 'venv'}
-MAX_UNTRACKED_BYTES = 15 * 1024 * 1024
+# Written by running tests or a development server. Only untracked entries are
+# ignored: the same names stay visible once a project has chosen to commit them.
+UNTRACKED_CACHES = {'__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.hypothesis',
+                    '.nyc_output', '.next', '.nuxt', '.svelte-kit', '.angular', '.turbo',
+                    '.parcel-cache', 'playwright-report', 'test-results'}
+INLINE_UNTRACKED_BYTES = 15 * 1024 * 1024
+_LARGE_DIGESTS: dict[tuple, str] = {}
 
 
 def private_environment_path(relative: str | os.PathLike) -> bool:
@@ -29,6 +35,12 @@ def is_excluded_path(relative: str | os.PathLike) -> bool:
     """Whether a workspace-relative Git path belongs to private/tool or generated state."""
     value = os.fspath(relative).replace('\\', '/')
     return private_environment_path(value) or any(part in EXCLUDED for part in value.split('/') if part not in ('', '.'))
+
+
+def is_untracked_noise(relative: str | os.PathLike) -> bool:
+    """Whether an untracked path is private, generated, or a tool cache."""
+    return is_excluded_path(relative) or bool(
+        UNTRACKED_CACHES.intersection(os.fspath(relative).replace('\\', '/').split('/')))
 
 
 def git_exclusion_pathspecs() -> list[str]:
@@ -261,29 +273,78 @@ def clean(root: Path, project: dict | None = None) -> bool:
         before,after,indices=local
         if snapshot.delta(root,before,after,repos) or any(value!=hashlib.sha256(b'').hexdigest() for value in indices.values()):
             return False
-    excludes = git_exclusion_pathspecs()
+    covered = _covered(root, repos, local)
     for repo in repos:
-        state = _run(['status', '--porcelain', '--untracked-files=normal',
-                      '--', '.', *excludes], cwd=repo)
-        if state is None or state.returncode:
+        # Untracked entries are listed one by one: a collapsed folder name cannot
+        # show that it only contains caches or another reviewed repository.
+        state = _run(['status', '--porcelain', '-z', '--untracked-files=no',
+                      '--', '.', *git_exclusion_pathspecs()], cwd=repo)
+        new = _untracked(repo, covered)
+        if state is None or state.returncode or new is None:
             raise ValueError(f'Cannot inspect Git working tree: {repo}')
-        if state.stdout.strip():
+        if state.stdout or new:
             return False
     return True
 
-def _untracked(repo: Path) -> list[tuple[bytes, Path]] | None:
+def _file_digest(path: Path) -> str:
+    """SHA-256 of a regular file. Unchanged large files are not read again."""
+    info = path.stat()
+    key = (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if key in _LARGE_DIGESTS:
+        return _LARGE_DIGESTS[key]
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    if info.st_size > INLINE_UNTRACKED_BYTES:
+        _LARGE_DIGESTS[key] = digest.hexdigest()
+    return digest.hexdigest()
+
+
+def tree_entries(folder: Path, base: Path):
+    """Every entry below folder except private and generated ones; links are not followed."""
+    for current, dirs, files in os.walk(folder, followlinks=False):
+        here = Path(current)
+        dirs[:] = sorted(d for d in dirs if not is_untracked_noise((here/d).relative_to(base)))
+        for name in sorted([*dirs, *files]):
+            if not is_untracked_noise((here/name).relative_to(base)):
+                yield here/name
+
+
+def entry_digest(path: Path, base: Path) -> str:
+    """Identity of any changed entry, without following a link to its target."""
+    if path.is_symlink():
+        return 'symlink:' + os.readlink(path)
+    if path.is_file():
+        return _file_digest(path)
+    if path.is_dir():
+        digest = hashlib.sha256()
+        for child in tree_entries(path, base):
+            digest.update(os.fsencode(child.relative_to(path)) + b'\0')
+            kind = 'directory' if child.is_dir() and not child.is_symlink() else entry_digest(child, base)
+            digest.update(os.fsencode(kind) + b'\0')
+        return 'directory:' + digest.hexdigest()
+    return 'non-regular'
+
+
+def _covered(root: Path, repos: list[Path], local) -> set[Path]:
+    """Nested repositories that already contribute their own evidence."""
+    return set(repos) | {root/name for name in (local[2] if local else {})}
+
+
+def _untracked(repo: Path, covered=()) -> list[tuple[bytes, Path]] | None:
+    """New entries that Git does not ignore. Paths are never resolved through links."""
     result = _run(['ls-files', '--others', '--exclude-standard', '-z'], cwd=repo)
     if result is None or result.returncode:
         return None
     items = []
     for name in sorted(x for x in result.stdout.split(b'\0') if x):
-        if is_excluded_path(os.fsdecode(name)):
+        if is_untracked_noise(os.fsdecode(name)):
             continue
-        target = (repo / os.fsdecode(name)).resolve()
-        if not target.is_relative_to(repo.resolve()) or not target.is_file():
-            return None
-        if target.stat().st_size > MAX_UNTRACKED_BYTES:
-            return None
+        target = repo / os.fsdecode(name)
+        # Git lists a nested repository as one directory instead of its files.
+        if not target.is_symlink() and target.is_dir() and target.resolve() in covered:
+            continue
         items.append((name, target))
     return items
 
@@ -312,7 +373,7 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
                     review_excludes.append(':(exclude,literal)'+name)
         diff = _run(['diff', '--no-ext-diff', '--binary', 'HEAD',
                      '--', '.', *excludes, *review_excludes], cwd=repo)
-        changes = _untracked(repo)
+        changes = _untracked(repo, _covered(root, repos, local))
         if head is None or diff is None or head.returncode or diff.returncode or changes is None:
             return None
         digest.update(head.stdout)
@@ -323,13 +384,31 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
                 continue
             if relative in review_documents and review_only_document(relative) and not (repo/os.fsdecode(name)).is_symlink():continue
             digest.update(b'\0untracked\0' + name)
-            digest.update(path.read_bytes())
+            try:
+                if path.is_file() and not path.is_symlink() and path.stat().st_size <= INLINE_UNTRACKED_BYTES:
+                    digest.update(path.read_bytes())
+                else:
+                    digest.update(b'\0entry\0' + os.fsencode(entry_digest(path, root)))
+            except OSError:
+                return None
     return digest.hexdigest()
+
+def _changed_entries(root: Path, repo: Path, excludes: list[str], covered) -> list[Path]:
+    """Both sides of every change: a moved file also reports the path it left."""
+    changed = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
+    others = _untracked(repo, covered)
+    if changed is None or others is None or changed.returncode:
+        raise ValueError(f'Cannot inspect Git changes in {repo}')
+    paths = {repo / os.fsdecode(name) for name in changed.stdout.split(b'\0') if name}
+    paths.update(path for _, path in others)
+    return sorted(path for path in paths if not is_excluded_path(path.relative_to(root)))
+
 
 def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
     """Snapshot application edits only, excluding Gaston and generated private state."""
     root = Path(root).resolve()
     repos,local=_tracking(root,project)
+    covered = _covered(root, repos, local)
     baseline: dict[str, str] = {}
     if local:
         import workspace_snapshot as snapshot
@@ -337,28 +416,9 @@ def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
         baseline.update(snapshot.delta(root,before,after,repos))
     excludes = git_exclusion_pathspecs()
     for repo in repos:
-        changed = _run(['diff', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
-        others = _run(['ls-files', '--others', '--exclude-standard', '-z'], cwd=repo)
-        if changed is None or others is None or changed.returncode or others.returncode:
-            raise ValueError(f'Cannot inspect Git changes in {repo}')
-        for raw in set(x for output in (changed.stdout, others.stdout) for x in output.split(b'\0') if x):
-            relative=os.fsdecode(raw).replace('\\','/')
-            if is_excluded_path(relative):
-                continue
-            path = repo / os.fsdecode(raw)
+        for path in _changed_entries(root, repo, excludes, covered):
             # Never follow symlinks when reading pre-existing user content.
-            if path.is_symlink():
-                value = 'symlink:' + os.readlink(path)
-            elif not path.exists():
-                value = 'deleted'
-            elif path.is_file():
-                h = hashlib.sha256()
-                with path.open('rb') as handle:
-                    for chunk in iter(lambda: handle.read(1024 * 1024), b''):
-                        h.update(chunk)
-                value = h.hexdigest()
-            else:
-                value = 'non-regular'
+            value = entry_digest(path, root) if os.path.lexists(path) else 'deleted'
             baseline[path.relative_to(root).as_posix()] = value
     return dict(sorted(baseline.items()))
 
@@ -428,18 +488,7 @@ def changed_existing_files(root: Path, baseline: dict[str, str]) -> list[str]:
         if is_excluded_path(relative):
             continue
         path = root / relative
-        if path.is_symlink():
-            after = 'symlink:' + os.readlink(path)
-        elif not path.exists():
-            after = 'deleted'
-        elif path.is_file():
-            h = hashlib.sha256()
-            with path.open('rb') as handle:
-                for chunk in iter(lambda: handle.read(1024 * 1024), b''):
-                    h.update(chunk)
-            after = h.hexdigest()
-        else:
-            after = 'non-regular'
+        after = entry_digest(path, root) if os.path.lexists(path) else 'deleted'
         if before != after:
             changed.append(relative)
     return changed
@@ -456,7 +505,7 @@ def safe_test_only_baseline(root: Path, project: dict | None = None) -> dict | N
         return None
     manifest = {}
     for repo in repos:
-        tracked = _run(['diff', '--name-only', '-z', 'HEAD', '--', '.', *git_exclusion_pathspecs()], cwd=repo)
+        tracked = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *git_exclusion_pathspecs()], cwd=repo)
         if tracked is None or tracked.returncode or tracked.stdout:
             return None
         files = _untracked(repo)
@@ -467,8 +516,8 @@ def safe_test_only_baseline(root: Path, project: dict | None = None) -> dict | N
             # Production code, unexpected test resources, and ambiguous files
             # always require explicit human review.
             parts = Path(relative).parts
-            if (len(parts) < 5 or parts[:3] != ('src', 'test', 'java')
-                    or path.suffix != '.java' or (repo / os.fsdecode(raw_name)).is_symlink()
+            if (path.is_symlink() or not path.is_file() or len(parts) < 5 or parts[:3] != ('src', 'test', 'java')
+                    or path.suffix != '.java'
                     or path.stat().st_size > 128 * 1024):
                 return None
             manifest[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -503,7 +552,7 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
         diff = _run(['diff', '--no-ext-diff', '--binary', 'HEAD', '--', '.', *excludes], cwd=repo)
         status = _run(['status', '--porcelain', '--untracked-files=normal',
                        '--', '.', *excludes], cwd=repo)
-        files = _untracked(repo)
+        files = _untracked(repo, _covered(root, repos, local))
         if diff is None or status is None or diff.returncode or status.returncode or files is None:
             raise ValueError(f'Cannot collect changes in {repo}')
         patches.append(f'### REPOSITORY: {label}\n' + diff.stdout.decode('utf-8', 'replace'))
@@ -511,7 +560,10 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
         # A standard git diff HEAD excludes new untracked files. Include text
         # sources in the bounded review artifact to avoid silently missing them.
         for name, path in files:
-            if path.stat().st_size > 128 * 1024:
+            if path.is_symlink():
+                patches.append(f'--- /dev/null\n+++ {label}/{os.fsdecode(name)}\n+symbolic link to {os.readlink(path)}\n')
+                continue
+            if not path.is_file() or path.stat().st_size > 128 * 1024:
                 continue
             raw = path.read_bytes()
             if b'\0' in raw or path.suffix.lower() in {'.env', '.pem', '.key', '.p12', '.pfx'}:
@@ -526,6 +578,7 @@ def changed_paths(root: Path, project: dict | None = None) -> list[str]:
     """List application source changes only, excluding private/runtime state."""
     root = Path(root).resolve()
     repos,local=_tracking(root,project)
+    covered = _covered(root, repos, local)
     changes = set()
     if local:
         import workspace_snapshot as snapshot
@@ -533,15 +586,6 @@ def changed_paths(root: Path, project: dict | None = None) -> list[str]:
         changes.update(snapshot.delta(root,before,after,repos))
     excludes=git_exclusion_pathspecs()
     for repo in repos:
-        diff = _run(['diff', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
-        others = _run(['ls-files', '--others', '--exclude-standard', '-z'], cwd=repo)
-        if diff is None or others is None or diff.returncode or others.returncode:
-            raise ValueError(f'Cannot list source changes: {repo}')
-        for value in (diff.stdout, others.stdout):
-            for raw in value.split(b'\0'):
-                if raw:
-                    rel = (repo / os.fsdecode(raw)).resolve()
-                    if rel.is_relative_to(root) and not is_excluded_path(rel.relative_to(root).as_posix()):
-                        changes.add(rel.relative_to(root).as_posix())
+        changes.update(path.relative_to(root).as_posix() for path in _changed_entries(root, repo, excludes, covered))
     return sorted(changes)
 

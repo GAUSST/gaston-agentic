@@ -7,6 +7,7 @@ from __future__ import annotations
 from project_layout import project_root, project_state, project_state_name, runtime_script, runtime_manifest, central_mode
 from pathlib import Path
 import json
+import os
 import time
 import secrets
 import hashlib
@@ -50,6 +51,7 @@ def declared_review_documents(folder):
 def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) -> str | None:
     """Bind evidence to actual task source/deletions, not just a running task ID."""
     if folder.parent.name!='runs' or folder.parent.parent.name!=project_state_name():return None
+    import workspace_git
     root=folder.parent.parent.parent.resolve()
     try:build=json.loads((folder/'build.json').read_text(encoding='utf8'))
     except (OSError,ValueError):return None
@@ -82,11 +84,18 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
             sha.update(data)
             if input_hashes is not None:part.update(data)
         path=root/name
-        if Path(name).is_absolute() or '..' in Path(name).parts or not path.resolve().is_relative_to(root):return None
-        if path.is_symlink():return None
+        if Path(name).is_absolute() or '..' in Path(name).parts or not path.parent.resolve().is_relative_to(root):return None
         if review_only and name in prose and not path.is_dir():continue
         add(name.encode('utf8'));add(b'\0')
-        if not path.exists():add(b'<deleted>')
+        if path.is_symlink():
+            # The link is the changed source. Its target is bound too when it is
+            # another workspace file; content outside is never read.
+            try:
+                add(b'<symlink>'+os.fsencode(os.readlink(path)))
+                target=path.resolve()
+                if target.is_relative_to(root) and target.is_file():add(b'\0'+target.read_bytes())
+            except (OSError,RuntimeError):return None
+        elif not path.exists():add(b'<deleted>')
         elif path.is_file():
             try:
                 with path.open('rb') as f:
@@ -98,10 +107,10 @@ def revision_fingerprint(folder: Path, *, review_only=False, input_hashes=None) 
             # invalidates evidence just as editing an existing file does.
             add(b'<directory>\0')
             try:
-                for child in sorted(path.rglob('*')):
-                    if child.is_symlink() or not child.resolve().is_relative_to(root):return None
+                for child in workspace_git.tree_entries(path,root):
                     child_name=child.relative_to(root).as_posix()
                     add(child_name.encode('utf8'));add(b'\0')
+                    if child.is_symlink() or not child.resolve().is_relative_to(root):return None
                     if child.is_dir():add(b'<directory>')
                     elif child.is_file():
                         with child.open('rb') as f:
