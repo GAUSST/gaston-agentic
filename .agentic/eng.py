@@ -1094,7 +1094,7 @@ def claude_structured(prompt: str, schema: dict, path: Path, model: str, *, role
             session_args = ['--session-id', session_id]
         # The Lead can execute independent, allowlisted verification via its
         # private MCP; native tools use Claude permissions and the Lead role contract.
-        cmd = ['claude', '-p', *session_args, *(['--model', claude_model_id(model)] if model else []), '--max-turns', '16',
+        cmd = ['claude', '-p', *session_args, *(['--model', claude_model_id(model)] if model else []),
                *claude_effort_args('claude','reviewer'), *claude_advisor_args('reviewer'),
                '--mcp-config', str(lead_verification_mcp_config()),
                *claude_prompt_refresh_args(),
@@ -1231,7 +1231,7 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                    *(['--model', claude_model_id(model)] if model else []),
                    *claude_builder_permission_args(planning=role=='plan'), *claude_builder_mcp_args(),
                    *claude_prompt_refresh_args(),
-                   '--append-system-prompt', builder_runtime_brief(), '--max-turns', '24',
+                   '--append-system-prompt', builder_runtime_brief(),
                    '--json-schema', json.dumps(schema, separators=(',', ':')),
                    '--output-format', 'json']
             cmd += claude_effort_args('claude','builder')
