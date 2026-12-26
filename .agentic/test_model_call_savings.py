@@ -52,6 +52,79 @@ class CodexWaitTests(unittest.TestCase):
                 self.assertEqual(codex_launch.builder_wait_args('/project'), [])
 
 
+APP_SERVER = '''
+import json, pathlib, sys
+mode, home = sys.argv[1], pathlib.Path(sys.argv[2])
+log = open(home / 'requests.jsonl', 'w')
+for line in sys.stdin:
+    request = json.loads(line)
+    log.write(line); log.flush()
+    if 'id' not in request:
+        continue
+    print(json.dumps({'method': 'thread/status/changed', 'params': {}}), flush=True)
+    if mode == 'refuse' and request['method'] == 'thread/inject_items':
+        print(json.dumps({'id': request['id'], 'error': {'message': 'unknown method'}}), flush=True)
+        continue
+    if mode == 'hang' and request['method'] == 'thread/start':
+        continue
+    if mode == 'exit':
+        sys.exit(3)
+    result = {'thread': {'id': 'SESSION'}} if request['method'] == 'thread/start' else {}
+    if request['method'] == 'thread/inject_items' and mode != 'unsaved':
+        folder = home / 'sessions/2026/12/26'; folder.mkdir(parents=True)
+        (folder / 'rollout-2026-12-26T00-00-00-SESSION.jsonl').write_text(line)
+    print(json.dumps({'id': request['id'], 'result': result}), flush=True)
+'''.replace('SESSION', SESSION)
+
+
+class CodexSessionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        (self.home / 'server.py').write_text(APP_SERVER, encoding='utf8')
+
+    def create(self, mode, *, supported=True, shim=False):
+        command = [sys.executable, str(self.home / 'server.py'), mode, str(self.home)]
+        with patch.object(codex_launch, 'supported', return_value=supported), \
+                patch.dict(os.environ, {'CODEX_HOME': str(self.home)}), \
+                patch.object(codex_launch, 'SESSION_TIMEOUT_SECONDS', 3), \
+                patch('platform_compat.prepare_subprocess', return_value=(command, None, shim)) as prepare:
+            created = codex_launch.create_session('LEAD ROLE BRIEF é', cwd=self.home, model='gpt-x')
+        if prepare.called:
+            self.assertEqual(prepare.call_args.args[0], ['codex', 'app-server'])
+        return created
+
+    def test_role_instructions_are_saved_without_starting_a_turn(self):
+        self.assertEqual(self.create('normal'), SESSION)
+        requests = [json.loads(line) for line in (self.home / 'requests.jsonl').read_text(encoding='utf8').splitlines()]
+        self.assertEqual([r['method'] for r in requests],
+                         ['initialize', 'initialized', 'thread/start', 'thread/inject_items'])
+        self.assertEqual(requests[2]['params'], {'cwd': str(self.home), 'model': 'gpt-x'})
+        item = requests[3]['params']['items'][0]
+        self.assertEqual((item['role'], item['content'][0]['text']), ('developer', 'LEAD ROLE BRIEF é'))
+
+    def test_any_doubt_returns_to_the_ordinary_first_turn(self):
+        for mode in ('refuse', 'exit', 'hang', 'unsaved'):
+            with self.subTest(mode=mode):
+                self.assertIsNone(self.create(mode))
+        self.assertIsNone(self.create('normal', supported=False))
+        self.assertIsNone(self.create('normal', shim=True))
+
+    def test_enrollment_binds_the_saved_session_once(self):
+        entries = {}
+        store = SimpleNamespace(
+            locked=lambda *a: contextlib.nullcontext(), get=lambda provider, role: entries.get((provider, role)),
+            bind=lambda provider, sid, role: entries.__setitem__((provider, role), {'id': sid}))
+        with patch.object(eng, 'SESSIONS', store), patch.object(eng, 'lead_runtime_brief', return_value='BRIEF'), \
+                patch.object(codex_launch, 'create_session', return_value=SESSION) as create:
+            self.assertTrue(eng.create_codex_lead_session('gpt-x'))
+            self.assertTrue(eng.create_codex_lead_session('gpt-x'))
+        create.assert_called_once()
+        self.assertIn('BRIEF', create.call_args.args[0])
+        self.assertEqual(entries, {('codex', 'reviewer'): {'id': SESSION}})
+
+
 class ClaudeLeadCacheTests(unittest.TestCase):
     def environment(self, role, **variables):
         with patch.dict(os.environ, variables, clear=True):
