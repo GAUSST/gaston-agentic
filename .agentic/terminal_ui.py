@@ -8,6 +8,8 @@ import os
 import shutil
 import sys
 import textwrap
+import threading
+import time
 from contextlib import contextmanager
 
 CODES = {'blue': '94', 'green': '32', 'amber': '33', 'red': '31',
@@ -27,6 +29,27 @@ def paint(text, tone: str, *, stream=None) -> str:
     if tone not in CODES or not supports_color(stream):
         return value
     return f'\x1b[{CODES[tone]}m{value}\x1b[0m'
+
+
+@contextmanager
+def slow_step(label: str, *, first=3.0, every=15.0, prefix='Still'):
+    """Say what is running when a startup step is slow; print nothing when it is quick."""
+    done = threading.Event()
+    started = time.monotonic()
+
+    def report():
+        delay = first
+        while not done.wait(delay):
+            print(f'  {prefix} {label} ({time.monotonic() - started:.0f}s)...', flush=True)
+            delay = every
+
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        yield
+    finally:
+        done.set()
+        reporter.join()
 
 
 def step(number: int, label: str) -> None:
