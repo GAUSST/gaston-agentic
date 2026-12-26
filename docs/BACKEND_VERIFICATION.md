@@ -2,7 +2,7 @@
 
 This is a **plan and engineering contract**, not proof that any particular app has passed. Gaston Agentic's shipped toolkit does **not** include your Java project, database, APIs, test fixtures, credentials or running services. The Lead/Builder must inspect the real project and implement only justified checks.
 
-For a technology-independent overview and framework-specific managed/native boundaries, see [Technology compatibility](../README.md#what-can-i-build). Java-specific managed commands below do not apply automatically to non-Java applications.
+For a technology-independent overview and framework-specific managed/native boundaries, see [Technology compatibility](GUIDE.md#technology-compatibility). Java-specific managed commands below do not apply automatically to non-Java applications.
 
 ## What can run today
 

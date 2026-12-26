@@ -14,7 +14,7 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Claude Lead sessions use the 1-hour prompt cache, because a Builder often works longer than the 5-minute default. This matters mainly with API billing, where storing costs 2 times the input price instead of 1.25. To keep the short cache, set `FORCE_PROMPT_CACHING_5M=1` before starting `dev`. Builder sessions are unchanged.
 - Installed Java versions are looked up once per run instead of before every Java check.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
-- Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](../README.md#verification-by-operating-system).
+- Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 
 ## v2.7.0
 
