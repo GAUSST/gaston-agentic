@@ -78,7 +78,8 @@ def _env(root,jdk,*,allow_docker=True):
     env.update(MAVEN_USER_HOME=str(cache/'maven-user'),CI='true',SPRING_PROFILES_ACTIVE='gaston-e2e',GASTON_E2E='true')
     if jdk:
         env['JAVA_HOME']=jdk['home'];env['PATH']=str(Path(jdk['home'])/'bin')+os.pathsep+env.get('PATH','')
-    return env,cache
+    from network_isolation import worker_environment
+    return worker_environment(env),cache
 
 def _launch(cmd,*,cwd,env,log):
     from platform_compat import WINDOWS,prepare_subprocess,popen_kwargs,_WindowsVerificationJob
@@ -222,9 +223,11 @@ def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeo
                    approval_quote=approval_quote)
     if allow_network and allow_docker:
         return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
-    if allow_network:
-        return _run(root, relative_path, browser_check=browser_check, **options)
     import network_isolation
+    if allow_network:
+        result = _run(root, relative_path, browser_check=browser_check, **options)
+        # Without a recorded approval, _run refuses before starting anything.
+        return network_isolation.not_isolated(result) if result.get('network_allowed') else result
     if browser_check is not None:
         return network_isolation.blocked('Managed browser callback requires a shared isolated browser lifecycle')
     return network_isolation.run_worker('api', root, relative_path, options=options,

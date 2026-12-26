@@ -127,7 +127,10 @@ class CodexSessionTests(unittest.TestCase):
 
 class ClaudeLeadCacheTests(unittest.TestCase):
     def environment(self, role, **variables):
-        with patch.dict(os.environ, variables, clear=True):
+        # The lookup also reads the developer's Claude settings. Point it at an empty
+        # folder: Windows can't name a home folder once the environment is cleared.
+        with tempfile.TemporaryDirectory() as settings, \
+                patch.dict(os.environ, {**variables, 'CLAUDE_CONFIG_DIR': settings}, clear=True):
             return eng.claude_role_env(role)
 
     def test_only_the_waiting_lead_uses_the_longer_cache(self):

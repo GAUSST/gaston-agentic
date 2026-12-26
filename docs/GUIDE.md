@@ -134,14 +134,29 @@ See the [native project acceptance contracts](BACKEND_VERIFICATION.md#native-pro
 
 ## Verification by operating system
 
-Task-linked backend, API and browser checks run in a private network and process
-space that only Linux provides today.
+Task-linked backend, API and browser checks run isolated: no outside network, no
+access to services already running on your machine, and no process left behind.
+Each system needs its own way to do this. Where it is missing or its test fails,
+the check is reported as blocked. It never runs unprotected without your approval.
 
 | System | Conversations, planning, delegation | Task-linked backend, API and browser checks |
 |---|---|---|
 | Linux | Available | Available. Ubuntu 24.04 needs [one setting](#allow-the-checks-on-ubuntu-2404) first. |
 | Windows with WSL 2 | Available inside WSL | As on Linux |
-| macOS, native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
+| macOS | Available | Available, with the differences below. Checks that use Docker need Linux. |
+| Native Windows | Available | Not isolated. Each check waits for your approval, then runs directly on your computer |
+
+macOS has no private network space, so a check shares local ports with the rest of
+your Mac. Services already running are out of reach. A service that another
+program starts during a check is not: Gaston stops the check when it sees it
+connect to one, but can miss a very short connection. Visible browser runs need Linux.
+See [isolation on macOS](BACKEND_VERIFICATION.md#isolation-on-macos) for the details.
+
+On native Windows, the Lead asks before it runs one of these checks. An approved
+check can reach the Internet and any service running on your computer, such as a
+local database, so use test accounts and test data only. Its result can complete a
+task and is always marked as not isolated. Without your approval it stays blocked.
+Native unit and integration suites that must run isolated stay blocked; use WSL 2 for those.
 
 `dev init` tests this on your machine and shows the result as
 "Offline managed verification". It never changes a system security setting unless

@@ -87,10 +87,42 @@ Maven and Gradle dependency resolution for \`run_backend_tests\`, task-linked ba
 
 An online dependency-resolution run requires `allow_network=true`, `explicit_developer_approval=true` and the genuine verbatim developer `approval_quote`. Use `request_network_approval` to register intended online checks and present its generated scope question verbatim. The developer may explicitly approve in ordinary language; the Lead interprets intent and never treats refusal, ambiguity or unrelated requests as consent. Necessary retries within those exact scopes and current reply are covered. New scopes or a new user turn need renewed consent. Legacy exact single-check consent is supported. `network_allowed` records permission; `network_usage` and `network_attempted` describe observed dependency-manager activity, not proof of all process network activity.
 
-Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Gaston preserves only the private broker sockets required by the scoped Docker relay. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Docker clients can reach only the scoped internal gateway, through either its explicit TCP endpoint or a private `/var/run/docker.sock` proxy inside the worker namespace; the host Docker socket and host network are never exposed. This is not a filesystem sandbox. Other operating systems fail closed when native isolation is required. `dev init` probes the current machine and reports the outcome as "Offline managed verification"; on Ubuntu 24.04 and similar systems the kernel may refuse unprivileged user namespaces even though the tools are installed. When `kernel.apparmor_restrict_unprivileged_userns` is the cause, `dev init` explains it and offers to turn it off for the whole machine; the default answer is no, a noninteractive run never changes it, and a blocked check names the setting. See [Allow the checks on Ubuntu 24.04](GUIDE.md#allow-the-checks-on-ubuntu-2404). Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
+Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Gaston preserves only the private broker sockets required by the scoped Docker relay. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Docker clients can reach only the scoped internal gateway, through either its explicit TCP endpoint or a private `/var/run/docker.sock` proxy inside the worker namespace; the host Docker socket and host network are never exposed. This is not a filesystem sandbox. macOS uses a different mechanism, described in [Isolation on macOS](#isolation-on-macos). Other operating systems fail closed when native isolation is required. `dev init` probes the current machine and reports the outcome as "Offline managed verification"; on Ubuntu 24.04 and similar systems the kernel may refuse unprivileged user namespaces even though the tools are installed. When `kernel.apparmor_restrict_unprivileged_userns` is the cause, `dev init` explains it and offers to turn it off for the whole machine; the default answer is no, a noninteractive run never changes it, and a blocked check names the setting. See [Allow the checks on Ubuntu 24.04](GUIDE.md#allow-the-checks-on-ubuntu-2404). Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
 
 
 Browser and backend verification tools expose `timeout_seconds` (default 600 seconds; browser 1–3600, backend 1–1200). The timeout is part of the tool contract and should be set explicitly for known long-running suites; it does not change the network or Docker permissions for the run.
+
+### Approved checks on native Windows
+
+Native Windows has no isolated worker. `request_network_approval` accepts `task_backend`, `task_api` and `task_web` (goal `browser`) checks; after a genuine approval, pass it to `run_task_acceptance_check` with `allow_network=true`. The check then runs directly on the computer. It can reach the Internet and every local service, so it needs test accounts and test data. Gaston still stops every process it started and confirms that the application port is closed.
+
+The evidence records `isolation=none`, `network_enforced=false` and the approval. It can complete a task but is never reused as isolated evidence. Browser checks refuse this approval on Linux and macOS, where the isolated worker exists. Standalone browser checks and native unit and integration contracts have no approved path and stay blocked on Windows.
+
+### Isolation on macOS
+
+macOS offers no private network namespace to an ordinary program. Gaston runs the whole worker under the system Seatbelt sandbox (`sandbox-exec`), which every descendant inherits and none can leave. No administrator rights are needed and no system setting changes.
+
+| Guarantee | Linux | macOS |
+|---|---|---|
+| Outside connections, datagrams and name lookups | Blocked | Blocked |
+| Local services already running, TCP and Unix sockets | Not visible | Denied by port and path |
+| Local TCP service another program starts during the check | Not visible | Not blocked. The check stops with `LOCAL_SERVICE_REACHED` when Gaston sees it connect to one, but a very short connection can be missed |
+| macOS printing service (port 631), which starts on demand | Not visible | Always denied |
+| Starting programs through the system (launchd, Launch Services, Apple events) | Separate process space | Denied |
+| Process cleanup | Private process space | Every process carrying the sandbox is found and stopped, or the check is blocked |
+| Connections from outside to a server the check opens | Impossible | Possible while the check runs, as for any local development server |
+| Filesystem | Not restricted | Not restricted |
+
+Before project code runs, the worker tests this boundary from inside: a service that was already running, an outside address and a signal to another program must all be refused, and its own loopback and Unix sockets must work. `network_enforced=true` is recorded only after that test, a clean watch and a confirmed cleanup.
+
+A port that another program opens during a check does not stop it. The result lists such ports in `local_ports_opened_by_others`. While one is open, Gaston looks at the connections of the Mac up to twenty times a second. It lists the port in `local_ports_with_unidentified_connections` when something connected and the program behind it can no longer be named. A connection that is reset between two looks leaves no trace.
+
+Known differences for project tests on macOS:
+
+- Local UDP is denied, because UDP ports of other programs change too often to exclude reliably.
+- Java runs with `java.net.preferIPv4Stack=true` through `JAVA_TOOL_OPTIONS`. Java otherwise uses an address form that the sandbox does not recognize as local. A Java test that needs `::1` fails.
+- Scoped Docker checks need Linux, because Docker on a Mac runs in a virtual machine without the internal bridge they rely on. The [native PostgreSQL fixture](#disposable-postgresql-inside-offline-verification) works with a Homebrew `postgresql@<major>` or Postgres.app server.
+- Visible browser runs need Linux. Chromium is the browser verified in this sandbox.
 
 ## Evidence standard
 
@@ -181,14 +213,14 @@ Docker permission, immutable image IDs and cleanup separately. Docker-backed
 results are not reused across tasks. Relevant local retries require no separate consent.
 
 Do not combine this mode with `gaston-postgres.json` or online approval.
-Windows/macOS still fail closed when native isolation is unavailable.
+Windows/macOS still fail closed when native isolation is unavailable. On native Windows, a task-linked backend, API or browser check can run without isolation after the developer approves it, see below.
 Ordinary unit tests and compile-only gates require no Docker grant.
 
 ## Disposable PostgreSQL inside offline verification
 
-For Linux backend, managed API and managed browser checks, a reviewed backend-root
+For Linux and macOS backend, managed API and managed browser checks, a reviewed backend-root
 `gaston-postgres.json` can opt into a fresh native PostgreSQL server on the
-worker's private loopback:
+worker's isolated loopback:
 
 ```json
 {"major": 16}
@@ -196,7 +228,7 @@ worker's private loopback:
 
 The specified major's PostgreSQL server tools (`postgres`, `initdb`, `psql`)
 must already be installed in a supported system directory (e.g.
-`/usr/lib/postgresql/16/bin`). Use an ordinary non-root developer account.
+`/usr/lib/postgresql/16/bin`, or Homebrew `postgresql@16` on macOS). Use an ordinary non-root developer account.
 Gaston does not install packages, pull images, touch host databases or grant
 access to Docker. Each check creates its own temporary cluster and database,
 uses a random test password, shuts down the owned process and removes its data.

@@ -98,7 +98,7 @@ Conservez vos décisions et votre architecture dans les documents du projet. Dem
 
 Backend : Maven/Gradle et tests du projet. Base : PostgreSQL ou MySQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet.
 
-Les vérifications backend, API et navigateur liées aux tâches exigent l’isolation réseau de Linux (WSL 2 compris). Sur macOS et Windows natif, elles sont signalées comme bloquées et une tâche qui les exige ne peut pas y être finalisée. Ubuntu 24.04 demande d’abord [un réglage administrateur](GUIDE.md#allow-the-checks-on-ubuntu-2404). `dev init` teste votre machine, affiche le résultat et propose ce réglage si nécessaire ; rien ne change sans votre accord.
+Les vérifications backend, API et navigateur liées aux tâches s’exécutent isolées, sous Linux (WSL 2 compris) et macOS. Sous macOS, celles qui utilisent Docker exigent Linux, et un service lancé par un autre programme pendant la vérification n’est pas bloqué : Gaston arrête la vérification s’il la voit s’y connecter, mais une connexion très brève peut lui échapper. Sur Windows natif, elles ne sont pas isolées : le Lead demande votre accord avant de les lancer directement sur votre ordinateur. Elles peuvent alors joindre Internet et vos services locaux, par exemple une base de données ; utilisez uniquement des données de test. Le résultat porte toujours la mention « non isolé ». Sans votre accord, elles restent bloquées. Ubuntu 24.04 demande d’abord [un réglage administrateur](GUIDE.md#allow-the-checks-on-ubuntu-2404). `dev init` teste votre machine, affiche le résultat et propose ce réglage si nécessaire ; rien ne change sans votre accord.
 
 ## Principes d’ingénierie
 

@@ -22,6 +22,8 @@ def _environment(*, allow_docker=False, isolated_display_name=None):
                'PLAYWRIGHT_BROWSERS_PATH'}
     env = {k:v for k,v in os.environ.items() if k in allowed}
     env.update(CI='true', GSETTINGS_BACKEND='memory', GASTON_E2E='true')
+    from network_isolation import worker_environment
+    worker_environment(env)
     if isolated_display_name is not None:env['DISPLAY']=isolated_display_name
     if allow_docker:
         # Never inherit the host's Docker endpoint. Only the scoped in-namespace
@@ -209,8 +211,11 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
             'reason':'No isolated startup contract: configure Playwright webServer or gaston-web-e2e.json with backend_project. Do not restart Lead or export variables to repair this.'}
 
 
-def execute_with_diagnostics(argv, *, cwd, env, timeout, local):
-    """Retain failure traces privately without changing app or test source."""
+def execute_with_diagnostics(argv, *, cwd, env, timeout, local, run=None):
+    """Retain failure traces privately without changing app or test source.
+
+    `run` replaces the owned runner for a check that is not in an isolated worker.
+    """
     import tempfile
     from platform_compat import protect_private_path
     local=Path(local)
@@ -227,7 +232,8 @@ def execute_with_diagnostics(argv, *, cwd, env, timeout, local):
         artifact_dir=None
     command=[*argv,'--trace','retain-on-failure','--output',str(artifact_dir)] if artifact_dir else argv
     started=__import__('time').monotonic()
-    result=execute_owned(command,cwd=cwd,env=env,timeout=timeout,log_dir=local/'verification-logs')
+    if run is not None:result=run(command,cwd=cwd,env=env,timeout=timeout)
+    else:result=execute_owned(command,cwd=cwd,env=env,timeout=timeout,log_dir=local/'verification-logs')
     info={'elapsed_ms':round((__import__('time').monotonic()-started)*1000),
           'trace_mode':'retain-on-failure' if artifact_dir else 'unavailable',
           'exit_code':result.get('exit_code')}

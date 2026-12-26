@@ -1,4 +1,6 @@
-"""Linux direct-IP isolation for managed verification.
+"""Direct-IP isolation for managed verification.
+
+Linux uses private namespaces, described below. macOS uses macos_isolation.
 
 Worker-local AF_UNIX IPC is permitted for JVM attach and local tooling. A
 private PID namespace has a matching /proc view. A private mount namespace hides
@@ -25,13 +27,41 @@ from contextvars import ContextVar
 # Set by the managed MCP request, never by application test code.
 VERIFICATION_CANCEL = ContextVar('isolated_verification_cancel', default=None)
 
+UNSUPPORTED_SYSTEM = 'Native network isolation is not implemented on this OS'
+NOT_ISOLATED_NOTICE = ('This check ran directly on this computer, not isolated. It could reach the Internet '
+                       'and every service running here.')
+
+
 class IsolationUnavailable(RuntimeError):
     pass
+
+
+def isolation_implemented():
+    """Whether Gaston has an isolated worker for this system, usable here or not."""
+    return sys.platform in ('linux', 'darwin')
+
+
+def not_isolated(result):
+    """Label a check the developer approved to run directly on this computer."""
+    return {**result, 'network_allowed': True, 'network_enforced': False,
+            'network_policy': 'approved_online', 'isolation': 'none',
+            'isolation_notice': NOT_ISOLATED_NOTICE}
+
+
+def worker_environment(env):
+    """Add what a tool needs to work inside the isolated worker.
+
+    Runners pass on a short list of variables, so they add these explicitly.
+    """
+    options = os.environ.get('GASTON_WORKER_JAVA_OPTIONS')
+    if options:
+        env['JAVA_TOOL_OPTIONS'] = ' '.join(filter(None, (env.get('JAVA_TOOL_OPTIONS'), options)))
+    return env
 
 def isolated_command(argv, *, preserve_uid=False):
     """Return an argv that creates a private network and PID namespace."""
     if sys.platform != 'linux':
-        raise IsolationUnavailable('Native network isolation is not implemented on this OS')
+        raise IsolationUnavailable('Private namespaces are only available on Linux')
     unshare = shutil.which('unshare', path=os.defpath + ':/usr/sbin:/sbin')
     ip = shutil.which('ip', path=os.defpath + ':/usr/sbin:/sbin')
     setpriv = shutil.which('setpriv', path=os.defpath + ':/usr/sbin:/sbin')
@@ -54,6 +84,11 @@ def unavailable_reason():
     Some Linux distributions install unshare but refuse unprivileged user
     namespaces, so having the tools is not evidence that isolation works.
     """
+    if sys.platform == 'darwin':
+        import macos_isolation
+        return macos_isolation.unavailable_reason()
+    if sys.platform != 'linux':
+        return UNSUPPORTED_SYSTEM
     try:
         command = isolated_command([sys.executable, '-c', ''])
     except IsolationUnavailable as exc:
@@ -332,8 +367,16 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
         return blocked('Unsupported isolation operation')
     # Do not inspect fixture state or contact Docker on a platform
     # without a verified native isolation backend.
-    if sys.platform != 'linux':
-        return blocked('Native network isolation is not implemented on this OS; no unrestricted retry')
+    if not isolation_implemented():
+        return {**blocked(UNSUPPORTED_SYSTEM + '; no unrestricted retry'),
+                'instruction': 'A task-linked backend, API or browser check can run here without isolation '
+                               'only after the developer agrees: use request_network_approval for this exact check.'}
+    if allow_docker and sys.platform != 'linux':
+        # The scoped relay connects a private network namespace to an internal
+        # bridge. Docker on other systems runs in a virtual machine without either.
+        return {**blocked('Scoped Docker checks need Linux; run them on Linux or in WSL 2, '
+                          'or use the native PostgreSQL fixture; no unrestricted retry'),
+                'reason_code': 'DOCKER_FIXTURE_UNAVAILABLE', 'docker_allowed': True}
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import offline_postgres
     try:
@@ -470,7 +513,62 @@ def _execute_isolated(argv, *, cwd, env, timeout, pass_fds=()):
                                            err.read().decode('utf-8','replace'))
 
 
+def _worker_record(stdout):
+    record = json.loads(stdout)
+    if not isinstance(record, dict) or record.get('status') not in ('pass', 'fail', 'blocked'):
+        raise ValueError('Invalid isolated worker response')
+    return record
+
+
+def _run_macos_worker(operation, root, relative_path, options, timeout, database, directory):
+    import macos_isolation
+    root = Path(root).resolve()
+    if operation == 'web_browser' and options.get('visible') is True:
+        return {**blocked('Visible isolated Chromium currently requires Linux'),
+                'reason_code': 'VISIBLE_DISPLAY_UNAVAILABLE'}
+    launched = False
+    try:
+        with macos_isolation.session(root) as current:
+            payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
+                                  'database': database, 'database_directory': directory,
+                                  'macos_boundary': current.boundary})
+            launched = True
+            result = current.execute(
+                [sys.executable, '-I', str(Path(__file__).resolve()), '--worker', operation, payload],
+                cwd=root, env=current.environment(os.environ),
+                timeout=timeout + (120 if database else 0), cancel=VERIFICATION_CANCEL.get())
+    except macos_isolation.LocalServiceReached as exc:
+        return {**blocked(str(exc) + '; no unrestricted retry', unknown=True),
+                'reason_code': 'LOCAL_SERVICE_REACHED'}
+    except macos_isolation.SeatbeltUnavailable as exc:
+        return blocked(str(exc) + '; no unrestricted retry', unknown=launched)
+    except subprocess.TimeoutExpired:
+        return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
+    except InterruptedError:
+        return {**blocked('Isolated verification cancelled; no unrestricted retry', unknown=True),
+                'reason_code': 'VERIFICATION_CANCELLED'}
+    except OSError as exc:
+        return blocked('Could not start isolated verification: ' + type(exc).__name__)
+    if result.returncode != 0:
+        detail = (result.stderr.strip().splitlines() or ['no detail'])[-1][:300]
+        return blocked('The isolated macOS worker failed: ' + detail + '; no unrestricted retry', unknown=True)
+    try:
+        record = _worker_record(result.stdout)
+    except (ValueError, TypeError):
+        return blocked('Could not verify isolated worker response', unknown=True)
+    return {**record, 'network_allowed': False, 'network_policy': 'offline',
+            'network_enforced': True, 'docker_allowed': False,
+            'local_ports_opened_by_others': current.foreign_ports,
+            'local_ports_with_unidentified_connections': current.unattributed_ports,
+            'network_scope': 'macOS Seatbelt sandbox inherited by every process; loopback TCP only; local services '
+                             'that were already running denied; a service another program starts during the check '
+                             'is not denied: the check is stopped when seen connecting to it, but a very short '
+                             'connection can be missed; not a private network or a filesystem sandbox'}
+
+
 def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):
+    if sys.platform == 'darwin':
+        return _run_macos_worker(operation, root, relative_path, options, timeout, database, directory)
     root = Path(root).resolve()
     from contextlib import ExitStack
     import isolated_display
@@ -527,9 +625,7 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
         return blocked('Isolation setup or isolated worker failed. Check user namespaces, '
                        'util-linux, iproute2 and libseccomp; no unrestricted retry', unknown=True)
     try:
-        record = json.loads(result.stdout)
-        if not isinstance(record, dict) or record.get('status') not in ('pass', 'fail', 'blocked'):
-            raise ValueError('Invalid isolated worker response')
+        record = _worker_record(result.stdout)
     except (ValueError, TypeError):
         return blocked('Could not verify isolated worker response', unknown=True)
     if viewer_exit is not None:
@@ -545,10 +641,9 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
             'network_scope':scope}
 
 
-def _worker(operation, payload):
+def _prove_linux_boundary(request):
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Worker does not have a private network namespace')
-    request = json.loads(payload)
     host_sockets = request.get('host_socket_paths', [])
     if not isinstance(host_sockets, list) or any(not isinstance(p, str) for p in host_sockets):
         raise IsolationUnavailable('Invalid host-socket isolation manifest')
@@ -564,7 +659,16 @@ def _worker(operation, payload):
                 client.connect(path)
                 peer, _ = server.accept()
                 peer.close()
+
+
+def _worker(operation, payload):
+    request = json.loads(payload)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if sys.platform == 'darwin':
+        import macos_isolation
+        macos_isolation.prove_boundary(request['macos_boundary'])
+    else:
+        _prove_linux_boundary(request)
     root = Path(request['root'])
     project = request['project']
     options = request['options']
