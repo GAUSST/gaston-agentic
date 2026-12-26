@@ -149,7 +149,7 @@ administrator can turn the restriction off:
 
 ```bash
 echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-gaston-userns.conf
-sudo sysctl --system
+sudo sysctl -p /etc/sysctl.d/60-gaston-userns.conf
 ```
 
 This applies to every program on the machine, not only Gaston, and removes one of
