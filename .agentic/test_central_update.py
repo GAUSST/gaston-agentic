@@ -125,20 +125,36 @@ class CentralUpdaterTests(unittest.TestCase):
             rollback("v7.8.0")
             self.assertEqual(active(),"v7.8.0")
 
-    def test_init_notice_only_when_published_release_is_newer(self):
-        output = []
+    def test_only_a_newer_published_release_is_reported(self):
         with patch("central_update.current_version", return_value="v1.6.12"), \
-             patch("updater.latest", return_value={"tag":"v1.6.13"}):
-            central_update.suggest_update(output=output.append)
-        self.assertIn("Run dev update", output[0])
-        output.clear()
+             patch("updater.latest", return_value={"tag": "v1.6.13"}):
+            self.assertEqual(central_update.newer_release(), ("v1.6.13", "v1.6.12"))
         with patch("central_update.current_version", return_value="v1.6.13"), \
-             patch("updater.latest", return_value={"tag":"v1.6.13"}):
-            central_update.suggest_update(output=output.append)
-        self.assertEqual(output, [])
+             patch("updater.latest", return_value={"tag": "v1.6.13"}):
+            self.assertIsNone(central_update.newer_release())
         with patch("updater.latest", side_effect=RuntimeError("offline")):
-            central_update.suggest_update(output=output.append)
-        self.assertEqual(output, [])
+            self.assertIsNone(central_update.newer_release())
+
+    def test_a_slow_update_check_never_holds_setup_back(self):
+        import threading
+        answer = threading.Event()
+        done = threading.Event()
+
+        def slow():
+            answer.wait(10)
+            done.set()
+            return ("v9.0.0", "v1.0.0")
+
+        with patch("central_update.newer_release", side_effect=slow):
+            result = central_update.check_in_background()
+            self.assertIsNone(result())
+            answer.set()
+            self.assertTrue(done.wait(10))
+            for _ in range(100):
+                if result():
+                    break
+                threading.Event().wait(.02)
+        self.assertEqual(result(), ("v9.0.0", "v1.0.0"))
 
     def test_global_update_authenticates_through_signed_archive_activation(self):
         import updater

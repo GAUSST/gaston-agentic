@@ -17,35 +17,30 @@ import native_hooks
 import network_isolation
 import readiness
 import serena_tools
+import setup_flow
 import setup_wizard
 import ui_quality
 
 # Everything run_setup may ask about or install outside readiness.STEPS, with the
 # reason a project that was already set up does not need it after an update.
 SETUP_ONLY = {
-    'question: Change saved language or AI configuration?': 'changes saved choices, which an update keeps',
-    'question: Open {agent} login flow now?': 'the provider reports a missing sign-in when dev starts it',
-    'question: Prepare a persistent local MySQL development database (separate from tests)?': 'optional database chosen per project',
-    'question: Prepare a persistent local PostgreSQL development database (separate from tests)?': 'optional database chosen per project',
-    'question: Change saved database environment? Existing data will be preserved.': 'changes a saved choice, which an update keeps',
-    'question: Install optional local axe accessibility diagnostics?': 'ui_quality.reconcile asks the same question when dev starts',
+    'question: Sign in to {agent.capitalize()} now?': 'the provider reports a missing sign-in when dev starts it',
     'ui_quality.reconcile': 'dev update and dev run it too',
     'install_agent': 'dev names a missing provider and stops',
-    'host_setup.install': 'system packages for test categories approved during setup; a blocked check names them',
+    'host_setup.install': 'system packages of chosen test tools; a blocked check names them',
+    'host_setup.offer_docker_start': 'part of the database tests chosen during setup',
+    'host_setup.offer_mac_docker_install': 'part of the database tests chosen during setup',
     'host_setup.offer_pgadmin': 'optional desktop program',
     'host_setup.offer_workbench': 'optional desktop program',
-    'native_stack.prepare': "the project's own dependencies, which a project in use already manages",
-    'maestro_setup': 'part of the mobile test category approved during setup',
-    'playwright_setup': 'part of the web test category approved during setup',
-    'prepare_backend_essentials': 'part of the backend test category approved during setup',
+    'native_stack.install_dependencies': "the project's own dependencies, which a project in use already manages",
+    'self.development_database().provision': 'optional database chosen per project',
+    'self.maestro_setup': 'part of the mobile tests chosen during setup',
+    'self.playwright_setup': 'part of the browser tests chosen during setup',
+    'database_check': 'tests a database engine chosen during setup',
     'install_native_hooks': 'dev update and dev refresh installed hooks',
-    'choose_language': 'saved choice', 'setup_preview': 'introduces dev init itself',
-    'choose_stack_root': 'saved choice', 'select_database_engine': 'saved choice',
-    'pick_role_model': 'saved choice',
+    'choose_language': 'saved choice', 'select_database_engine': 'saved choice',
+    'model_menu.pick_role_model': 'saved choice', 'model_menu.pick_effort': 'saved choice',
     'select_codex_lead_tool_profile': 'saved choice', 'select_codex_lead_approval': 'saved choice',
-    'testing_category_approval': 'approval of a test category', 'continue_without_missing': 'follows such an approval',
-    'postgres_setup_check': 'tests a database engine chosen during setup',
-    'mysql_setup_check': 'tests a database engine chosen during setup',
 }
 
 
@@ -55,17 +50,23 @@ def interactions(function):
         if isinstance(node, ast.JoinedStr):
             return ''.join(p.value if isinstance(p, ast.Constant) else '{' + ast.unparse(p.value) + '}' for p in node.values)
         if isinstance(node, ast.Call) and node.args:
-            return text(node.args[1])  # tr(lang, english, french)
+            return text(node.args[0 if ast.unparse(node.func) == 'self.t' else 1])  # self.t(english, french), tr(lang, ...)
         return ast.literal_eval(node)
 
     found = set()
     for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(function)))):
         if not isinstance(node, ast.Call):
             continue
-        name = ast.unparse(node.func)
+        name = ast.unparse(node.func).removeprefix('tools.')
+        if name == 'install_command':
+            continue  # Only names a command.
+        if name.startswith('self.') and hasattr(function, name[5:]):
+            continue  # Its own code is read too.
+        if name == 'yesno' and isinstance(node.args[0], ast.Name):
+            continue  # Passes on the question of a shared step.
         if name == 'yesno':
             found.add('question: ' + text(node.args[0]))
-        elif (name.split('.')[-1].startswith(('install', 'offer', 'prepare_backend')) or name.endswith('_setup')
+        elif (name.split('.')[-1].startswith(('install', 'offer', 'provision', 'pick_', 'choose_', 'database_check')) or name.endswith('_setup')
               or {'ask', 'interactive', 'approve', 'approved', 'config'}.intersection(k.arg for k in node.keywords)):
             found.add(name)
     return found
@@ -214,7 +215,7 @@ class UpdatedProjectTests(Project):
 
 class SetupCoverageTests(unittest.TestCase):
     def test_every_setup_interaction_reaches_updated_projects_or_says_why_not(self):
-        found = interactions(setup_wizard.run_setup)
+        found = interactions(setup_flow.Setup)
         shared = {name for name in found if name.startswith('readiness.')}
         unexplained = found - shared - set(SETUP_ONLY) - {'readiness.Context'}
         self.assertEqual(unexplained, set(), 'dev init has a step that dev update does not know about. '
@@ -222,7 +223,7 @@ class SetupCoverageTests(unittest.TestCase):
         self.assertEqual(set(SETUP_ONLY) - found, set(), 'dev init no longer has these steps.')
 
     def test_setup_and_updates_use_the_same_steps(self):
-        source = inspect.getsource(setup_wizard.run_setup)
+        source = inspect.getsource(setup_flow.Setup)
         for step in readiness.STEPS:
             self.assertIn(f'readiness.{step.name}(', source)
 

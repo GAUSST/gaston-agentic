@@ -49,7 +49,11 @@ class SetupRecoveryTests(unittest.TestCase):
                   {'schema': 1, 'workspace': str(self.root), 'state': 'in_progress', 'serena_required': False,
                    'steps': {}, 'approvals': {}, **progress})
 
-    def open(self, *, signed_in=True, tools=None):
+    def database_check(self, _engine, *, run, **_):
+        self.assertFalse(run, 'dev must not start a database during recovery')
+        return False, 'not tested'
+
+    def open(self, *, signed_in=True, serena=True):
         """Plain dev up to its setup gate, with the wizard's real run over stand-in tools."""
         import model_menu
         import native_hooks
@@ -63,7 +67,7 @@ class SetupRecoveryTests(unittest.TestCase):
                     (setup_wizard, 'check_auth', {'return_value': signed_in}),
                     (setup_wizard, 'install_agent', {'side_effect': no_question}),
                     (setup_wizard, 'validate_selected_models', {}),
-                    (setup_wizard, 'backend_test_readiness', {'return_value': tools or {}}),
+                    (setup_wizard, 'backend_test_readiness', {'return_value': {'curl': False}}),
                     (setup_wizard, 'mobile_test_readiness', {'return_value': {}}),
                     (setup_wizard.host_setup, 'install', {'side_effect': no_question}),
                     (setup_wizard.host_setup, 'refresh_tool_path', {}),
@@ -71,8 +75,10 @@ class SetupRecoveryTests(unittest.TestCase):
                     (native_hooks, 'refresh_central_provider_hooks', {}),
                     (native_hooks, 'hook_configuration_issues', {'return_value': []}),
                     (native_hooks, 'codex_trust_status', {'return_value': {'status': 'pending'}}),
-                    (native_stack, 'prepare', {'return_value': []}),
-                    (serena_tools, 'setup_readiness', {'return_value': False})):
+                    (native_stack, 'install_dependencies', {'side_effect': no_question}),
+                    (serena_tools, 'supported', {'return_value': serena}),
+                    (serena_tools, 'setup_readiness', {'side_effect': no_question}),
+                    (setup_wizard, 'database_check', {'side_effect': self.database_check})):
                 stack.enter_context(patch.object(target, name, **options))
             stack.enter_context(patch('builtins.input', side_effect=no_question))
             stack.enter_context(contextlib.redirect_stdout(output))
@@ -92,10 +98,11 @@ class SetupRecoveryTests(unittest.TestCase):
         self.assertTrue(opened, output)
         self.assertIn('The last dev init was interrupted', output)
         self.assertIn('Setup complete. Your saved choices are unchanged.', output)
-        self.assertNotIn('STEP 1/5', output)
+        self.assertNotIn('Gaston setup', output)
+        self.assertNotIn('Not installed yet', output)
         after = json.loads(self.config.read_text(encoding='utf-8'))
         for name in ('models', 'reasoning'):
-            self.assertEqual(after[name], before[name])
+            self.assertEqual({key: value for key, value in after[name].items() if value}, before[name])
         self.assertLessEqual(before['preferences'].items(), after['preferences'].items())
         status = self.read('setup-status.json')
         self.assertTrue(status['ready'])
@@ -105,18 +112,31 @@ class SetupRecoveryTests(unittest.TestCase):
     def test_a_check_that_fails_keeps_dev_closed_and_is_named(self):
         opened, output = self.open(signed_in=False)
         self.assertFalse(opened)
-        self.assertIn('Still open: Run codex login', output)
+        self.assertIn('Sign in with: codex login', output)
         self.assertEqual(self.read('setup-status.json')['state'], 'in_progress')
         # Signing in is enough; the next dev checks again.
         self.assertTrue(self.open()[0])
 
-    def test_an_approved_but_unfinished_installation_is_not_skipped(self):
-        self.interrupt(approvals={'backend:codex:no-java:none': True})
-        opened, output = self.open(tools={'curl': False})
-        self.assertFalse(opened)
-        self.assertIn('Prepare curl for isolated backend verification', output)
+    def test_an_accepted_but_unfinished_installation_is_named(self):
+        """A missing test tool never keeps Gaston closed, and is not silently skipped either."""
+        (self.root/'pom.xml').write_text('<project/>')
+        config = json.loads(self.config.read_text(encoding='utf-8'))
+        config['preferences']['database_engine'] = 'postgresql'
+        self.save(self.config, config)
+        named = 'Not installed yet: PostgreSQL for Docker. Checks that need them stay blocked.'
+        for progress in ({'installing': ['database', 'serena']},
+                         {'approvals': {'backend:codex:.:postgresql': True}}):  # As v2.8.0 saved it.
+            with self.subTest(progress):
+                self.interrupt(**progress)
+                opened, output = self.open()
+                self.assertTrue(opened, output)
+                self.assertIn(named, output)
+                self.assertEqual(self.read('setup-status.json')['unfinished'], ['PostgreSQL for Docker'])
         self.interrupt()
-        self.assertTrue(self.open(tools={'curl': False})[0])
+        self.assertNotIn('Not installed yet', self.open()[1])
+
+    def test_serena_can_be_missing_in_a_project_that_worked(self):
+        self.assertTrue(self.open(serena=False)[0])
 
     def test_unfinished_choices_still_need_dev_init(self):
         def unchanged(message):

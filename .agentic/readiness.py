@@ -87,16 +87,16 @@ def _uses_isolated_checks(context) -> bool:
 def isolated_checks(context) -> str | None:
     """Return why managed checks cannot run isolated here, after offering the known fix."""
     from network_isolation import unavailable_reason
-    from setup_wizard import waiting
+    from terminal_ui import busy
     import linux_userns
-    checking = ('checking the testing tools', 'vérification des outils de test')
-    with waiting(context.lang, *checking):
+    checking = _tr(context, 'Checking the testing tools', 'Vérification des outils de test')
+    with busy(checking):
         reason = unavailable_reason()
     if reason is None or not linux_userns.restricted():
         return reason
     outcome = linux_userns.offer(interactive=context.interactive, ask=context.ask,
                                  probe=unavailable_reason, lang=context.lang)
-    with waiting(context.lang, *checking):
+    with busy(checking):
         reason = unavailable_reason()
     if outcome == 'not_attempted':
         return reason and reason + '. ' + linux_userns.blocked_hint()  # The offer explains it otherwise.
@@ -117,7 +117,7 @@ def _isolated_checks_problem(context):
 
 # Codex hook approval -------------------------------------------------------
 
-def _codex_hooks_need_review(context, progress) -> bool:
+def codex_hooks_need_review(context, progress) -> bool:
     """Prefer the answer of Codex itself; fall back to Gaston's own record."""
     from native_hooks import _managed_hook_command, codex_review_fingerprint, codex_trust_status, hook_script
     import codex_launch
@@ -140,23 +140,25 @@ def codex_hooks(context, progress) -> dict:
     import setup_wizard
     import terminal_ui as ui
     root, lang, tr = context.root, context.lang, setup_wizard.tr
-    if not context.interactive or not _codex_hooks_need_review(context, progress):
+    if not context.interactive or not codex_hooks_need_review(context, progress):
         return codex_trust_status(root)
-    ui.section(tr(lang, 'Codex hook approval', 'Autorisation des hooks Codex'), indent=4)
-    ui.note(tr(lang,
-        'Review the four Gaston project hooks in Codex, including any changes since your previous review. They recognize registered sessions, enforce role permissions, and handle lifecycle events.',
-        'Vérifiez les quatre hooks Gaston dans Codex, notamment les changements depuis votre dernière validation. Ils reconnaissent les sessions, protègent les rôles et gèrent leur cycle de vie.'), indent=6, tone=None)
     script = hook_script(root)
+    print()
+    ui.section(tr(lang, 'Codex needs your approval', 'Codex a besoin de votre accord'))
     ui.note(tr(lang,
-        f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
-        f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
+        'Gaston adds four hooks to Codex. They recognise Gaston’s sessions and stop file edits outside a role’s limits, including private files such as .env. Only you can approve them, inside Codex.',
+        'Gaston ajoute quatre hooks à Codex. Ils reconnaissent les sessions Gaston et arrêtent les modifications hors des limites d’un rôle, y compris les fichiers privés comme .env. Vous seul pouvez les approuver, dans Codex.'), indent=2, tone=None)
+    ui.note(tr(lang,
+        'Approve them only if they belong to this folder and run this file. If Codex stays open afterwards, type /exit.',
+        'Ne les approuvez que s’ils appartiennent à ce dossier et lancent ce fichier. Si Codex reste ouvert ensuite, tapez /exit.'), indent=2)
+    print(f'    {script}')  # Never wrapped, so it can be compared.
     if script.parts[-len(STABLE_HOOK_ENTRY.parts):] == STABLE_HOOK_ENTRY.parts:
         ui.note(tr(lang,
             'You approve once for this project. After that, signed Gaston updates can change what these hooks do without Codex asking you again. Codex asks again only if the hook command itself changes.',
-            'Vous autorisez une seule fois pour ce projet. Ensuite, les mises à jour signées de Gaston peuvent changer ce que font ces hooks sans que Codex vous redemande. Codex ne redemande que si la commande du hook change.'), indent=6)
-    ui.note(tr(lang,
-        'On supported Linux terminals, Gaston requests a normal exit after newly recorded approval. If Codex stays open, exit it normally using /exit. Gaston continues only after Codex exits.',
-        'Sur les terminaux Linux compatibles, Gaston demande une fermeture normale après un nouvel accord enregistré. Si Codex reste ouvert, quittez-le normalement avec /exit. Gaston reprend uniquement à sa fermeture.'), indent=6)
+            'Vous autorisez une seule fois pour ce projet. Ensuite, les mises à jour signées de Gaston peuvent changer ce que font ces hooks sans que Codex vous redemande. Codex ne redemande que si la commande du hook change.'), indent=2)
+    if os.name == 'nt':
+        ui.note(tr(lang, 'Codex may then ask to set up its own sandbox. That is separate: you can choose Quit and do it later.',
+                         'Codex peut ensuite proposer d’installer son propre bac à sable. C’est indépendant : vous pouvez choisir Quit et le faire plus tard.'), indent=2)
     presented = codex_review_fingerprint(root)
     if not context.ask(tr(lang, 'Open Codex to review these hooks?', 'Ouvrir Codex pour vérifier ces hooks ?'),
                        default=True, interactive=True, lang=lang):
@@ -192,7 +194,7 @@ def _codex_hooks_problem(context):
     preferences = context.config.get('preferences', {})
     if ('codex' not in (preferences.get('builder'), preferences.get('reviewer')) or not shutil.which('codex')
             or hook_configuration_issues(context.root)
-            or not _codex_hooks_need_review(context, setup_wizard._load_progress(context.local, context.root))):
+            or not codex_hooks_need_review(context, setup_wizard._load_progress(context.local, context.root))):
         return None
     return _tr(context, 'Codex skips the updated Gaston hooks until you review them. Its edits to private files such as .env are not blocked until then.',
                         'Codex ignore les hooks Gaston mis à jour jusqu’à votre vérification. D’ici là, ses modifications de fichiers privés comme .env ne sont pas bloquées.')

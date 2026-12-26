@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 import acceptance_audit
 import native_stack
 import verification_brief
@@ -75,8 +75,8 @@ class NativeStackTests(unittest.TestCase):
         with patch.object(native_stack.shutil,'which',return_value='/bin/tool'):
             self.assertEqual(native_stack.dependency_plan(self.root/'api',{'Node.js backend'}),[['npm','ci']])
             with patch('native_stack.subprocess.run') as run:
-                native_stack.prepare(self.root,interactive=True,ask=Mock(return_value=False))
-                run.assert_not_called()
+                self.assertEqual(native_stack.missing_commands(self.root),[('api',[['npm','ci']])])
+                run.assert_not_called()  # The plan shows the commands; only accepting it runs them.
         self.put('api/pnpm-lock.yaml','')
         self.assertIsNone(native_stack.package_manager(self.root/'api'))
     def test_native_database_prerequisites_do_not_require_java(self):

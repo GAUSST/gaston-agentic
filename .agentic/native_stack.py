@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 import native_test_runner
 import stack_inventory
@@ -146,42 +145,43 @@ def dependency_plan(folder, labels):
     return commands
 
 
-def prepare(root, *, interactive, ask, lang='en', output=print):
-    """Offer exact commands for missing native dependencies during explicit init."""
-    import host_setup
-    import shlex
-    results=[]
+def missing_commands(root):
+    """Return (project path, exact commands) for dependencies a project declares but lacks."""
+    found=[]
     for row in components(root):
-        path=row['path'];folder=Path(root)/path;labels=set(row['technologies'])
-        before=prerequisites(folder,labels)
-        missing=[]
-        if 'Node.js' in before and not before['Node.js']:missing.extend(['node','npm'])
-        if before.get('PHP') is False:missing.append('php')
-        if before.get('Composer') is False:missing.append('composer')
-        if missing:host_setup.install(missing,interactive=interactive,ask=ask,lang=lang)
-        try:commands=dependency_plan(folder,labels)
+        try:commands=dependency_plan(Path(root)/row['path'],set(row['technologies']))
         except (OSError,ValueError,TypeError):commands=[]
-        if commands and interactive:
-            output('  '+path+': '+', '.join(sorted(labels)))
-            for argv in commands:output('    '+shlex.join(argv))
-            if ask('Install the displayed project dependencies? Project package scripts may execute.' if lang!='fr' else
-                   'Installer les dépendances affichées ? Les scripts du projet peuvent être exécutés.',
-                   default=True,interactive=True,lang=lang):
-                from platform_compat import prepare_subprocess
-                pending=folder/'.venv/.gaston-setup-pending'
-                completed=True
-                python_install=any('-m' in argv and 'pip' in argv for argv in commands)
-                for argv in commands:
-                    try:
-                        if python_install and '-m' in argv and 'pip' in argv:
-                            pending.write_text('Project requirements installation incomplete\n',encoding='utf-8')
-                        argv,env,_=prepare_subprocess(argv,dict(os.environ))
-                        if subprocess.run(argv,cwd=folder,env=env,timeout=900).returncode:
-                            completed=False;break
-                    except (OSError,ValueError,subprocess.TimeoutExpired):
-                        completed=False;break
-                if python_install and completed:pending.unlink(missing_ok=True)
-                if not completed:output('    Dependency preparation did not finish; rerun dev init after resolving the reported error.')
-        results.append({'project':path,'checks':prerequisites(folder,labels),
-                        'test_contract':bool(gates(root,path))})
-    return results
+        if commands:found.append((row['path'],commands))
+    return found
+
+
+def missing_system_tools(root):
+    """Interpreters and package managers a detected project needs from the system."""
+    missing=[]
+    for row in components(root):
+        ready=prerequisites(Path(root)/row['path'],set(row['technologies']))
+        if ready.get('Node.js') is False:missing.extend(['node','npm'])
+        if ready.get('PHP') is False:missing.append('php')
+        if ready.get('Composer') is False:missing.append('composer')
+    return list(dict.fromkeys(missing))
+
+
+def install_dependencies(folder, commands):
+    """Run commands the developer approved. Return None, or why they did not finish."""
+    from platform_compat import prepare_subprocess
+    from terminal_ui import command_output
+    folder=Path(folder)
+    pending=folder/'.venv/.gaston-setup-pending'
+    python_install=any('-m' in argv and 'pip' in argv for argv in commands)
+    for argv in commands:
+        shown=' '.join(argv)
+        try:
+            if python_install and '-m' in argv and 'pip' in argv:
+                pending.write_text('Project requirements installation incomplete\n',encoding='utf-8')
+            argv,env,_=prepare_subprocess(argv,dict(os.environ))
+            if subprocess.run(argv,cwd=folder,env=env,timeout=900,**command_output()).returncode:
+                return shown+' failed'
+        except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+            return shown+': '+str(exc)
+    if python_install:pending.unlink(missing_ok=True)
+    return None

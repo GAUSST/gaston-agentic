@@ -1,5 +1,13 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- `dev init` is one screen instead of about 15 questions. It looks at the project first, suggests a complete setup and lists every download. Enter accepts it, a number changes one line, and nothing is saved before that. Work then runs without questions, with command output in `.gaston/local/setup.log`. A project that is ready starts with one Enter. Projects that already work need nothing after the update.
+- On a machine without Claude Code or Codex, setup asks which one you have an account for, offers its official installer and opens its own sign-in. One is enough. If Docker is missing, stopped or in the wrong mode, setup says which.
+- A test tool that cannot be installed no longer keeps Gaston closed. Setup names the cause, and the checks that need the tool stay blocked, never passed. The development database, pgAdmin, MySQL Workbench and accessibility checks are installed only if you add them.
+- When `dev init` was stopped partway in a project that already worked, plain `dev` opens it and names what was accepted but is not installed yet, instead of staying closed until it is.
+- The first setup screen no longer waits for the check for a newer release, which could leave the terminal empty for 10 seconds or more.
+
 ## v2.8.0
 
 Gaston opens faster, no longer refuses to open beside your other Claude Code and Codex sessions, fixes the 25 bugs found in a full review, and recovers when `dev init` was stopped partway. Most of its test checks now work on macOS and Windows too. Your commands, models and reasoning levels stay the same.

@@ -577,8 +577,7 @@ class SetupUxAndRolesTests(unittest.TestCase):
     def test_language_and_text_defaults_have_consistent_labels(self):
         for selected, expected in [('en','[default: English]'),('fr','[défaut : Français]')]:
             with patch('builtins.input',side_effect=lambda q: self.assertIn(expected,q) or ''):
-                self.assertEqual(setup_wizard.choose_language(
-                    {'preferences':{'setup_language':selected}},interactive=True),selected)
+                self.assertEqual(setup_wizard.choose_language(selected),selected)
         for language, expected in [('en','[optional; Enter to skip]'),
                                    ('fr','[facultatif ; Entrée pour ignorer]')]:
             token=setup_wizard.CURRENT_LANGUAGE.set(language)
@@ -596,7 +595,7 @@ class SetupUxAndRolesTests(unittest.TestCase):
 
     def test_user_facing_messages_never_recommend_removed_commands(self):
         root=Path(__file__).parent.parent
-        paths=[root/'README.md',root/'.agentic/eng.py',root/'.agentic/setup_wizard.py',
+        paths=[root/'README.md',root/'.agentic/eng.py',root/'.agentic/setup_wizard.py',root/'.agentic/setup_flow.py',
                root/'.agentic/playwright_tools.py',root/'.agentic/setup_i18n.py']
         for path in paths:
             body=path.read_text()
@@ -607,24 +606,12 @@ class SetupUxAndRolesTests(unittest.TestCase):
 
     def test_setup_menu_selection_displays_actual_default(self):
         # A choice's fallback is always visible and corresponds to Enter behavior.
-        src=(Path(__file__).parent/'setup_wizard.py').read_text()
-        self.assertIn('Select AI setup (1/2/3) [default:',src)
         picker=(Path(__file__).parent/'model_menu.py').read_text()
         self.assertIn('Choose model (1–{manual} or exact ID)',picker)
         self.assertIn('Choose reasoning (1–{len(levels)} or exact level) [default:',picker)
 
-    def test_setup_never_enumerates_or_launches_emulator(self):
-        with tempfile.TemporaryDirectory() as td, \
-             patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}), \
-             patch.object(setup_wizard,'ok_bin',return_value=False), \
-             patch.object(setup_wizard,'android_avds',side_effect=AssertionError('should not inspect emulators')), \
-             patch('builtins.input',side_effect=AssertionError('setup preview must not prompt')):
-            self.assertTrue(setup_wizard.setup_preview(Path(td),{},'en',interactive=False))
-
     def test_mobile_preparation_never_launches_device(self):
         with patch.object(setup_wizard,'installed_java_major',return_value=17), \
-             patch.object(setup_wizard,'mobile_device_running',side_effect=AssertionError('no device query')), \
-             patch.object(setup_wizard,'android_avds',side_effect=AssertionError('no emulator list')), \
              patch.object(setup_wizard.subprocess,'Popen',side_effect=AssertionError('no emulator start')), \
              patch.object(eng,'detected_maestro',return_value='/tmp/maestro'):
             state=setup_wizard.mobile_test_readiness('maestro',flutter=None,lead_agents=())
@@ -673,169 +660,6 @@ class SetupUxAndRolesTests(unittest.TestCase):
 
 
 class ResumableSetupTests(unittest.TestCase):
-    def test_language_is_reused_without_prompt_and_can_be_explicitly_changed(self):
-        cfg={'preferences':{'setup_language':'fr'}}
-        with patch('builtins.input',side_effect=AssertionError('saved language must not re-prompt')):
-            self.assertEqual(setup_wizard.choose_language(cfg,interactive=True),'fr')
-        with patch('builtins.input',return_value='1') as response:
-            self.assertEqual(setup_wizard.choose_language(cfg,interactive=True,force_prompt=True),'en')
-            self.assertEqual(response.call_count,1)
-
-    def test_go_remains_mandatory_on_repeated_setup(self):
-        with tempfile.TemporaryDirectory() as td, \
-             patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}), \
-             patch.object(setup_wizard,'ok_bin',return_value=False), \
-             patch('builtins.input',side_effect=['not GO','GO']) as response:
-            self.assertFalse(setup_wizard.setup_preview(Path(td),{},'en',interactive=True))
-            self.assertTrue(setup_wizard.setup_preview(Path(td),{},'en',interactive=True))
-            self.assertEqual(response.call_count,2)
-
-    def test_mode_saved_immediately_and_reused_after_interrupt(self):
-        from workspace_git import tracked_roots, baseline_ready
-        with tempfile.TemporaryDirectory() as td:
-            root=Path(td)
-            cfg_file=root/'.agentic/config.json'
-            local=root/'.agentic/local'
-            prefs={}
-            def interrupt_install(*args,**kwargs):
-                raise KeyboardInterrupt('simulate interrupted provider installation')
-            common=[
-                patch.object(setup_wizard,'setup_preview',return_value=True),
-                patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}),
-                patch.object(setup_wizard,'ok_bin',return_value=False),
-                patch.object(setup_wizard,'install_agent',side_effect=interrupt_install),
-                patch('workspace_git.tracked_roots',return_value=([],[])),
-                patch('workspace_git.baseline_ready',return_value=False),
-                patch.object(setup_wizard,'project_test_commands',return_value=[]),
-                patch.object(setup_wizard,'choose_stack_root',return_value=None),
-            ]
-            def run(cfg):
-                return setup_wizard.run_setup(root,cfg,interactive=True,
-                    maestro_setup=lambda **kw:None,playwright_setup=lambda *a,**kw:None,
-                    write_json=eng.write_json,config_file=cfg_file,local=local)
-            with contextlib.ExitStack() as stack:
-                for item in common: stack.enter_context(item)
-                with patch('builtins.input',side_effect=['1','3']):
-                    with self.assertRaises(KeyboardInterrupt): run({'preferences':prefs})
-                saved=json.loads(cfg_file.read_text())
-                self.assertEqual(saved['preferences']['setup_language'],'en')
-                self.assertEqual(saved['preferences']['provider_mode'],'both')
-                self.assertEqual(saved['preferences']['builder'],'codex')
-                self.assertEqual(saved['preferences']['reviewer'],'claude')
-                progress=json.loads((local/'setup-progress.json').read_text())
-                self.assertEqual(progress['steps']['ai_architecture'],'saved')
-                self.assertFalse(json.loads((local/'setup-status.json').read_text())['ready'])
-                with patch.object(setup_wizard,'yesno',return_value=False) as change, \
-                     patch('builtins.input',side_effect=AssertionError('saved choices should not re-prompt')):
-                    with self.assertRaises(KeyboardInterrupt): run(saved)
-                self.assertEqual(change.call_count,1)  # optional reconfiguration, not repeated choices
-                self.assertEqual(saved['preferences']['provider_mode'],'both')
-
-    def test_interrupted_model_selection_resumes_at_missing_reasoning(self):
-        with tempfile.TemporaryDirectory() as td:
-            root=Path(td); config=root/'.agentic/config.json'; local=root/'.agentic/local'
-            current={'preferences':{'setup_language':'en','provider_mode':'claude',
-                                    'builder':'claude','reviewer':'claude'},
-                     'models':{},'reasoning':{},'checks':[]}
-            common=[
-                patch.object(setup_wizard,'setup_preview',return_value=True),
-                patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}),
-                patch.object(setup_wizard,'choose_stack_root',return_value=None),
-                patch.object(setup_wizard,'ok_bin',return_value=True),
-                patch.object(setup_wizard,'check_auth',return_value=True),
-                patch.object(model_menu,'model_choices',return_value=[('claude-sonnet-5-5','claude-sonnet-5-5'),('claude-opus-5-5','claude-opus-5-5')]),
-                patch.object(setup_wizard,'effort_choices',return_value=('low','medium','high')),
-                patch.object(setup_wizard,'validate_selected_models',return_value=None),
-                patch.object(setup_wizard,'project_test_commands',return_value=[]),
-                patch('workspace_git.tracked_roots',return_value=([],[])),
-                patch('workspace_git.baseline_ready',return_value=False),
-                patch.object(setup_wizard,'yesno',return_value=False),
-            ]
-            def run(settings):
-                return setup_wizard.run_setup(root,settings,interactive=True,
-                    maestro_setup=lambda **kwargs:None,
-                    playwright_setup=lambda *args,**kwargs:None,
-                    write_json=eng.write_json,config_file=config,local=local)
-            with contextlib.ExitStack() as stack:
-                for item in common:stack.enter_context(item)
-                # Stop at Builder effort before asking for a Lead model.
-                with patch('builtins.input',side_effect=['claude-sonnet-5-5',KeyboardInterrupt()]):
-                    with self.assertRaises(KeyboardInterrupt):run(current)
-                saved=json.loads(config.read_text())
-                self.assertEqual(saved['models']['claude_builder'],'claude-sonnet-5-5')
-                self.assertFalse(saved['models'].get('claude_reviewer'))
-                self.assertNotIn('claude_builder',saved['reasoning'])
-                # Resume at Builder effort, save it, then interrupt Lead selection.
-                with patch('builtins.input',side_effect=['1',KeyboardInterrupt()]):
-                    with self.assertRaises(KeyboardInterrupt):run(saved)
-                saved=json.loads(config.read_text())
-                self.assertEqual(saved['reasoning']['claude_builder'],'low')
-                self.assertFalse(saved['models'].get('claude_reviewer'))
-                # Only the missing Lead model and its effort are asked.
-                with patch.object(setup_wizard,'testing_category_approval',
-                                  side_effect=KeyboardInterrupt()), \
-                     patch('builtins.input',side_effect=['2','2']) as answers:
-                    with self.assertRaises(KeyboardInterrupt):run(saved)
-                self.assertEqual(answers.call_count,2)
-                saved=json.loads(config.read_text())
-                self.assertEqual(saved['models']['claude_reviewer'],'claude-opus-5-5')
-                self.assertEqual(saved['reasoning']['claude_builder'],'low')
-                self.assertEqual(saved['reasoning']['claude_reviewer'],'medium')
-                self.assertTrue(saved['preferences']['models_configured'])
-                with patch.object(setup_wizard,'testing_category_approval',
-                                  side_effect=KeyboardInterrupt()), \
-                     patch('builtins.input',side_effect=AssertionError('models should not be asked again')):
-                    with self.assertRaises(KeyboardInterrupt):run(saved)
-
-    def test_architecture_change_keeps_existing_role_model_settings(self):
-        with tempfile.TemporaryDirectory() as td:
-            root=Path(td); config=root/'.agentic/config.json'; local=root/'.agentic/local'
-            original={'preferences':{'setup_language':'en','provider_mode':'both',
-                                     'builder':'codex','reviewer':'claude','models_configured':True},
-                      'models':{'codex_builder':'gpt-custom','claude_reviewer':'sonnet'},
-                      'reasoning':{'codex_builder':'low','claude_reviewer':'medium'},
-                      'checks':[]}
-            common=[
-                patch.object(setup_wizard,'setup_preview',return_value=True),
-                patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}),
-                patch.object(setup_wizard,'choose_stack_root',return_value=None),
-                patch.object(setup_wizard,'ok_bin',return_value=False),
-                patch.object(setup_wizard,'install_agent',side_effect=KeyboardInterrupt()),
-                patch.object(setup_wizard,'project_test_commands',return_value=[]),
-                patch('workspace_git.tracked_roots',return_value=([],[])),
-                patch('workspace_git.baseline_ready',return_value=False),
-            ]
-            with contextlib.ExitStack() as stack:
-                for item in common:stack.enter_context(item)
-                with patch.object(setup_wizard,'yesno',return_value=True), \
-                     patch('builtins.input',side_effect=['','1']):
-                    with self.assertRaises(KeyboardInterrupt):
-                        setup_wizard.run_setup(root,original,interactive=True,
-                            maestro_setup=lambda **kwargs:None,
-                            playwright_setup=lambda *a,**kw:None,
-                            write_json=eng.write_json,config_file=config,local=local)
-            saved=json.loads(config.read_text())
-            self.assertEqual(saved['preferences']['provider_mode'],'codex')
-            self.assertEqual(saved['preferences']['reviewer'],'codex')
-            self.assertEqual(saved['models']['codex_builder'],'gpt-custom')
-            self.assertEqual(saved['models']['claude_reviewer'],'claude-sonnet-5-5')
-            self.assertFalse(json.loads((local/'setup-status.json').read_text())['ready'])
-
-    def test_category_approval_is_reused_only_interactively(self):
-        approved=[]
-        with patch.object(setup_wizard,'yesno',return_value=True) as questions:
-            self.assertTrue(setup_wizard.testing_category_approval(
-                'Web E2E',{'Chromium':False},interactive=True,lang='en',
-                on_approve=lambda:approved.append(True)))
-            self.assertEqual(questions.call_count,1)
-        self.assertEqual(approved,[True])
-        with patch.object(setup_wizard,'yesno',side_effect=AssertionError('already approved')):
-            self.assertTrue(setup_wizard.testing_category_approval(
-                'Web E2E',{'Chromium':False},interactive=True,lang='en',resume_approved=True))
-        with patch('builtins.input',side_effect=AssertionError('noninteractive no prompts')):
-            self.assertFalse(setup_wizard.testing_category_approval(
-                'Web E2E',{'Chromium':False},interactive=False,lang='en',resume_approved=True))
-
     def test_progress_is_workspace_scoped_and_atomic(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)
@@ -848,34 +672,6 @@ class ResumableSetupTests(unittest.TestCase):
 
 
 class TestingEssentialsTests(unittest.TestCase):
-    def test_full_environment_auto_skips_with_zero_questions(self):
-        for name in ('Web E2E','Mobile testing','Backend testing'):
-            with self.subTest(name=name),patch.object(setup_wizard,'yesno',side_effect=AssertionError('must not ask')):
-                self.assertFalse(setup_wizard.testing_category_approval(name,{'a':True,'b':True},
-                                                                         interactive=True,lang='en'))
-
-    def test_incomplete_category_asks_exactly_once_default_yes(self):
-        for name in ('Web E2E','Mobile testing','Backend testing'):
-            with self.subTest(name=name),patch('builtins.input',return_value='') as answer:
-                self.assertTrue(setup_wizard.testing_category_approval(name,{'existing':True,'missing':False},
-                                                                        interactive=True,lang='en'))
-                self.assertEqual(answer.call_count,1)
-                self.assertIn('[default: Yes]',answer.call_args.args[0])
-
-    def test_deny_and_noninteractive_do_not_authorize(self):
-        with patch('builtins.input',return_value='no') as answer:
-            self.assertFalse(setup_wizard.testing_category_approval('Web E2E',{'missing':False},
-                                                                     interactive=True,lang='en'))
-            self.assertEqual(answer.call_count,1)
-        with patch('builtins.input',side_effect=AssertionError('noninteractive prompt forbidden')):
-            self.assertFalse(setup_wizard.testing_category_approval('Mobile testing',{'missing':False},
-                                                                     interactive=False,lang='en'))
-
-    def test_no_project_skips_backend_prompt(self):
-        with patch.object(setup_wizard,'yesno',side_effect=AssertionError('should skip')):
-            self.assertFalse(setup_wizard.testing_category_approval('Backend testing',{},
-                                                                     interactive=True,lang='en'))
-
     def test_existing_project_playwright_environment_is_reused(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
@@ -919,56 +715,6 @@ class TestingEssentialsTests(unittest.TestCase):
             self.assertFalse(state['PostgreSQL client (psql)'])
 
 
-
-
-class ManagedSessionsSetupTests(unittest.TestCase):
-    def test_no_manual_session_id_questions_and_lazy_creation(self):
-        from session_store import Store
-        import io
-        import uuid
-        with tempfile.TemporaryDirectory() as td:
-            store=Store(Path(td))
-            output=io.StringIO()
-            with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=AssertionError('setup must not ask for IDs')):
-                setup_wizard.report_registered_sessions(store, 'codex', 'claude', 'en')
-            self.assertIn('created automatically on first use', output.getvalue())
-            self.assertIn('No session IDs to enter', output.getvalue())
-            self.assertIsNone(store.get('codex','builder'))
-            self.assertIsNone(store.get('claude','reviewer'))
-            first=str(uuid.uuid4()); second=str(uuid.uuid4())
-            store.bind('codex',first,role='builder')
-            store.bind('claude',second,role='reviewer')
-            out2=io.StringIO()
-            with contextlib.redirect_stdout(out2), patch('builtins.input',side_effect=AssertionError('setup must not ask for IDs')):
-                setup_wizard.report_registered_sessions(store,'codex','claude','en')
-            self.assertIn(first, out2.getvalue())
-            self.assertIn(second, out2.getvalue())
-            self.assertNotIn('created automatically', out2.getvalue())
-            self.assertEqual(store.get('codex','builder')['id'],first)
-            self.assertEqual(store.get('claude','reviewer')['id'],second)
-
-    def test_same_provider_roles_have_independent_lifecycle(self):
-        from session_store import Store
-        import io
-        import uuid
-        with tempfile.TemporaryDirectory() as td:
-            store=Store(Path(td))
-            builder_id=str(uuid.uuid4())
-            store.bind('codex',builder_id,role='builder')
-            output=io.StringIO()
-            with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=AssertionError('No manual ID prompts')):
-                setup_wizard.report_registered_sessions(store,'codex','codex','en')
-            self.assertEqual(store.get('codex','builder')['id'],builder_id)
-            self.assertIsNone(store.get('codex','reviewer'))
-            self.assertIn('codex/reviewer: will be created automatically',output.getvalue())
-            self.assertIn(builder_id,output.getvalue())
-
-    def test_setup_source_has_no_prompt_to_bind_existing_sessions(self):
-        import inspect
-        source=inspect.getsource(setup_wizard.run_setup)
-        self.assertNotIn('Existing {agent}', source)
-        self.assertNotIn('session_prompted', source)
-        self.assertNotIn('registry.bind', source)
 
 
 class DynamicProjectDiscoveryTests(unittest.TestCase):
@@ -1065,14 +811,6 @@ class DynamicProjectDiscoveryTests(unittest.TestCase):
             subprocess.run(['git','init','-q'],cwd=app,check=True)
             self.assertIn(app.resolve(),workspace_git.repositories(root,updated['project']))
 
-    def test_setup_step_four_explicitly_describes_current_readiness(self):
-        import inspect
-        source=inspect.getsource(setup_wizard.run_setup)
-        self.assertIn('ui.step(4',source)
-        self.assertIn('Project testing — current readiness',source)
-        self.assertIn('New repositories and tests are discovered automatically',source)
-        self.assertNotIn('STEP 4/5  Available test commands',source)
-
     def test_missing_web_dependency_is_blocked_not_misreported_as_runnable(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
@@ -1146,17 +884,16 @@ class MinimalTerminalUiTests(unittest.TestCase):
         output = io.StringIO()
         with patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True), \
              contextlib.redirect_stdout(output):
-            ui.heading('Gaston Agentic', 'Setup')
-            ui.step(4, 'Project testing — current readiness')
-            ui.result('Git installed', 'OK')
-            ui.result('Docker missing', 'WARNING', detail='Install Docker locally')
-            ui.row('Flutter', '', state='Not detected')
+            ui.heading_line('Gaston setup', 'shop')
+            ui.section('Suggested setup')
+            ui.status_line('ok', 'Java', 'api')
+            ui.status_line('failed', 'Installing browser tests')
             ui.note('New repositories and tests are discovered automatically.')
         rendered = output.getvalue()
         self.assertNotIn('\x1b[', rendered)
-        self.assertIn('STEP 4/5  Project testing — current readiness', rendered)
-        self.assertIn('OK', rendered)
-        self.assertIn('Not detected', rendered)
+        self.assertIn('Gaston setup  shop', rendered)
+        self.assertIn('Java', rendered)
+        self.assertIn('Installing browser tests', rendered)
 
     def test_palette_requires_real_terminal_and_respects_no_color(self):
         import io
@@ -1169,53 +906,6 @@ class MinimalTerminalUiTests(unittest.TestCase):
         for extra in ({'NO_COLOR': ''}, {'CLICOLOR': '0'}, {'TERM': 'dumb'}):
             with patch.dict(os.environ, {'TERM': 'xterm-256color', **extra}, clear=True):
                 self.assertEqual(ui.paint('OK', 'green', stream=Tty()), 'OK')
-
-    def test_question_color_and_setup_preview_state(self):
-        import io
-        import terminal_ui as ui
-        class Tty(io.StringIO):
-            def isatty(self): return True
-        with patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True):
-            with contextlib.redirect_stdout(Tty()):
-                label=ui.prompt_label('Question [default: low]', default='[default')
-                self.assertIn('\x1b[94mQuestion ', label)
-                self.assertIn('\x1b[90m[default: low]', label)
-        with tempfile.TemporaryDirectory() as td, \
-             patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}), \
-             patch.object(setup_wizard,'ok_bin',return_value=False):
-            for lang,preferences,expected in (
-                ('fr',{},'Configuration IA : à choisir'),
-                ('fr',{'provider_mode':'both'},'Configuration IA : Les deux (enregistrée)'),
-                ('en',{},'AI mode: not selected yet'),
-                ('en',{'provider_mode':'claude'},'AI mode: Claude only (saved)'),
-            ):
-                with self.subTest(lang=lang,preferences=preferences):
-                    output=io.StringIO()
-                    with contextlib.redirect_stdout(output):
-                        self.assertTrue(setup_wizard.setup_preview(Path(td),{'preferences':preferences},lang,interactive=False))
-                    self.assertIn(expected,output.getvalue())
-                    self.assertNotIn('\x1b[',output.getvalue())
-
-    def test_summary_is_concise_and_report_path_hidden(self):
-        import inspect
-        source = inspect.getsource(setup_wizard.run_setup)
-        self.assertIn("'Setup complete.'", source)
-        self.assertIn("'Run dev to start.'", source)
-        self.assertNotIn("'  Report: .agentic/local/setup-status.json", source)
-        self.assertIn("_atomic_json(local/'setup-status.json', report)", source)
-
-    def test_french_step_layout_and_rows(self):
-        import io
-        import terminal_ui as ui
-        output=io.StringIO()
-        with contextlib.redirect_stdout(output):
-            ui.step(5, 'Résumé')
-            ui.row('Backend', 'sample-backend', state='Détecté')
-            ui.row('Flutter', '', state='Non détecté')
-        self.assertIn('STEP 5/5  Résumé', output.getvalue())
-        self.assertIn('sample-backend', output.getvalue())
-        self.assertIn('Non détecté', output.getvalue())
-
 
 def install_private_browser_mcp(root):
     """Create the project-private Playwright MCP package that Leads launch."""

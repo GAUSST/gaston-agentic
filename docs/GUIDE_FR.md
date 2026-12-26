@@ -38,9 +38,11 @@ Ouvrez un nouveau terminal, placez-vous à la racine du projet :
 dev init
 ```
 
-Dans un terminal interactif, `dev init` ouvre directement l’assistant complet de configuration (fournisseurs, rôles IA, modèles, outils et vérifications). Aucun argument `--setup` n’est nécessaire. Validez avec `GO`. Contexte du projet dans `.gaston/`.
+Dans un terminal interactif, `dev init` ouvre directement l’assistant complet de configuration (fournisseurs, rôles IA, modèles, outils et vérifications). Aucun argument `--setup` n’est nécessaire. Il examine d’abord le projet et la machine, puis affiche un seul plan : applications trouvées, assistants, modèles, base de données, outils de test et téléchargements prévus. Sans Claude Code ni Codex sur la machine, il demande d’abord pour lequel vous avez un compte, propose son installateur officiel et ouvre sa connexion ; un seul suffit. Entrée accepte tout le plan, un numéro modifie une ligne, `q` quitte sans rien enregistrer. Les paquets système, le réglage d’Ubuntu et la validation des hooks dans Codex sont demandés à part, au début. Le reste se fait sans question ; le détail des commandes va dans `.gaston/local/setup.log`. Contexte du projet dans `.gaston/`.
 
-Serena (navigation sémantique dans le code) est requis pour terminer une nouvelle configuration interactive. Gaston réutilise une installation compatible ou propose, avec votre accord, une installation privée dans `.gaston/local/serena-venv`. En cas de refus ou d’échec, la configuration reste incomplète ; relancez `dev init` pour reprendre. Si Serena devient indisponible plus tard sur un projet déjà configuré, l’incident est diagnostiqué et le travail continue avec les outils natifs, sans bloquer le Builder.
+Si un outil de test ne peut pas être installé, l’assistant en donne la cause et Gaston s’ouvre quand même. Les vérifications qui en dépendent restent bloquées, jamais validées. Les suppléments (base de développement, pgAdmin ou MySQL Workbench, contrôles d’accessibilité) sont désactivés sauf si vous les ajoutez.
+
+Serena (navigation sémantique dans le code) est requis pour terminer une nouvelle configuration interactive. Gaston réutilise une installation compatible ou prévoit dans le plan une installation privée dans `.gaston/local/serena-venv`. En cas d’échec, la configuration reste incomplète ; relancez `dev init` pour reprendre. Si Serena devient indisponible plus tard sur un projet déjà configuré, l’incident est diagnostiqué et le travail continue avec les outils natifs, sans bloquer le Builder.
 
 ## Commencer à développer
 

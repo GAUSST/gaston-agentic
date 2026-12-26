@@ -44,11 +44,7 @@ class DatabaseSelectionTests(TestCase):
     def test_mysql_install_does_not_install_psql(self):
         state={'Java >= 17':True,'Java test runner':True,'curl':True,
                'MySQL client (mysql)':False,'Docker engine (disposable MySQL prerequisite)':True}
-        with patch.object(wizard,'backend_test_readiness',return_value=state), \
-             patch.object(host,'local_docker',return_value=['docker']), patch.object(host,'daemon_id',return_value='local'), \
-             patch.object(host,'install') as install:
-            wizard.prepare_backend_essentials(Path('.'),'.',approved=True,lang='en',database='mysql')
-            self.assertEqual(install.call_args.args[0],['mysql'])
+        self.assertEqual(wizard.backend_packages(Path('.'),'.',state,database='mysql'),['mysql'])
 
 
 class MySQLSmokeTests(TestCase):
