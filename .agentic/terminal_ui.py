@@ -32,7 +32,7 @@ def paint(text, tone: str, *, stream=None) -> str:
 
 
 @contextmanager
-def slow_step(label: str, *, first=3.0, every=15.0):
+def slow_step(label: str, *, first=3.0, every=15.0, prefix='Still'):
     """Say what is running when a startup step is slow; print nothing when it is quick."""
     done = threading.Event()
     started = time.monotonic()
@@ -40,7 +40,7 @@ def slow_step(label: str, *, first=3.0, every=15.0):
     def report():
         delay = first
         while not done.wait(delay):
-            print(f'  Still {label} ({time.monotonic() - started:.0f}s)...', flush=True)
+            print(f'  {prefix} {label} ({time.monotonic() - started:.0f}s)...', flush=True)
             delay = every
 
     reporter = threading.Thread(target=report, daemon=True)

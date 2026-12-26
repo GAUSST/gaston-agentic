@@ -170,6 +170,12 @@ def require_setup_complete(*, require_models=True):
         if not isinstance(saved_project, str) or not saved_project or Path(saved_project).resolve() != ROOT.resolve():
             fail(f'Setup is incomplete: this project was set up in {saved_project or "an unknown folder"}. '
                  'If you moved, renamed or copied it, run dev init here to continue.')
+        if data.get('ready') is False:
+            from setup_wizard import settle_project_choice
+            settled = settle_project_choice(ROOT, LOCAL, CFG_FILE)
+            if settled:
+                print(settled, flush=True)
+                data = json.loads(status.read_text(encoding='utf-8'))
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
@@ -2375,7 +2381,10 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         fail(f'{agent}/{role} is not an enrolled role in this project')
     try:
         with slow_step('looking for the applications in this project'):
+            saved=cfg
             cfg=refresh_workspace_checks(cfg,persist=True)
+            removed=workspace_checks.removed_copy_checks(ROOT,saved,cfg)
+        if removed: print(workspace_checks.removal_notice(removed),flush=True)
         with slow_step('checking the Git repositories and changed files'):
             workspace_git.prepare_tracking(ROOT,cfg.get('project'))
     except (OSError,ValueError,RuntimeError) as exc:

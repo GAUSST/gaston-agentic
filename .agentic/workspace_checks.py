@@ -16,6 +16,17 @@ import stack_inventory
 
 MANAGED = 'workspace-discovery'
 GENERATED = {'backend_verify', 'flutter_analyze', 'flutter_tests', 'mobile_e2e', 'web_e2e'}
+# Every form in which a generated check was saved: command, timeout and area.
+GENERATED_FORMS = {
+    'backend_verify': [(command,1200,'backend') for command in (
+        ['./mvnw','-B','verify'],['mvn','-B','verify'],['./gradlew','check'],['gradle','check'])],
+    'flutter_analyze': [(['flutter','analyze'],600,'mobile')],
+    'flutter_tests': [(['flutter','test'],1200,'mobile')],
+    'mobile_e2e': [(command,1800,'mobile') for command in (
+        ['maestro','test','.maestro'],['patrol','test'],['flutter','test','integration_test'])],
+    'web_e2e': [(['npm','exec','--offline','--','playwright','test'],1200,'web'),
+                (['npm','exec','--','playwright','test'],1200,'web')],
+}
 CONFIGS = ('playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs',
            'playwright.config.cjs', 'playwright.config.mts', 'playwright.config.cts')
 TEST_PATTERN = re.compile(r'\.(?:spec|test)\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$')
@@ -53,6 +64,9 @@ def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
             break
         dirs[:] = sorted(d for d in dirs if d not in SKIP_SCAN_DIRS and
                          not (here/d).is_symlink()) if depth < max_depth else []
+        if here != root and stack_inventory.is_dependency_copy(here, dirs, files):
+            dirs[:] = []
+            continue
         if 'package.json' not in files:
             # Avoid nested public/index.html and fixtures inside known web apps.
             if ('index.html' in files and not (here/'index.html').is_symlink()
@@ -148,13 +162,61 @@ def discover(root: Path, cfg: dict) -> tuple[list[dict], dict]:
     return generated, project
 
 
+def _edited_copy_check(root: Path, check: dict) -> bool:
+    """Whether someone changed a check that Gaston once made for a dependency copy.
+
+    Such folders no longer get checks, so an edited one has no replacement and stays.
+    """
+    if check.get('managed_by') != MANAGED or not isinstance(check.get('cwd'),str):
+        return False
+    base=str(check.get('name','')).split('__')[0]
+    if check in [_gate(check['name'],check['cwd'],command,timeout,area=area)
+                 for command,timeout,area in GENERATED_FORMS.get(base,())]:
+        return False
+    return stack_inventory.in_dependency_copy(root,check['cwd'])
+
+
+def removed_copy_checks(root: Path, before: dict, after: dict) -> list[dict]:
+    """Generated checks that a refresh dropped because they tested a dependency copy."""
+    kept={(c.get('name'),c.get('cwd')) for c in after.get('checks',[])}
+    seen: dict[Path, bool] = {}
+    removed=[]
+    for check in before.get('checks',[]):
+        cwd=check.get('cwd')
+        if (check.get('managed_by') != MANAGED or not isinstance(cwd,str)
+                or (check.get('name'),cwd) in kept):
+            continue
+        if stack_inventory.in_dependency_copy(root,cwd,seen):
+            removed.append(check)
+    return removed
+
+
+def removal_notice(removed: list[dict], lang: str = 'en') -> str:
+    folders=len({check['cwd'] for check in removed})
+    if lang == 'fr':
+        return (f'{len(removed)} vérification(s) générée(s) par Gaston retirée(s) : elles visaient {folders} '
+                'dossier(s) de SDK ou de paquets téléchargés. Vos propres vérifications sont conservées.')
+    return (f'Removed {len(removed)} check{"s" if len(removed) != 1 else ""} that Gaston had generated for '
+            f'{folders} folder{"s" if folders != 1 else ""} of downloaded SDKs or packages. '
+            'Checks you wrote or edited are kept.')
+
+
 def refresh(root: Path, cfg: dict) -> tuple[dict, bool]:
     """Refresh managed gates and project-root metadata, preserving every user gate."""
     generated, discovered=discover(root,cfg)
     updated=dict(cfg)
     old=cfg.get('checks',[])
     # User-created checks take precedence over identically named generated gates.
-    custom=[c for c in old if not _legacy_generated(c)]
+    edited=[c for c in old if _edited_copy_check(root,c)]
+    custom=[c for c in old if not _legacy_generated(c) or c in edited]
+    kept={c['name'] for c in edited}
+    used={c.get('name') for c in custom+generated}
+    for gate in generated:
+        # An edited check of a copy must not replace the check of a real application.
+        if gate['name'] in kept:
+            base=gate['name'].split('__')[0]
+            gate['name']=next(name for n in range(1,len(used)+2) if (name:=f'{base}__{n}') not in used)
+            used.add(gate['name'])
     names={c.get('name') for c in custom}
     updated['checks']=custom + [g for g in generated if g['name'] not in names]
     project=dict(cfg.get('project',{}))
