@@ -2,7 +2,7 @@
 
 ## Next release
 
-Corrections from a complete review of the toolkit. No command, model or permission default changes.
+Corrections from a complete review of the toolkit. No command, Lead or Builder model, or permission default changes.
 
 - Acceptance: count tests that Gradle ran; report a failing test as failed even when its message mentions a denied or missing resource; stop requiring a Java API test for frontend routes; accept changes to documents under folders such as `.github`; find Playwright and Vite in npm, pnpm and Yarn workspaces; run build wrappers that lost their executable mode; stop reading "10 tests passed" as zero.
 - Evidence: large new files, nested repositories and links no longer make the workspace fingerprint unavailable. Untracked test and server caches are ignored, and a moved file reports both paths. Source named after secrets, or stored in a folder named build, dist or target, can be edited and is reviewed. Evidence recorded before the update may need to be produced again.
@@ -12,12 +12,16 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Fewer model calls: a Codex Lead (0.148.0 or later) stays in one call while the Builder works, instead of being asked again about every 10 seconds, and a new Codex Lead conversation no longer needs a setup call. `wait_for_builder` lists the files to review and `review_work_slice` accepts the source review through `code_review`, with the same required evidence; `task_code_review` and `record_code_review` still work.
 - Less repeated context: routine plan results shorten a long request (final acceptance and `work_plan_status(detailed=true)` keep it whole), the Builder receives its role guidance once, and the wait result omits fields that were not measured (recorded zeros stay).
 - Claude Lead sessions use the 1-hour prompt cache, because a Builder often works longer than the 5-minute default. This matters mainly with API billing, where storing costs 2 times the input price instead of 1.25. To keep the short cache, set `FORCE_PROMPT_CACHING_5M=1` before starting `dev`. Builder sessions are unchanged.
+- The Claude Lead no longer uses Claude Code's Advisor, which Anthropic turns off on January 5, 2027 for most accounts. The choice is gone from `dev models` and `dev init`. If your project had one, `dev` says so once and keeps your Lead model and reasoning. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` no longer stops the Lead from opening. See [the guide](GUIDE.md) to choose a stronger Lead or keep the Advisor for now.
 - Installed Java versions are looked up once per run instead of before every Java check.
 - `dev` opens quickly in projects that contain hundreds of Flutter packages or HTML folders, such as a Flutter SDK copy or generated reports. Every folder was compared with all of them, which took minutes without a message in v2.7.0. A step of `dev` or `dev init` that takes more than 3 seconds now says what it is doing.
 - `dev` opens while ordinary Claude Code or Codex sessions, IDE extensions or their background services run in the project folder, and says that they share the files. It still refuses when Gaston's own conversation is open somewhere else, and names that process. If a session does not show which conversation it runs, `dev` asks you; without a terminal it refuses.
 - Downloaded SDKs and package caches kept inside a project (Flutter and Android SDKs, pub, Gradle and Go caches, Python environments, folders tagged `CACHEDIR.TAG`) no longer count as its applications. They are recognised by their layout, not by their name. A cloned SDK is no longer listed or checked as one of the project's Git repositories; submodules and nested repositories still are. The first `dev` after the update removes the checks Gaston had generated for them, says how many, and keeps every check you wrote or edited. A project opened directly inside an SDK works as before.
 - Setup no longer stays incomplete because you skipped the choice of a main Java or Flutter project; Gaston works with every detected application. If that was the only open point, plain `dev` finishes the setup, without another `dev init`.
+- A slow first Java start, mostly seen on Windows, no longer makes an installed JDK look missing.
+- Stopping `dev init` partway no longer locks a project that already worked. Plain `dev` runs the setup checks again with your saved choices, without questions or installations, and opens when they pass. Otherwise it names what is missing. A first setup still has to be finished with `dev init`.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
+- On Ubuntu 24.04, which refuses the private space offline checks need, `dev init` explains the setting and its tradeoff and offers to change it. The default answer is no, noninteractive runs never change the system, and a change that does not help is undone. A blocked check names the setting and the fix.
 - Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 
 ## v2.7.0

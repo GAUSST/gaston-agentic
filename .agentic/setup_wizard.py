@@ -22,7 +22,7 @@ import threading
 import time
 from setup_i18n import CURRENT_LANGUAGE, translate
 from model_menu import (effort_choices,
-                        valid_model_id, normalize_models, advisor_id, CLAUDE_ADVISORS,
+                        valid_model_id, normalize_models,
                         model_selection_error, pick_effort, pick_role_model)
 import terminal_ui as ui
 import host_setup
@@ -842,8 +842,8 @@ def validate_selected_models(current: dict, active_roles, mark):
     """Automatic model preflight invoked by dev init.
 
     A local CLI catalog verifies Codex model/effort support. Claude model IDs and
-    effort syntax are validated locally, but account entitlements and whether
-    the selected Advisor can be attached are only confirmed on a live enrolled session.
+    effort syntax are validated locally, but account entitlements
+    are only confirmed on a live enrolled session.
     """
     from model_menu import verify_codex_model_effort
     models = current.get('models', {})
@@ -866,19 +866,6 @@ def validate_selected_models(current: dict, active_roles, mark):
             mark(title, supported,
                  f'Claude effort {effort!r} is not a recognized CLI effort.')
             mark('Claude model ID',valid_model_id('claude',model), 'Enter an exact Claude model ID in dev models.')
-            if role == 'reviewer':
-                advisor = advisor_id(current)
-                if advisor not in CLAUDE_ADVISORS and not valid_model_id('claude',advisor):
-                    mark('Claude Lead Advisor setting', False,
-                         'Unsupported Advisor choice; select an exact model ID or off in dev models.')
-                elif advisor != 'off' and os.environ.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL') == '1':
-                    mark('Claude Lead Advisor environment', False,
-                         'CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 blocks Advisor. Unset it, or turn Advisor off in dev models.')
-                else:
-                    mark('Claude Lead Advisor environment', True, '')
-                if advisor != 'off' and os.environ.get('DISABLE_TELEMETRY'):
-                    mark('Claude Advisor feature flags', False,
-                         'DISABLE_TELEMETRY may prevent Advisor feature-flag retrieval.', optional=True)
 
 
 
@@ -1167,8 +1154,12 @@ def prepare_local_git(root: Path, project: dict, *, interactive: bool, lang: str
 
 
 def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, playwright_setup, write_json,
-              config_file: Path, local: Path, language: str | None = None):
-    """Return readiness for core tools and project gates; no device boot during setup."""
+              config_file: Path, local: Path, language: str | None = None, resuming: bool = False):
+    """Return readiness for core tools and project gates; no device boot during setup.
+
+    resuming rechecks an interrupted setup without questions or installs. A tool
+    whose installation the developer had approved then has to be there.
+    """
     root=Path(root).resolve()
     existing_preferences = current.get('preferences', {})
     previously_configured = (existing_preferences.get('setup_language') in ('en', 'fr')
@@ -1432,9 +1423,6 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
          reasoning.get(agent+'_'+role) in effort_choices(agent,models.get(agent+'_'+role),catalog=catalog,verified=current.get('codex_verified_pairs'))
          for role,agent in active_roles)
     checkpoint('model_settings')
-    if reviewer=='claude':
-        current.setdefault('advisor',{})['claude_reviewer']=advisor_id(current)
-    checkpoint('advisor')
     validate_selected_models(current, active_roles, mark)
     if builder==reviewer:
         print(tr(lang,'    Two independent roles; Builder sessions are scoped to tasks.',
@@ -1473,6 +1461,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     def remember_approval(category):
         progress.setdefault('approvals', {})[approval_for(category)] = True
         save_progress()
+    def awaited(category):
+        return resuming and bool(progress.get('approvals', {}).get(approval_for(category)))
     def forget_approval(category):
         progress.get('approvals', {}).pop(approval_for(category), None)
         save_progress()
@@ -1491,12 +1481,19 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
              (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
                  'Installez le client en ligne de commande PostgreSQL (pas le serveur), puis relancez dev init.')
               if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
-             optional=not backend_approved)
+             optional=not (backend_approved or awaited('backend')))
 
     if has_backend or has_web:
         from network_isolation import unavailable_reason
         with waiting(lang,*checking):
             reason = unavailable_reason()
+        import linux_userns
+        if reason is not None and linux_userns.restricted():
+            outcome = linux_userns.offer(interactive=interactive, ask=yesno, probe=unavailable_reason, lang=lang)
+            with waiting(lang,*checking):
+                reason = unavailable_reason()
+            if reason is not None and outcome == 'not_attempted':
+                reason += '. ' + linux_userns.blocked_hint()  # The offer explains it otherwise.
         mark('Offline managed verification',reason is None,
              tr(lang, 'Task-linked backend, API and browser checks cannot pass on this machine, only report blocked. ',
                       'Les vérifications backend, API et navigateur liées aux tâches ne peuvent pas être validées sur cette machine, seulement signalées bloquées. ')
@@ -1587,10 +1584,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         forget_approval('mobile')
     if flutter is not None:
         mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor',
-             optional=not mobile_approved)
+             optional=not (mobile_approved or awaited('mobile')))
     for tool,ready in mobile_after.items():
         mark('Mobile '+tool,ready,f'Prepare {tool} for mobile testing',
-             optional=not mobile_approved)
+             optional=not (mobile_approved or awaited('mobile')))
     if reviewer=='codex':
         print(tr(lang,'    Codex Lead: user-scoped MCP registration skipped (not role-isolated).',
                       '    Pilotage Codex : MCP global ignoré (non isolé par rôle).'))
@@ -1617,7 +1614,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         web_approved=False
         forget_approval('web')
     for tool,ready in web_after.items():
-        mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
+        mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not (web_approved or awaited('web')))
     # Refresh after tooling installation. Do not replace real web-app gates
     # with a generic sandbox harness test command.
     with waiting(lang,*scanning):

@@ -67,8 +67,15 @@ provider allowance. Failed checks are not saved as successful. Claude
 model/effort availability depends on your installed CLI and account. Gaston
 does not silently downgrade a selected model or effort.
 
-When Claude is Lead, the native Advisor configuration can be reviewed and
-changed in the same menu. Provider account access, supported models and billing
+Gaston no longer uses Claude Code's Advisor, which Anthropic turns off on
+January 5, 2027 for most accounts. For harder work, choose a stronger Lead model
+in `dev models`. You can also ask your Lead for a second opinion on one
+decision, for example "ask a subagent on Opus to challenge this design". Its
+tokens are extra usage. To keep the Advisor while Anthropic still allows it, set
+`CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1`, restart `dev`, and choose a model with
+`/advisor` in the Lead conversation.
+
+Provider account access, supported models and billing
 remain the developer's responsibility. Gaston does not opt into extra charges.
 
 The wizard reuses registered role sessions; it does not require you to copy
@@ -137,7 +144,8 @@ space that only Linux provides today.
 | macOS, native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
 
 `dev init` tests this on your machine and shows the result as
-"Offline managed verification". It never changes system security settings.
+"Offline managed verification". It never changes a system security setting unless
+you say yes to that exact change.
 
 ### Allow the checks on Ubuntu 24.04
 
@@ -146,8 +154,11 @@ without administrator rights. The Linux feature behind this is called unprivileg
 user namespaces. Ubuntu 24.04 blocks it for most programs, because attackers have
 used it to exploit kernel bugs. Everything else in Gaston works without it.
 
-If `dev init` reports "This Linux system refuses private user namespaces", an
-administrator can turn the restriction off:
+When this restriction stops the checks, `dev init` explains it and offers to turn it
+off. The default answer is no, and a run without a terminal never changes it. If you
+say yes and the checks still do not work, setup restores the protection.
+
+To do it yourself, an administrator runs:
 
 ```bash
 echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-gaston-userns.conf

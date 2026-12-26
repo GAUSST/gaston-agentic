@@ -519,6 +519,11 @@ def _run_worker(operation, root, relative_path, options, timeout, database, dire
     except OSError as exc:
         return blocked('Could not start isolated verification: ' + type(exc).__name__)
     if result.returncode != 0:
+        import linux_userns
+        if linux_userns.restricted():
+            reason = unavailable_reason()
+            if reason is not None:
+                return blocked(f'{reason}. {linux_userns.blocked_hint()}; no unrestricted retry', unknown=True)
         return blocked('Isolation setup or isolated worker failed. Check user namespaces, '
                        'util-linux, iproute2 and libseccomp; no unrestricted retry', unknown=True)
     try:

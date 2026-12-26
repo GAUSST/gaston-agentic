@@ -15,7 +15,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument('--yes', action='store_true')
     init.add_argument('--lang', choices=['en', 'fr'], default=None)
     commands.add_parser('sessions', help='View enrolled sessions and recent activity')
-    commands.add_parser('models', help='Interactively choose model, effort and Claude Advisor')
+    commands.add_parser('models', help='Interactively choose models and reasoning effort')
     commands.add_parser('uninstall', help='Remove Gaston Agentic from this workspace')
     return result
 
