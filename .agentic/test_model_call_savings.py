@@ -264,5 +264,37 @@ class JavaDiscoveryTests(unittest.TestCase):
             self.assertEqual(backend_runner._jdk_version(home), 25)
 
 
+@unittest.skipIf(os.name == 'nt', 'POSIX process groups')
+class ProviderExitTests(unittest.TestCase):
+    def run_provider(self, store, helper_seconds):
+        with store.locked('codex', 'reviewer'):
+            process = subprocess.Popen(['/bin/sh', '-c', f'sleep {helper_seconds} & exit 0'],
+                                       start_new_session=True)
+            self.addCleanup(self.stop_group, process.pid)
+            store.record_child(process.pid, isolated_group=True)
+            process.wait(timeout=10)
+
+    @staticmethod
+    def stop_group(group):
+        with contextlib.suppress(OSError):
+            os.killpg(group, signal.SIGKILL)
+
+    def test_helper_that_is_still_closing_does_not_block_the_next_step(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = session_store.Store(Path(folder))
+            self.run_provider(store, 0.5)
+            with store.locked('codex', 'reviewer'):
+                pass
+
+    def test_helper_that_stays_alive_still_protects_the_session(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(session_store, 'PROVIDER_EXIT_GRACE_SECONDS', 0.2):
+            store = session_store.Store(Path(folder))
+            self.run_provider(store, 60)
+            with self.assertRaisesRegex(RuntimeError, 'active or ownership is uncertain'):
+                with store.locked('codex', 'reviewer'):
+                    pass
+
+
 if __name__ == '__main__':
     unittest.main()
