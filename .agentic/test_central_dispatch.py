@@ -121,7 +121,7 @@ class CentralDispatchTests(unittest.TestCase):
 
     def test_uninitialized_project_not_auto_initialized(self):
         (self.project / '.agentic/launcher.py').unlink()
-        result = self.cli('--help')
+        result = self.cli('sessions')
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('No Gaston project found', result.stderr)
         self.assertFalse((self.project / '.gaston').exists())

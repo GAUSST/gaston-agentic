@@ -6,7 +6,6 @@ never enables unrestricted CLI permissions, deploys, merges or contacts producti
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import queue
 import re
@@ -2836,18 +2835,8 @@ def recover_before_lead_start():
 
 def main(argv: list[str] | None = None) -> None:
     """Preserve the approved public command surface; dev update is dispatched by the launcher."""
-    parser=argparse.ArgumentParser(
-        description='Gaston Agentic — dev opens the Engineering Lead; tools run through the agents.',
-        epilog='Commands: dev, dev init, dev sessions, dev models, dev uninstall, dev update')
-    sub=parser.add_subparsers(dest='command')
-    init=sub.add_parser('init',help='Configure this workspace and its tools')
-    init.add_argument('--non-interactive',action='store_true')
-    init.add_argument('--yes',action='store_true')
-    init.add_argument('--lang',choices=['en','fr'],default=None)
-    sub.add_parser('sessions',help='View enrolled sessions and recent activity')
-    sub.add_parser('models',help='Interactively choose model, effort and Claude Advisor')
-    sub.add_parser('uninstall',help='Remove Gaston Agentic from this workspace')
-    args=parser.parse_args(argv)
+    from cli_arguments import parser
+    args=parser().parse_args(argv)
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
