@@ -267,6 +267,9 @@ def main():
     except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
         print('Gaston: '+str(exc),file=sys.stderr)
         return 2
+    except (EOFError, KeyboardInterrupt):
+        print('\n'+_central_module('cli_arguments').interrupted_message(sys.argv[1:]),file=sys.stderr)
+        return 130
 
 
 if __name__ == '__main__':

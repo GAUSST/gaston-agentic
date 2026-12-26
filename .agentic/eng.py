@@ -412,6 +412,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
     import task_runtime
     completed = False
     stopped = False
+    readers = {}
     try:
         if ai:
             SESSIONS.record_child(p.pid, isolated_group=isolated_group)
@@ -432,13 +433,15 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                 events.put((kind, None, exc))
             finally:
                 events.put((kind, None, None))
-        threading.Thread(target=reader, args=(p.stdout,'out'), daemon=True).start()
-        threading.Thread(target=reader, args=(p.stderr,'err'), daemon=True).start()
+        readers = {stream: threading.Thread(target=reader, args=(stream,kind), daemon=True)
+                   for stream, kind in ((p.stdout,'out'),(p.stderr,'err'))}
+        for thread in readers.values(): thread.start()
         stdout_lines, stderr_lines = [], []
         reader_errors = []
         quota_summaries = set()
         last_progress = started
         ended = set()
+        exited_at = None
         tty = bool(getattr(sys.stdout, 'isatty', lambda: False)())
         spinner_frames = '|/-\\'
         spinner_index = 0
@@ -453,6 +456,7 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         with output.open('w', encoding='utf-8') as log:
             while len(ended) < 2:
                 now = time.monotonic()
+                if exited_at is None and p.poll() is not None: exited_at = now
                 if now - started > timeout:
                     task_runtime.stop_owned_process(p, isolated_group=isolated_group)
                     stopped = True
@@ -464,6 +468,14 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
                     kind, line, error = events.get(timeout=0.25 if tty else 1)
                 except queue.Empty:
                     kind, line, error = None, '', None
+                # The command is finished when its process is. A server it left
+                # behind holds the pipes open: allow a quiet moment for late
+                # output, or 30 seconds of it, then stop that owned group.
+                if exited_at is not None and now - exited_at >= (2 if kind is None else 30):
+                    log.write('\nStopped background processes left by the finished command\n')
+                    if not stopped: task_runtime.stop_owned_process(p, isolated_group=isolated_group)
+                    stopped = True
+                    break
                 if error is not None:
                     reader_errors.append((kind, error))
                     diagnostic = f'STREAM READ ERROR ({kind}): {type(error).__name__}: {error}'
@@ -519,7 +531,11 @@ def run_process(argv: list[str], output: Path, *, stdin: str | None = None,
         if not completed and not stopped:
             task_runtime.stop_owned_process(p, isolated_group=isolated_group)
         for stream in (p.stdin, p.stdout, p.stderr):
-            if stream:
+            thread = readers.get(stream)
+            if thread is not None: thread.join(timeout=1)
+            # Closing would wait forever while a detached process keeps the
+            # pipe open and the reader blocked; the daemon thread ends with us.
+            if stream and not (thread is not None and thread.is_alive()):
                 stream.close()
 
 
@@ -2878,6 +2894,10 @@ if __name__ == '__main__':
             save_state(ACTIVE_RUN,'blocked', reason=str(exc))
         print('ERROR:',exc,file=sys.stderr)
         raise SystemExit(2)
+    except (EOFError, KeyboardInterrupt):
+        from cli_arguments import interrupted_message
+        print('\n'+interrupted_message(sys.argv[1:]),file=sys.stderr)
+        raise SystemExit(130)
     except SystemExit as exc:
         if ACTIVE_RUN is not None and exc.code not in (0, None):
             if not isinstance(exc.code,int):

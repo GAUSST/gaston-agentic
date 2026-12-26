@@ -574,7 +574,7 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
     """
     root = Path(root).resolve()
     java, flutter, react_native = set(), set(), set()
-    from stack_inventory import package, is_native
+    from stack_inventory import package, is_native, is_flutter
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         directory = Path(current)
@@ -594,12 +594,7 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
         if any(f in names for f in ('pom.xml', 'build.gradle', 'build.gradle.kts')):
             java.add(relative_name)
         if 'pubspec.yaml' in names:
-            try:
-                pubspec = (directory / 'pubspec.yaml').read_text(encoding='utf-8')[:32768]
-            except (OSError, UnicodeError):
-                pubspec = ''
-            if (re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$', pubspec)
-                    or re.search(r'(?m)^flutter\s*:', pubspec)):
+            if is_flutter(directory):
                 flutter.add(relative_name)
 
     # Flutter and React Native Android builds are mobile tooling, not backends.
