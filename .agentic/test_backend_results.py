@@ -94,5 +94,40 @@ class MavenEvidenceTests(Backend):
         self.assertEqual(checked['status'], 'pass')
 
 
+class FailureReasonTests(Backend):
+    build_file = 'pom.xml'
+    reports = 'target/surefire-reports'
+
+    def test_failing_test_is_not_an_environment_problem(self):
+        for message in ('Access is denied', 'Permission denied', 'Connection timed out', 'offline mode',
+                        'user was not found in the directory'):
+            with self.subTest(message):
+                result, _ = self.verify(lambda: self.report(FAILED), code=1,
+                                        stdout=f'[ERROR] ExampleTest.a:9 {message}\n[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0')
+                self.assertEqual((result['status'], result['reason_code']), ('fail', None))
+                result, _ = self.verify(code=1, stdout=f'{message}\nTests run: 3, Failures: 0, Errors: 1, Skipped: 0')
+                self.assertEqual((result['status'], result['reason_code']), ('fail', None))
+
+    def test_real_environment_problems_stay_blocked(self):
+        for text, reason in (
+                ('[ERROR] Could not create local repository at /x', 'CACHE_UNAVAILABLE'),
+                ('java.nio.file.AccessDeniedException: Permission denied', 'CACHE_UNAVAILABLE'),
+                ('[ERROR] Could not resolve dependencies for project a:b', 'DEPENDENCY_RESOLUTION_UNAVAILABLE'),
+                ('* What went wrong:\nNo cached version available for offline mode', 'DEPENDENCY_RESOLUTION_UNAVAILABLE')):
+            with self.subTest(text):
+                result, _ = self.verify(code=1, stdout=text)
+                self.assertEqual((result['status'], result['reason_code']), ('blocked', reason))
+
+    def test_dependency_problem_after_passing_modules(self):
+        passed = 'log: access is denied for bob\nTests run: 2, Failures: 0, Errors: 0, Skipped: 0\n'
+        result, _ = self.verify(code=1, stdout=passed+'[ERROR] Could not resolve dependencies for project a:b')
+        self.assertEqual(result['reason_code'], 'DEPENDENCY_RESOLUTION_UNAVAILABLE')
+        result, _ = self.verify(lambda: self.report(PASSED), code=1, stdout='log: access is denied for bob\n',
+                                stderr='* What went wrong:\nCould not resolve all files for configuration\n* Try:\n> x')
+        self.assertEqual(result['reason_code'], 'DEPENDENCY_RESOLUTION_UNAVAILABLE')
+        result, _ = self.verify(code=1, stdout=passed+'[ERROR] COMPILATION ERROR')
+        self.assertEqual(result['status'], 'fail')
+
+
 if __name__ == '__main__':
     unittest.main()
