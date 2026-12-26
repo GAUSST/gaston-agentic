@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -93,6 +95,25 @@ class BuilderAutonomyTests(unittest.TestCase):
                 self.assertNotIn('GASTON_LEAD_TOKEN',env)
                 self.assertEqual(env['USER_PLUGIN_SETTING'],'retained')
                 self.assertEqual(env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'],'1')
+
+    def test_long_claude_work_is_bounded_by_time_not_by_turns(self):
+        from task_runtime import BUILDER_PROVIDER_TIMEOUT_SECONDS
+        done=subprocess.CompletedProcess([],0,stdout='{"structured_output":{"status":"done"}}')
+        with patch.object(eng,'SESSIONS',self.session),patch.object(eng,'recover_claude_session',return_value={'id':SID}),\
+             patch.object(eng,'load_config',return_value={}),patch.object(eng,'claude_prompt_refresh_args',return_value=[]),\
+             patch.object(eng,'command_exists',return_value=True),patch.object(eng,'lead_verification_mcp_config',return_value='mcp.json'),\
+             patch.object(eng,'run_process',return_value=done) as run:
+            eng.provider_structured('claude','implement',{'type':'object'},self.root/'build.json',{},'build')
+            self.assertNotIn('--max-turns',run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs['timeout'],BUILDER_PROVIDER_TIMEOUT_SECONDS)
+            eng.provider_structured('claude','review',{'type':'object'},self.root/'review.json',{},'review')
+            self.assertNotIn('--max-turns',run.call_args.args[0])
+
+    def test_a_stuck_provider_is_stopped_by_the_deadline(self):
+        started=time.monotonic()
+        result=eng.run_process([sys.executable,'-c','import time;time.sleep(60)'],self.root/'stuck.log',timeout=1)
+        self.assertEqual((result.returncode,result.stderr),(124,'Timed out'))
+        self.assertLess(time.monotonic()-started,30)
 
     def test_codex_structured_retains_native_configuration_and_uses_role_brief(self):
         for role,sandbox in [('build','workspace-write'),('plan','read-only')]:
