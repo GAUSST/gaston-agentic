@@ -82,6 +82,20 @@ class MissingToolTests(unittest.TestCase):
                 self.assertEqual(status, 'MISSING')
                 self.assertEqual(sum('Continue without it' in q for q in asked), 1)
 
+    def test_setup_offers_the_namespace_setting_only_when_it_is_the_cause(self):
+        for reason, restricted, outcome, offers in (('refused', True, 'declined', 1), ('refused', True, 'not_attempted', 1),
+                                                    ('refused', False, None, 0), (None, True, None, 0)):
+            with tempfile.TemporaryDirectory() as td, \
+                 patch.object(isolation, 'unavailable_reason', return_value=reason), \
+                 patch('linux_userns.restricted', return_value=restricted), \
+                 patch('linux_userns.offer', return_value=outcome) as offer:
+                self.run_setup(Path(td), {})
+                self.assertEqual(offer.call_count, offers)
+                report = json.loads((Path(td)/'.agentic/local/setup-status.json').read_text())
+            row = next(r for r in report['checks'] if r['name'] == 'Offline managed verification')
+            self.assertEqual(row['status'], 'OPTIONAL' if reason else 'OK')
+            self.assertEqual('apparmor_restrict' in (row['action'] or ''), outcome == 'not_attempted')
+
     def test_accepting_makes_it_optional_and_forgets_the_approval(self):
         with tempfile.TemporaryDirectory() as td:
             status, _ = self.run_setup(Path(td), {'Set up Backend testing': True, 'Continue without it': True})

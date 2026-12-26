@@ -17,8 +17,6 @@ import terminal_ui as ui
 
 CLAUDE_MODELS = [(model, model) for model in (
     'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5')]
-CLAUDE_ADVISOR_DEFAULT = 'claude-opus-5-5'
-CLAUDE_ADVISORS = (CLAUDE_ADVISOR_DEFAULT, 'claude-fable-5-2', 'off')
 _LEGACY_CLAUDE = dict(zip(('sonnet', 'opus', 'haiku'), (m for m, _ in CLAUDE_MODELS)))
 
 
@@ -26,19 +24,10 @@ def claude_model_id(model):
     return _LEGACY_CLAUDE.get(model, model)
 
 
-def advisor_id(config):
-    saved = config.get('advisor', {}).get('claude_reviewer')
-    # Old installations persisted the former default alias even if the user
-    # never selected it. Migrate that alias to the new default; pinned IDs win.
-    return CLAUDE_ADVISOR_DEFAULT if saved in (None, '', 'fable', 'opus') else saved
-
-
 def normalize_models(config):
     for key, model in config.get('models', {}).items():
         if key.startswith('claude_') and isinstance(model, str):
             config['models'][key] = claude_model_id(model)
-    if config.get('preferences', {}).get('reviewer') == 'claude' or 'advisor' in config:
-        config.setdefault('advisor', {})['claude_reviewer'] = advisor_id(config)
     return config
 
 

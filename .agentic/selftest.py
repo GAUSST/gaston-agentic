@@ -25,56 +25,88 @@ import api_checks
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import shutil
+import io
 import re
 
 
-class AdvisorTests(unittest.TestCase):
-    def test_lead_default_and_saved_setting(self):
-        self.assertEqual(eng.claude_advisor_args('reviewer',{'advisor':{}}),['--advisor','claude-opus-5-5'])
-        self.assertEqual(eng.claude_advisor_args('reviewer',{'advisor':{'claude_reviewer':'opus'}}),['--advisor','claude-opus-5-5'])
-        self.assertEqual(eng.claude_advisor_args('reviewer',{'advisor':{'claude_reviewer':'off'}}),[])
-        self.assertEqual(eng.claude_advisor_args('builder',{'advisor':{'claude_reviewer':'fable'}}),[])
+class AdvisorRetirementTests(unittest.TestCase):
+    """Claude Code's Advisor is deprecated; Gaston stopped asking for it."""
+    OPT_IN='CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR'
+    OPT_OUT='CLAUDE_CODE_DISABLE_ADVISOR_TOOL'
 
-    def test_disabled_advisor_scoped_to_builder_or_off_lead(self):
-        cfg={'advisor':{'claude_reviewer':'fable'}}
-        self.assertNotIn('CLAUDE_CODE_DISABLE_ADVISOR_TOOL',eng.claude_advisor_env('reviewer',cfg))
-        self.assertEqual(eng.claude_advisor_env('builder',cfg)['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'],'1')
-        cfg['advisor']['claude_reviewer']='off'
-        self.assertEqual(eng.claude_advisor_env('reviewer',cfg)['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'],'1')
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name);self.config=self.home/'config.json'
+        clean={k:v for k,v in os.environ.items() if k not in (self.OPT_IN,self.OPT_OUT)}
+        for p in (patch.dict(os.environ,{**clean,'CLAUDE_CONFIG_DIR':str(self.home)},clear=True),
+                  patch.object(eng,'CFG_FILE',self.config)):
+            p.start();self.addCleanup(p.stop)
+
+    def saved(self,advisor):
+        return {'preferences':{'builder':'codex','reviewer':'claude'},
+                'models':{'codex_builder':'custom-builder','claude_reviewer':'claude-sonnet-5-5'},
+                'reasoning':{'codex_builder':'low','claude_reviewer':'medium'},
+                **({'advisor':{'claude_reviewer':advisor}} if advisor else {})}
+
+    def announce(self,cfg,*,terminal=True,answer=''):
+        output=io.StringIO()
+        with patch.object(eng.sys.stdin,'isatty',return_value=terminal), \
+             patch('builtins.input',side_effect=[answer]) as asked,contextlib.redirect_stdout(output):
+            eng.announce_advisor_retirement(cfg)
+        return output.getvalue(),asked.call_count
+
+    def test_resumed_lead_and_builder_stop_consulting_the_advisor(self):
+        for role in ('reviewer','builder'):
+            self.assertEqual(eng.claude_role_env(role)[self.OPT_OUT],'1')
+
+    def test_claude_codes_own_opt_in_is_respected_for_the_lead_only(self):
+        with patch.dict(os.environ,{self.OPT_IN:'1'}):
+            self.assertNotIn(self.OPT_OUT,eng.claude_role_env('reviewer'))
+            self.assertEqual(eng.claude_role_env('builder')[self.OPT_OUT],'1')
+        settings=self.home/'settings.json'
+        settings.write_text(json.dumps({'env':{self.OPT_IN:'1'}}))
+        self.assertNotIn(self.OPT_OUT,eng.claude_role_env('reviewer'))
+        for unusable in ('not json','[]','{"env":[]}',json.dumps({'env':{self.OPT_IN:'0'}})):
+            settings.write_text(unusable)
+            self.assertEqual(eng.claude_role_env('reviewer')[self.OPT_OUT],'1')
+
+    def test_inherited_opt_out_is_kept_and_no_longer_stops_the_lead(self):
+        with patch.dict(os.environ,{self.OPT_OUT:'1',self.OPT_IN:'1','CLAUDE_CODE_EFFORT_LEVEL':'high'}):
+            env=eng.claude_role_env('reviewer')
+        self.assertEqual(env[self.OPT_OUT],'1')
+        self.assertNotIn('CLAUDE_CODE_EFFORT_LEVEL',env)
+
+    def test_saved_advisor_is_announced_once_and_nothing_else_changes(self):
+        cfg=self.saved('claude-fable-5-2')
+        text,asked=self.announce(cfg)
+        self.assertEqual(asked,1)
+        for expected in ('claude-fable-5-2','January 5, 2027','claude-sonnet-5-5, medium','dev models',self.OPT_IN):
+            self.assertIn(expected,text)
+        stored=json.loads(self.config.read_text())
+        self.assertEqual(stored,self.saved('off'))
+        self.assertEqual(self.announce(stored),('',0))
+
+    def test_nothing_is_announced_without_a_saved_advisor(self):
+        for value in (None,'off'):
+            self.assertEqual(self.announce(self.saved(value)),('',0))
+        self.assertFalse(self.config.exists())
+
+    def test_announcement_waits_for_someone_who_can_read_it(self):
+        self.assertEqual(self.announce(self.saved('claude-opus-5-5'),terminal=False),('',0))
+        with self.assertRaises(KeyboardInterrupt):
+            self.announce(self.saved('claude-opus-5-5'),answer=KeyboardInterrupt())
+        self.assertFalse(self.config.exists())
+
+    def test_model_change_preserves_other_settings(self):
+        self.config.write_text(json.dumps(self.saved('claude-opus-5-5')))
+        with contextlib.redirect_stdout(io.StringIO()):
+            eng.models_command('set','lead','custom-reviewer')
+        expected=self.saved('claude-opus-5-5');expected['models']['claude_reviewer']='custom-reviewer'
+        stored=json.loads(self.config.read_text())
+        self.assertEqual({key:stored[key] for key in expected},expected)
 
 
-    def test_inherited_claude_overrides_do_not_defeat_explicit_role_settings(self):
-        cfg={'advisor':{'claude_reviewer':'fable'}}
-        with patch.dict('os.environ',{'CLAUDE_CODE_EFFORT_LEVEL':'high',
-                                     'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1'},clear=False):
-            builder_env=eng.claude_advisor_env('builder',cfg)
-            self.assertNotIn('CLAUDE_CODE_EFFORT_LEVEL',builder_env)
-            # Explicit global opt-out must not be silently overridden.
-            with self.assertRaises(SystemExit):
-                eng.claude_advisor_env('reviewer',cfg)
-            self.assertEqual(eng.claude_advisor_env('builder',cfg)['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'],'1')
-
-    def test_cli_advisor_change_preserves_other_settings(self):
-        cfg={'preferences':{'builder':'codex','reviewer':'claude','models_configured':True},
-             'models':{'codex_builder':'custom-builder','claude_reviewer':'sonnet'},
-             'reasoning':{'codex_builder':'low','claude_reviewer':'medium'},
-             'advisor':{'claude_reviewer':'opus'},'checks':[]}
-        with tempfile.TemporaryDirectory() as td:
-            path=Path(td)/'config.json'
-            path.write_text(json.dumps(cfg))
-            with patch.object(eng,'CFG_FILE',path):
-                eng.models_command('advisor','off')
-                updated=json.loads(path.read_text())
-                self.assertEqual(updated['advisor']['claude_reviewer'],'off')
-                self.assertEqual(updated['models'],{**cfg['models'],'claude_reviewer':'claude-sonnet-5-5'})
-                self.assertEqual(updated['reasoning'],cfg['reasoning'])
-                eng.models_command('set','lead','custom-reviewer')
-                again=json.loads(path.read_text())
-                self.assertEqual(again['models']['claude_reviewer'],'custom-reviewer')
-                self.assertEqual(again['advisor']['claude_reviewer'],'off')
-
-
-    def test_real_review_command_contains_native_advisor(self):
+    def test_real_review_command_runs_without_the_retired_advisor(self):
         cfg={'preferences':{'builder':'codex','reviewer':'claude'},
              'models':{'claude_reviewer':'sonnet'},
              'reasoning':{'claude_reviewer':'medium'},
@@ -101,12 +133,12 @@ class AdvisorTests(unittest.TestCase):
             self.assertEqual(verifier['env']['GASTON_SESSION_LEASE'],lease)
             self.assertEqual(verifier['env']['GASTON_LEAD_PROVIDER'],'claude')
         args=called['cmd']
-        self.assertEqual(args[args.index('--advisor')+1],'claude-opus-5-5')
+        self.assertNotIn('--advisor',args)
         self.assertEqual(args[args.index('--effort')+1],'medium')
         self.assertNotIn('--tools',args)
         self.assertIn('mcp__gaston_verify__git_inspect',args)
         self.assertNotIn('mcp__*',args)
-        self.assertNotIn('CLAUDE_CODE_DISABLE_ADVISOR_TOOL',called['env'])
+        self.assertEqual(called['env']['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'],'1')
 
     def test_builder_execution_disables_inherited_advisor(self):
         cfg={'preferences':{'builder':'claude','reviewer':'claude'},
@@ -267,8 +299,8 @@ class ModelMenuTests(unittest.TestCase):
         self.assertIn(('codex builder model/effort',False,'unsupported effort'),results)
         self.assertTrue(any(name=='claude reviewer model/effort' and ok for name,ok,_ in results))
 
-    def test_model_validation_in_init_catches_advisor_env_conflict(self):
-        cfg={'models':{'claude_reviewer':'sonnet'},
+    def test_model_validation_in_init_ignores_the_retired_advisor(self):
+        cfg={'models':{'claude_reviewer':'claude-sonnet-5-5'},
              'reasoning':{'claude_reviewer':'medium'},
              'advisor':{'claude_reviewer':'fable'}}
         results=[]
@@ -276,7 +308,7 @@ class ModelMenuTests(unittest.TestCase):
             setup_wizard.validate_selected_models(
                 cfg,[('reviewer','claude')],
                 lambda name,ok,action,**kwargs:results.append((name,ok)))
-        self.assertIn(('Claude Lead Advisor environment',False),results)
+        self.assertEqual(results,[('claude reviewer model/effort',True),('Claude model ID',True)])
 
     def test_old_models_check_command_is_not_offered(self):
         from pathlib import Path

@@ -409,7 +409,7 @@ class CompletionAndRecoveryTests(unittest.TestCase):
 
     def test_claude_timeout_env_matches_server(self):
         with patch.dict(os.environ,{'MCP_TOOL_TIMEOUT':'120000'}):
-            env=eng.claude_advisor_env('reviewer',{'models':{'claude_advisor':'off'}})
+            env=eng.claude_role_env('reviewer')
         self.assertGreaterEqual(int(env['MCP_TOOL_TIMEOUT']),task_runtime.MCP_TOOL_TIMEOUT_SECONDS*1000)
 
     def test_quota_failure_preserves_reported_partial_paths(self):
