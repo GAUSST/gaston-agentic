@@ -170,7 +170,8 @@ user namespaces. Ubuntu 24.04 blocks it for most programs, because attackers hav
 used it to exploit kernel bugs. Everything else in Gaston works without it.
 
 When this restriction stops the checks, `dev init` explains it and offers to turn it
-off. The default answer is no, and a run without a terminal never changes it. If you
+off. After an update, the next `dev` makes the same offer once. The default answer is
+no, and a run without a terminal never changes it. If you
 say yes and the checks still do not work, setup restores the protection.
 
 To do it yourself, an administrator runs:
@@ -202,6 +203,16 @@ requires one of them cannot be completed on that machine.
 | An update is available | Run `dev update`, review and approve the signed release. Do not uninstall just to update. |
 
 ## Update, migrate or uninstall
+
+An update brings existing projects to the same state as a new one. When something new
+needs your answer, `dev update` names it and the next `dev` asks about it once:
+
+- the Ubuntu setting for isolated checks;
+- your review of the updated hooks in Codex, which Codex can require after every update;
+- Serena, if the project was set up before it became standard.
+
+Nothing changes without a yes, and Gaston keeps working after a no. Run `dev init` to
+be asked again.
 
 `dev update` activates a verified signed release after approval. Legacy engine
 workspaces can be consolidated into the central integration with backups;

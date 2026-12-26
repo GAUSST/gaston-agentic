@@ -3003,6 +3003,10 @@ def main(argv: list[str] | None = None) -> None:
                 if sys.stdin.isatty() else None)
         except (OSError, ValueError) as exc:
             print('Gaston UI tooling setup incomplete: '+str(exc))
+        from native_hooks import refresh_central_provider_hooks
+        import readiness
+        refresh_central_provider_hooks(ROOT)
+        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=cfg.get('preferences',{}).get('setup_language') or 'en')
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
         fail('Engineering Lead is not configured. Run dev init.')
