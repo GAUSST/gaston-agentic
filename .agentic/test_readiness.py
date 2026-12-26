@@ -87,10 +87,12 @@ class Project(unittest.TestCase):
         self.write('local/setup-status.json', {'ready': True, 'project': str(self.root)})
         (self.root/'.codex').mkdir()
         (self.root/'.codex/hooks.json').write_text('{"version": 1}')
+        self.turned_off = False
         self.blocked, self.approved, self.serena, self.asked = True, False, None, []
         for item in (patch.dict(os.environ, {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(self.root),
                                              'GASTON_GLOBAL_HOME': str(self.machine), 'CODEX_HOME': str(base/'codex')}),
                      patch.object(linux_userns, 'restricted', side_effect=lambda: self.blocked),
+                     patch.object(linux_userns, 'turned_off_by_gaston', side_effect=lambda: self.turned_off),
                      patch.object(network_isolation, 'unavailable_reason', side_effect=lambda: 'refused' if self.blocked else None),
                      patch.object(linux_userns, 'offer', side_effect=self.offer_setting),
                      patch.object(native_hooks, 'hook_configuration_issues', return_value=[]),
@@ -155,7 +157,7 @@ class UpdatedProjectTests(Project):
             {'schema': 1, 'kind': 'gaston-project', 'engine': 'gaston-agentic-cli', 'created_with': '2.6.0'}))
         lines = []
         ui_quality.reconcile(self.root, retry_dependencies=True, output=lines.append)
-        self.assertTrue(any('Ubuntu setting' in line for line in lines), lines)
+        self.assertTrue(any('Ubuntu' in line for line in lines), lines)
         lines.clear()
         ui_quality.reconcile(self.root, output=lines.append)  # an ordinary start asks instead
         self.assertEqual(lines, [])
@@ -170,6 +172,20 @@ class UpdatedProjectTests(Project):
     def test_another_project_on_this_machine_is_not_asked_about_the_setting_again(self):
         self.start(answer=False)
         (self.local/readiness.ANSWERS).unlink()
+        self.assertNotIn('setting?', self.start())
+
+    def test_a_no_to_turning_the_protection_off_is_not_a_no_to_the_permission(self):
+        self.machine.mkdir()
+        (self.machine/readiness.ANSWERS).write_text(json.dumps({'isolated_checks': 'declined'}))
+        self.assertIn('setting?', self.start())
+        self.assertNotIn('setting?', self.start())
+
+    def test_a_protection_gaston_turned_off_is_offered_back_in_any_project(self):
+        self.blocked, self.turned_off = False, True
+        self.config['project']['discovered_roots'] = {}
+        self.write('config.json', self.config)
+        self.assertTrue(any('turned off on this machine can be turned back on' in line for line in self.announced()))
+        self.assertIn('setting?', self.start())
         self.assertNotIn('setting?', self.start())
 
     def test_a_changed_hook_command_needs_a_new_review(self):

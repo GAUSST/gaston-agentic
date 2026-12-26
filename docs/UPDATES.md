@@ -1,5 +1,11 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- On Ubuntu 24.04 and later, isolated backend, API and browser checks no longer need Ubuntu's protection turned off. Gaston adds a permission for itself only, after a yes, and the protection stays on for the rest of the machine. Where Ubuntu already includes such a permission, installing the standard `bubblewrap` package is enough, and Gaston asks nothing if it is there.
+- If you let v2.8.0 or v2.9.0 turn that protection off, the next `dev` offers to turn it back on. The checks keep working.
+- An earlier no to turning the protection off does not count as a no to this permission, so `dev` asks once more. See [Allow the checks on Ubuntu 24.04](GUIDE.md#allow-the-checks-on-ubuntu-2404).
+
 ## v2.9.0
 
 Setting up a project with `dev init` is now one screen, and one Enter accepts the suggested setup. Your commands, models and reasoning levels stay the same.

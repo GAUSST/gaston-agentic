@@ -25,6 +25,9 @@ import sys
 from typing import Callable
 
 ANSWERS = 'setup-answers.json'
+# Not 'isolated_checks', which holds answers to the question v2.8.0 and v2.9.0
+# asked: turning Ubuntu's protection off. A no to that is not a no to this.
+ISOLATED_CHECKS_ANSWER = 'isolated_checks_permission'
 
 
 @dataclass
@@ -92,7 +95,7 @@ def isolated_checks(context) -> str | None:
     checking = _tr(context, 'Checking the testing tools', 'Vérification des outils de test')
     with busy(checking):
         reason = unavailable_reason()
-    if reason is None or not linux_userns.restricted():
+    if not linux_userns.needs_permission(lambda: reason):
         return reason
     outcome = linux_userns.offer(interactive=context.interactive, ask=context.ask,
                                  probe=unavailable_reason, lang=context.lang)
@@ -100,19 +103,22 @@ def isolated_checks(context) -> str | None:
         reason = unavailable_reason()
     if outcome == 'not_attempted':
         return reason and reason + '. ' + linux_userns.blocked_hint()  # The offer explains it otherwise.
-    if reason is not None:
-        _remember(_machine(), 'isolated_checks', outcome)
+    if outcome != 'applied':
+        _remember(_machine(), ISOLATED_CHECKS_ANSWER, outcome)
     return reason
 
 
 def _isolated_checks_problem(context):
     from network_isolation import unavailable_reason
     import linux_userns
+    if linux_userns.turned_off_by_gaston():  # Concerns the machine, whatever this project checks.
+        return _tr(context, 'An Ubuntu protection that Gaston turned off on this machine can be turned back on.',
+                            'Une protection d’Ubuntu que Gaston a désactivée sur cette machine peut être réactivée.')
     # The setting is a cheap file read. Only then look at the project and probe.
     if not linux_userns.restricted() or not _uses_isolated_checks(context) or unavailable_reason() is None:
         return None
-    return _tr(context, 'An Ubuntu setting blocks isolated backend, API and browser checks on this machine.',
-                        'Un réglage Ubuntu bloque les vérifications backend, API et navigateur isolées sur cette machine.')
+    return _tr(context, 'Ubuntu blocks isolated backend, API and browser checks until Gaston has its own permission.',
+                        'Ubuntu bloque les vérifications backend, API et navigateur isolées tant que Gaston n’a pas sa propre autorisation.')
 
 
 # Codex hook approval -------------------------------------------------------
@@ -233,7 +239,7 @@ def _serena_problem(context):
 
 STEPS = (
     Step('isolated_checks', _isolated_checks_problem, isolated_checks,
-         lambda context: 'isolated_checks' in _read(_machine()/ANSWERS)),
+         lambda context: ISOLATED_CHECKS_ANSWER in _read(_machine()/ANSWERS)),
     Step('codex_hooks', _codex_hooks_problem, _offer_codex_hooks, _codex_hooks_answered),
     Step('serena', _serena_problem, lambda context: serena(context, required=False),
          lambda context: 'serena' in _read(context.local/ANSWERS)),
