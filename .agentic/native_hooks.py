@@ -52,6 +52,22 @@ def atomic_json(path: Path, obj: dict):
         if os.path.exists(temporary): os.unlink(temporary)
 
 
+def in_workspace(cwd: object) -> bool:
+    """A conversation belongs to this project wherever its shell has moved inside it.
+
+    Claude Code reports the current shell folder, so an exact comparison turned
+    every guard off after one `cd backend`. Provider worktrees are separate
+    checkouts used by native subagents and keep their own native rules.
+    """
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    try:
+        relative = Path(cwd).resolve().relative_to(ROOT.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return relative.parts[:2] not in (('.claude', 'worktrees'), ('.codex', 'worktrees'))
+
+
 def registered_role(provider: str, event: dict) -> str | None:
     """Resolve ONLY explicitly enrolled role+session+workspace combinations."""
     if provider not in ('codex','claude') or not isinstance(event,dict): return None
@@ -59,9 +75,7 @@ def registered_role(provider: str, event: dict) -> str | None:
     try:
         from session_store import Store
         sid=event.get('session_id')
-        cwd=event.get('cwd')
-        if not isinstance(sid,str) or not isinstance(cwd,str): return None
-        if Path(cwd).resolve()!=ROOT.resolve(): return None
+        if not isinstance(sid,str) or not in_workspace(event.get('cwd')): return None
         return Store(ROOT).enrolled_role(provider,sid)
     except (OSError,KeyError,ValueError,TypeError,RuntimeError):
         return None
@@ -128,7 +142,7 @@ def block_native_builder_tool(event):
     tool=str(event.get('tool_name',''))
     if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
     try:
-        paths=_native_edit_paths(tool,event.get('tool_input'))
+        paths=_event_edit_paths(tool,event)
         if not paths or any(not isinstance(name,str) for name in paths):
             raise ValueError('Unrecognized direct edit input')
         for name in paths:
@@ -164,6 +178,16 @@ def _claude_memory_target(value, event, provider):
         return False
 
 
+def _event_edit_paths(tool, event):
+    """Read a relative edit path from the folder the provider reported it in."""
+    paths = _native_edit_paths(tool, event.get('tool_input'))
+    cwd = event.get('cwd')
+    if not in_workspace(cwd) or Path(cwd).resolve() == ROOT.resolve():
+        return paths
+    return [os.path.normpath(Path(cwd).resolve() / name)
+            if isinstance(name, str) and name and not Path(name).is_absolute() else name for name in paths]
+
+
 def _native_edit_paths(tool, info):
     """Extract paths from known provider editing tools, not arbitrary shell."""
     if tool in ('apply_patch','ApplyPatch'):
@@ -190,7 +214,7 @@ def block_native_reviewer_tool(event: dict, provider=None):
     if tool not in _NATIVE_FILE_EDITS and tool not in _LOCAL_FILESYSTEM_WRITES:return
     import orchestration as orch
     try:
-        paths=_native_edit_paths(tool,event.get('tool_input'))
+        paths=_event_edit_paths(tool,event)
         if not paths or any(not isinstance(p,str) for p in paths):
             raise ValueError('Unrecognized direct edit input')
         names=[]
@@ -312,10 +336,10 @@ def receive(provider: str, event: dict) -> str:
     role=registered_role(provider,event)
     if (event.get('hook_event_name')=='PreToolUse'
             and (role=='builder' or (role is None and os.environ.get('GASTON_BUILDER_TASK_ID')))
-            and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve()):
+            and in_workspace(event.get('cwd'))):
         block_native_builder_tool(event)
     if role is None:
-        if event.get('hook_event_name')=='PreToolUse' and event.get('cwd') and Path(event['cwd']).resolve()==ROOT.resolve():
+        if event.get('hook_event_name')=='PreToolUse' and in_workspace(event.get('cwd')):
             from session_store import Store
             store=Store(ROOT)
             for candidate in ('claude','codex'):
