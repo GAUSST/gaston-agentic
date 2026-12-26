@@ -521,9 +521,9 @@ def _run_macos_worker(operation, root, relative_path, options, timeout, database
                 [sys.executable, '-I', str(Path(__file__).resolve()), '--worker', operation, payload],
                 cwd=root, env=current.environment(os.environ),
                 timeout=timeout + (120 if database else 0), cancel=VERIFICATION_CANCEL.get())
-    except macos_isolation.LocalServiceAppeared as exc:
+    except macos_isolation.LocalServiceReached as exc:
         return {**blocked(str(exc) + '; no unrestricted retry', unknown=True),
-                'reason_code': 'LOCAL_SERVICE_APPEARED'}
+                'reason_code': 'LOCAL_SERVICE_REACHED'}
     except macos_isolation.SeatbeltUnavailable as exc:
         return blocked(str(exc) + '; no unrestricted retry', unknown=launched)
     except subprocess.TimeoutExpired:
@@ -542,9 +542,12 @@ def _run_macos_worker(operation, root, relative_path, options, timeout, database
         return blocked('Could not verify isolated worker response', unknown=True)
     return {**record, 'network_allowed': False, 'network_policy': 'offline',
             'network_enforced': True, 'docker_allowed': False,
+            'local_ports_opened_by_others': current.foreign_ports,
+            'local_ports_with_unidentified_connections': current.unattributed_ports,
             'network_scope': 'macOS Seatbelt sandbox inherited by every process; loopback TCP only; local services '
-                             'that were already running denied; run stopped if another program opened a local '
-                             'port, sampled twice a second; not a private network or a filesystem sandbox'}
+                             'that were already running denied; a service another program starts during the check '
+                             'is not denied: the check is stopped when seen connecting to it, but a very short '
+                             'connection can be missed; not a private network or a filesystem sandbox'}
 
 
 def _run_worker(operation, root, relative_path, options, timeout, database, directory, *, docker_directory=None, docker_backend_host=None):

@@ -100,13 +100,16 @@ macOS offers no private network namespace to an ordinary program. Gaston runs th
 |---|---|---|
 | Outside connections, datagrams and name lookups | Blocked | Blocked |
 | Local services already running, TCP and Unix sockets | Not visible | Denied by port and path |
-| Local TCP service another program starts during the check | Not visible | Detected twice a second; the check stops and is blocked with `LOCAL_SERVICE_APPEARED`. The macOS printing service (port 631) starts on demand, so its port is always denied instead |
+| Local TCP service another program starts during the check | Not visible | Not blocked. The check stops with `LOCAL_SERVICE_REACHED` when Gaston sees it connect to one, but a very short connection can be missed |
+| macOS printing service (port 631), which starts on demand | Not visible | Always denied |
 | Starting programs through the system (launchd, Launch Services, Apple events) | Separate process space | Denied |
 | Process cleanup | Private process space | Every process carrying the sandbox is found and stopped, or the check is blocked |
 | Connections from outside to a server the check opens | Impossible | Possible while the check runs, as for any local development server |
 | Filesystem | Not restricted | Not restricted |
 
 Before project code runs, the worker tests this boundary from inside: a service that was already running, an outside address and a signal to another program must all be refused, and its own loopback and Unix sockets must work. `network_enforced=true` is recorded only after that test, a clean watch and a confirmed cleanup.
+
+A port that another program opens during a check does not stop it. The result lists such ports in `local_ports_opened_by_others`. While one is open, Gaston looks at the connections of the Mac up to twenty times a second. It lists the port in `local_ports_with_unidentified_connections` when something connected and the program behind it can no longer be named. A connection that is reset between two looks leaves no trace.
 
 Known differences for project tests on macOS:
 

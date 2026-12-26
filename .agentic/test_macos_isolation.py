@@ -59,37 +59,75 @@ class PolicyTests(unittest.TestCase):
 
     def test_the_printing_service_may_start_during_a_check(self):
         self.assertIn(631, mac.ON_DEMAND_PORTS)
-        watcher = mac.Watcher(None, mac.ON_DEMAND_PORTS)
-        with patch.object(mac, 'listeners', return_value={('127.0.0.1', 631), ('::1', 631)}):
+        watcher = mac.Watcher(self.Members(), mac.ON_DEMAND_PORTS)
+        with patch.object(mac, 'tcp_table', return_value=self.HEADER + self.row('127.0.0.1.631', '*.*', 'LISTEN', 'cupsd:9')):
             watcher.inspect()
-        self.assertIsNone(watcher.found)
+        self.assertEqual(watcher.foreign, set())
 
     def test_a_path_cannot_add_rules_to_the_profile(self):
         with self.assertRaises(mac.SeatbeltUnavailable):
             self.profile(root='/a\n(allow network*)')
 
-    def watcher(self, snapshots, owned):
-        watcher = mac.Watcher(None, {1})
-        with patch.object(mac, 'listeners', side_effect=snapshots), \
-             patch.object(watcher, '_owned', side_effect=owned):
-            watcher.inspect()
-        return watcher.found
+    HEADER = ('Active Internet connections (including servers)\n'
+              'Proto Recv-Q Send-Q  Local Address  Foreign Address  (state)  rxbytes txbytes rhiwat shiwat process:pid state options\n')
 
-    def test_only_a_lasting_listener_of_another_program_stops_a_check(self):
-        old, new = ('127.0.0.1', 1), ('*', 9000)
-        self.assertIsNone(self.watcher([{old}], []))
-        self.assertIsNone(self.watcher([{old, ('::1', 1)}], []))
-        self.assertIsNone(self.watcher([{old, new}], [{new}]))
-        self.assertIsNone(self.watcher([{old, new}, {old}], [set(), set()]))
-        self.assertIsNone(self.watcher([{old, new}, {old, new}], [set(), {new}]))
-        self.assertEqual(self.watcher([{old, new}, {old, new}], [set(), set()]), 9000)
+    @staticmethod
+    def row(local, remote, state, owner):
+        return 'tcp4 0 0 %s %s %s 10 20 131072 131072 %s 00102 00000008\n' % (local, remote, state, owner)
+
+    def test_the_owner_of_a_connection_is_read_from_old_and_new_netstat(self):
+        text = self.HEADER + ''.join(self.row('127.0.0.1.50001', '127.0.0.1.9000', 'TIME_WAIT', owner)
+                                     for owner in ('Google Chrome He:812', '812 0', 'a:b:812'))
+        self.assertEqual(mac.parse_connections(text), [('127.0.0.1', 50001, '127.0.0.1', 9000, 812)]*3)
+        self.assertEqual(mac.parse_connections(self.HEADER + self.row('*.9000', '*.*', 'LISTEN', 'x:812')), [])
+
+    class Members:
+        def __init__(self, pids=()): self.pids = pids
+        def processes(self): return list(self.pids)
+        def contains(self, pid): return pid in self.pids
+
+    def watcher(self, *tables, owned=(), members=()):
+        watcher = mac.Watcher(self.Members(members), {1})
+        tables = [self.HEADER + ''.join(self.row(*row) for row in table) for table in tables]
+        with patch.object(mac, 'tcp_table', side_effect=lambda: tables.pop(0) if len(tables) > 1 else tables[0]), \
+             patch.object(mac, '_alive', side_effect=lambda pid: pid == 500), \
+             patch.object(watcher, '_owned', return_value=set(owned)):
+            for _ in range(2):
+                watcher.inspect()
+        return watcher
+
+    OLD, NEW = ('127.0.0.1.1', '*.*', 'LISTEN', 'db:500'), ('*.9000', '*.*', 'LISTEN', 'editor:500')
+
+    def test_a_port_opened_by_another_program_does_not_stop_a_check(self):
+        watcher = self.watcher([self.OLD, self.NEW])
+        self.assertEqual((watcher.found, watcher.foreign, watcher.unattributed), (None, {9000}, set()))
+        for name, watcher in (('already denied', self.watcher([self.OLD])),
+                              ('opened by the check', self.watcher([self.NEW], owned={('*', 9000)})),
+                              ('closed at once', self.watcher([self.NEW], [self.OLD]))):
+            with self.subTest(name):
+                self.assertEqual((watcher.found, watcher.foreign), (None, set()))
+
+    def test_only_a_connection_of_the_check_itself_stops_it(self):
+        def connected(pid, state='TIME_WAIT', port=9000):
+            return self.watcher([self.NEW, ('127.0.0.1.50001', '127.0.0.1.%d' % port, state, 'node:%d' % pid)], members=[700])
+        self.assertEqual(connected(700).found, 9000)
+        self.assertEqual(connected(700, 'ESTABLISHED').found, 9000)
+        self.assertIsNone(connected(700, port=9001).found)
+        other = connected(500)
+        self.assertEqual((other.found, other.unattributed), (None, set()))
+
+    def test_a_connection_nobody_can_be_named_for_is_reported(self):
+        gone = self.watcher([self.NEW, ('127.0.0.1.50001', '127.0.0.1.9000', 'TIME_WAIT', 'curl:600')], members=[700])
+        service_side = self.watcher([self.NEW, ('127.0.0.1.9000', '127.0.0.1.50001', 'TIME_WAIT', 'editor:500')], members=[700])
+        for watcher in (gone, service_side):
+            self.assertEqual((watcher.found, watcher.unattributed), (None, {9000}))
 
     def test_worker_result_is_never_enforced_after_a_boundary_failure(self):
         class Current:
             boundary = {}
             def environment(self, inherited): return {}
             def execute(self, *args, **kwargs): raise self.failure
-        for failure, code in ((mac.LocalServiceAppeared('port 9000'), 'LOCAL_SERVICE_APPEARED'),
+        for failure, code in ((mac.LocalServiceReached('port 9000'), 'LOCAL_SERVICE_REACHED'),
                               (mac.SeatbeltUnavailable('not stopped'), 'NETWORK_ISOLATION_UNAVAILABLE'),
                               (InterruptedError(), 'VERIFICATION_CANCELLED'),
                               (subprocess.TimeoutExpired('x', 1), 'NETWORK_ISOLATION_UNAVAILABLE')):
@@ -253,12 +291,54 @@ time.sleep(float(sys.argv[1]))
             self.execute(source, 60, cancel=cancel, during=lambda: (time.sleep(2), cancel.set()))
         self.assert_gone([path.name[4:] for path in self.root.glob('pid-*')])
 
-    def test_a_service_started_by_somebody_else_stops_the_check(self):
-        opened = []
-        self.addCleanup(lambda: [server.close() for server in opened])
-        with self.assertRaisesRegex(mac.LocalServiceAppeared, 'Another program opened local port'):
-            self.execute('import time; time.sleep(30)',
-                         during=lambda: (time.sleep(1), opened.append(socket.create_server(('127.0.0.1', 0)))))
+    def later_service(self, close_first=False, hold=0):
+        """A program that starts a service after the check began."""
+        def serve():
+            time.sleep(1)
+            server = socket.create_server(('127.0.0.1', 0))
+            self.addCleanup(server.close)
+            self.port = server.getsockname()[1]
+            (self.root/'port.new').write_text(str(self.port))
+            (self.root/'port.new').rename(self.root/'port')
+            while True:
+                try:
+                    client = server.accept()[0]
+                except OSError:
+                    return
+                time.sleep(hold)
+                if not close_first:
+                    client.recv(1)
+                client.close()
+        return serve
+
+    FIND = '''
+import os, socket, subprocess, sys, time
+while not os.path.exists('port'): time.sleep(.05)
+port = int(open('port').read())
+'''
+
+    def test_a_service_started_by_somebody_else_does_not_stop_the_check(self):
+        serve = self.later_service()
+        def during():
+            threading.Thread(target=serve, daemon=True).start()
+            while not (self.root/'port').exists():
+                time.sleep(.05)
+            for _ in range(5):  # Its own users do not matter either.
+                socket.create_connection(('127.0.0.1', self.port)).close()
+                time.sleep(.2)
+        result = self.execute(self.FIND + "time.sleep(3); print('done')", during=during)
+        self.assertEqual(result.stdout.strip(), 'done', result.stderr)
+        self.assertEqual(self.current.foreign_ports, [self.port])
+        self.assertEqual(self.current.unattributed_ports, [])
+
+    def test_the_check_is_stopped_when_it_connects_to_such_a_service(self):
+        connect = "socket.create_connection(('127.0.0.1', port)).close()"
+        for name, source in (('connection closed at once', connect + "; time.sleep(20)"),
+                             ('last action of the check', connect),
+                             ('open connection', "c = socket.create_connection(('127.0.0.1', port)); time.sleep(20)")):
+            with self.subTest(name), self.assertRaisesRegex(mac.LocalServiceReached, 'another program opened during'):
+                (self.root/'port').unlink(missing_ok=True)
+                self.execute(self.FIND + source, during=self.later_service())
 
     def test_an_on_demand_system_service_neither_stops_the_check_nor_is_reachable(self):
         with socket.socket() as service:
