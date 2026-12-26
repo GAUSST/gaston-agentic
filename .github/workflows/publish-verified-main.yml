@@ -60,6 +60,7 @@ jobs:
               validate_new_release(tag, latest['tag_name'])
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   out.write("tag="+tag+"\n")
+                  out.write("previous="+latest["tag_name"]+"\n")
           PY
       - name: Sign candidate tag if needed and verify publisher signature
         if: steps.candidate.outputs.tag != ''
@@ -68,6 +69,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
           TAG: ${{ steps.candidate.outputs.tag }}
+          PREVIOUS: ${{ steps.candidate.outputs.previous }}
           SIGNING_KEY: ${{ secrets.GASTON_RELEASE_SIGNING_KEY }}
           SIGNING_PASSPHRASE: ${{ secrets.GASTON_RELEASE_SIGNING_PASSPHRASE }}
           SIGNING_FINGERPRINT: ${{ vars.GASTON_RELEASE_SIGNING_FINGERPRINT }}
@@ -97,6 +99,10 @@ jobs:
             git -c user.name='Gaston Release' -c user.email="$SIGNING_EMAIL" \
               -c user.signingkey="$SIGNING_FINGERPRINT" -c gpg.program="$wrapper" \
               -c gpg.format=openpgp tag -s "$TAG" "$VERIFIED_SHA" -m "Gaston $TAG"
+            # Published tags are never replaced, so refuse a key that existing
+            # installations do not trust before the tag leaves this runner.
+            signed_commit="$(git cat-file tag "$TAG" | python .agentic/release_audit.py --signed-tag "$TAG" --previous "$PREVIOUS")"
+            test "$signed_commit" = "$VERIFIED_SHA"
             git push origin "refs/tags/$TAG"
             unset SIGNING_PASSPHRASE
           fi
@@ -108,6 +114,9 @@ jobs:
           jq -e --arg tag "$TAG" --arg sha "$VERIFIED_SHA" \
             '.tag == $tag and .object.type == "commit" and .object.sha == $sha and .verification.verified == true and .verification.reason == "valid"' \
             <<<"$obj" > /dev/null
+          signed_commit="$(jq -j '.verification.payload + .verification.signature' <<<"$obj" \
+            | python .agentic/release_audit.py --signed-tag "$TAG" --previous "$PREVIOUS")"
+          test "$signed_commit" = "$VERIFIED_SHA"
       - name: Publish signed release
         if: steps.candidate.outputs.tag != ''
         env:

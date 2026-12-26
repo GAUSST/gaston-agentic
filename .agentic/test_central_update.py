@@ -96,6 +96,7 @@ class CentralUpdaterTests(unittest.TestCase):
     def test_global_update_authenticates_through_signed_archive_activation(self):
         import updater
         import zipfile
+        from test_updater import ReleaseKey, signed_tag
         from urllib.error import HTTPError
         from unittest.mock import MagicMock
         tag = "v7.8.9"
@@ -106,11 +107,11 @@ class CentralUpdaterTests(unittest.TestCase):
                 bundle.writestr("release/" + rel, data)
         prefix = "https://api.github.com/repos/GAUSST/gaston-agentic/"
         sha, signed_sha = "a"*40, "b"*40
+        key = ReleaseKey("release")
         responses = {
             prefix+"releases/latest": {"tag_name":tag, "published_at":"2026-12-01T00:00:00Z"},
             prefix+"git/ref/tags/"+tag: {"object":{"type":"tag","sha":signed_sha}},
-            prefix+"git/tags/"+signed_sha: {"tag":tag,"verification":{"verified":True,"reason":"valid"},
-                                            "object":{"type":"commit","sha":sha}},
+            prefix+"git/tags/"+signed_sha: signed_tag(key, tag, sha),
             prefix+"zipball/"+sha: archive.getvalue(),
         }
         seen = []
@@ -130,6 +131,7 @@ class CentralUpdaterTests(unittest.TestCase):
         with patch.dict(os.environ, {"GASTON_GLOBAL_HOME":str(self.root)}), \
              patch("importlib.metadata.version", return_value="2.3.7"), \
              patch.object(updater, "_github_token", return_value="fixture_token"), \
+             patch.object(updater, "TRUSTED_RELEASE_KEYS", key.trusted()), \
              patch.object(updater, "build_opener") as build, \
              patch("central_update._refresh_project_hooks"):
             build.return_value.open.side_effect = open_request
@@ -142,6 +144,21 @@ class CentralUpdaterTests(unittest.TestCase):
             self.assertEqual(seen, list(responses))
             self.assertEqual(len(prompts), 2)
             self.assertEqual(central_update.active_path(self.root), self.root / "versions" / tag)
+
+            # A newer release from an untrusted key changes nothing, and rolling
+            # back stays available because it only uses installed versions.
+            newer = "v7.9.0"
+            responses[prefix+"releases/latest"] = {"tag_name":newer, "published_at":"2026-12-02T00:00:00Z"}
+            responses[prefix+"git/ref/tags/"+newer] = {"object":{"type":"tag","sha":signed_sha}}
+            responses[prefix+"git/tags/"+signed_sha] = signed_tag(ReleaseKey("someone else"), newer, sha)
+            seen.clear()
+            with self.assertRaisesRegex(updater.UpdateError, "not a Gaston release key"):
+                central_update.command([], confirm=lambda _: self.fail("unexpected prompt"))
+            self.assertNotIn(prefix+"zipball/"+sha, seen)
+            self.assertEqual(central_update.active_path(self.root), self.root / "versions" / tag)
+            self.assertEqual(central_update.command(
+                ["--rollback"], confirm=lambda _: "ROLLBACK v2.3.7"), 0)
+            self.assertFalse(central_update.pointer_file(self.root).exists())
 
     def test_global_update_default_yes_and_no(self):
         manifest, payload = candidate()
