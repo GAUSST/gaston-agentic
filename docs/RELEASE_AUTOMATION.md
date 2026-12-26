@@ -25,4 +25,14 @@ After the one-time setup, merge a versioned PR with successful checks. The main 
 
 Users only run `dev update` from their project after the release is published. They never need the source checkout or signing credentials.
 
-These two repository-only files are intentionally outside the install manifest: old clients enforce a fixed allowed-path list, and the publication workflow is not part of the installed runtime.
+## When GitHub has no macOS machine
+
+GitHub sometimes gives up on a macOS job after about 15 minutes in its queue without ever starting it. The validation run then fails although nothing was tested. `retry-unassigned-runners.yml` waits 10 minutes and runs those jobs again on the same commit, for at most 8 attempts in total. Jobs that already passed are kept.
+
+A shortage is never counted as a pass. The run stays failed, and no release is published, until every macOS job has run and passed. A real failure in any job, even next to a shortage, stops the automatic retries. So do a newer commit on the branch and a person starting another attempt.
+
+If all attempts run out, open the failed validation run and choose **Re-run failed jobs** when capacity returns. A successful attempt on the current main commit publishes the release as usual.
+
+A newer commit on a branch or pull request cancels that branch's older validation run. Runs on main are never cancelled this way.
+
+These repository-only files are intentionally outside the install manifest: old clients enforce a fixed allowed-path list, and the publication workflow is not part of the installed runtime.
