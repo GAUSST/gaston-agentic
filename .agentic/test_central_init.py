@@ -62,10 +62,31 @@ class CentralProjectBootstrapTests(unittest.TestCase):
                          'Decision: keep architecture\n')
 
     def test_uninitialized_project_does_not_auto_initialize(self):
-        result = self.dev('--help')
+        result = self.dev('sessions')
         self.assertEqual(result.returncode, 2)
         self.assertIn('No Gaston project found', result.stderr)
         self.assertFalse((self.project / '.gaston').exists())
+
+    def test_help_and_option_errors_need_no_project(self):
+        for mode in ('central', 'auto'):
+            self.env['GASTON_ENGINE_MODE'] = mode
+            for arguments, code, text in ((('--help',), 0, 'dev uninstall'), (('init', '--help'), 0, '--lang'),
+                                          (('init', '--lang', 'de'), 2, 'invalid choice'), (('init', '--language'), 2, 'unrecognized')):
+                with self.subTest(mode=mode, arguments=arguments):
+                    result = self.dev(*arguments)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    self.assertIn(text, result.stdout + result.stderr)
+        self.assertFalse((self.project / '.gaston').exists())
+
+    def test_init_options_work_in_a_new_project(self):
+        for mode, option in (('auto', ('--lang', 'fr')), ('auto', ('--non-interactive',)), ('central', ('--yes',))):
+            with self.subTest(mode=mode, option=option):
+                self.env['GASTON_ENGINE_MODE'] = mode
+                project = self.project / option[-1].strip('-')
+                project.mkdir()
+                result = self.dev('init', *option, cwd=project)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((project / '.gaston/project.json').is_file())
 
     def test_setup_alias_is_rejected_with_native_init_guidance(self):
         result = self.dev('init', '--setup')
