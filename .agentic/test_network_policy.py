@@ -403,12 +403,18 @@ HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 
 class PublicIsolationBoundaryTests(unittest.TestCase):
     def test_unavailable_isolation_blocks_backend_and_api_before_execution(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with patch.object(network_isolation, 'isolated_command',
+        import macos_isolation
+        for platform in ('linux', 'darwin', 'win32'):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(network_isolation.sys, 'platform', platform), \
+                 patch.object(network_isolation, '_host_socket_paths', return_value=[]), \
+                 patch.object(network_isolation, 'isolated_command',
                               side_effect=network_isolation.IsolationUnavailable('unavailable')), \
+                 patch.object(macos_isolation, 'session',
+                              side_effect=macos_isolation.SeatbeltUnavailable('unavailable')), \
                  patch.object(backend_runner, '_run') as backend, \
                  patch.object(managed_backend, '_run') as api:
+                root = Path(tmp)
                 for result in (backend_runner.run(root, 'backend'),
                                managed_backend.run(root, 'backend')):
                     self.assertEqual(result['status'], 'blocked')

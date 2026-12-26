@@ -510,11 +510,13 @@ def _run_macos_worker(operation, root, relative_path, options, timeout, database
     if operation == 'web_browser' and options.get('visible') is True:
         return {**blocked('Visible isolated Chromium currently requires Linux'),
                 'reason_code': 'VISIBLE_DISPLAY_UNAVAILABLE'}
+    launched = False
     try:
         with macos_isolation.session(root) as current:
             payload = json.dumps({'root': str(root), 'project': relative_path, 'options': options,
                                   'database': database, 'database_directory': directory,
                                   'macos_boundary': current.boundary})
+            launched = True
             result = current.execute(
                 [sys.executable, '-I', str(Path(__file__).resolve()), '--worker', operation, payload],
                 cwd=root, env=current.environment(os.environ),
@@ -523,7 +525,7 @@ def _run_macos_worker(operation, root, relative_path, options, timeout, database
         return {**blocked(str(exc) + '; no unrestricted retry', unknown=True),
                 'reason_code': 'LOCAL_SERVICE_APPEARED'}
     except macos_isolation.SeatbeltUnavailable as exc:
-        return blocked(str(exc) + '; no unrestricted retry', unknown=True)
+        return blocked(str(exc) + '; no unrestricted retry', unknown=launched)
     except subprocess.TimeoutExpired:
         return blocked('Isolated verification timed out; no unrestricted retry', unknown=True)
     except InterruptedError:
