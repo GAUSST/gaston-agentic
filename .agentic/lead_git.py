@@ -51,7 +51,7 @@ def _repo(root: Path, project: dict | None, repo_path: str) -> Path:
 
 
 def _status_entries(repo: Path) -> list[dict]:
-    status = _git(repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', *workspace_git.git_exclusion_pathspecs())
+    status = _git(repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', *workspace_git.git_exclusion_pathspecs(repo))
     if status.returncode != 0:
         raise ValueError('Git status failed: ' + _text(status.stderr, 500))
     fields = status.stdout.split(b'\0')
@@ -118,7 +118,7 @@ def inspect(root: Path, project: dict | None = None, *, repository: str | None =
                     'counts': counts, 'changed_files_total': len(changes),
                     'changes': changes[:MAX_FILES], 'truncated': len(changes) > MAX_FILES}
             if diff:
-                patch = _git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', '.', *workspace_git.git_exclusion_pathspecs()) if head.returncode == 0 else None
+                patch = _git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', '.', *workspace_git.git_exclusion_pathspecs(repo)) if head.returncode == 0 else None
                 if patch is not None and patch.returncode == 0:
                     item['diff'] = _text(patch.stdout)
                     item['diff_truncated'] = len(patch.stdout) > MAX_DIFF

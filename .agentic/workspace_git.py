@@ -19,6 +19,10 @@ EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh
 UNTRACKED_CACHES = {'__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.hypothesis',
                     '.nyc_output', '.next', '.nuxt', '.svelte-kit', '.angular', '.turbo',
                     '.parcel-cache', 'playwright-report', 'test-results'}
+# Build output, unless a file inside is of a kind that builds do not emit there:
+# app/build/page.tsx is a route and internal/build/plan.go a package.
+OUTPUT_FOLDERS = {'build', 'dist', 'target'}
+HANDWRITTEN = {'.ts', '.tsx', '.jsx', '.vue', '.svelte', '.dart', '.go', '.rb', '.php', '.swift'}
 INLINE_UNTRACKED_BYTES = 15 * 1024 * 1024
 _LARGE_DIGESTS: dict[tuple, str] = {}
 
@@ -34,7 +38,15 @@ def private_environment_path(relative: str | os.PathLike) -> bool:
 def is_excluded_path(relative: str | os.PathLike) -> bool:
     """Whether a workspace-relative Git path belongs to private/tool or generated state."""
     value = os.fspath(relative).replace('\\', '/')
-    return private_environment_path(value) or any(part in EXCLUDED for part in value.split('/') if part not in ('', '.'))
+    reserved = EXCLUDED.intersection(value.split('/'))
+    return private_environment_path(value) or bool(reserved - OUTPUT_FOLDERS) or (
+        bool(reserved) and not is_handwritten(value))
+
+
+def is_handwritten(relative: str | os.PathLike) -> bool:
+    """Source by its own type, wherever it is stored. Generated .d.ts files are not."""
+    name = os.fspath(relative).replace('\\', '/').rsplit('/', 1)[-1]
+    return name not in EXCLUDED and Path(name).suffix in HANDWRITTEN and not name.endswith('.d.ts')
 
 
 def is_untracked_noise(relative: str | os.PathLike) -> bool:
@@ -43,7 +55,41 @@ def is_untracked_noise(relative: str | os.PathLike) -> bool:
         UNTRACKED_CACHES.intersection(os.fspath(relative).replace('\\', '/').split('/')))
 
 
-def git_exclusion_pathspecs() -> list[str]:
+def _output_folder_pathspecs(repo: Path) -> list[str] | None:
+    """Exclusions that keep handwritten source visible; None when there is none.
+
+    Git cannot re-include a path below an exclusion, so the folders that hold
+    source are described by what to leave out of them.
+    """
+    inside = [f':(glob)**/{name}/**' for name in sorted(OUTPUT_FOLDERS)]
+    listed = _run(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *inside], cwd=repo)
+    removed = _run(['diff', '--cached', '--no-renames', '--name-only', '-z', 'HEAD', '--', *inside], cwd=repo)
+    names = {os.fsdecode(name) for result in (listed, removed) if result is not None and not result.returncode
+             for name in result.stdout.split(b'\0') if name}
+    if not any(not is_excluded_path(name) for name in names):
+        return None
+    folders: dict[str, set[str]] = {}
+    for name in names:
+        parts = name.split('/')
+        first = next(i for i, part in enumerate(parts) if part in OUTPUT_FOLDERS)
+        folders.setdefault('/'.join(parts[:first+1]), set()).add(name)
+    specs = set()
+    for folder, files in folders.items():
+        generated = {name for name in files if is_excluded_path(name)}
+        if generated == files:
+            specs.add(':(exclude,literal)' + folder)
+            continue
+        escaped = ''.join('\\' + ch if ch in '*?[]\\' else ch for ch in folder)
+        for name in generated:
+            suffix = '.d.ts' if name.endswith('.d.ts') else Path(name).suffix
+            if suffix and suffix not in HANDWRITTEN and not set(suffix) & set('*?[]\\'):
+                specs.add(f':(exclude,glob){escaped}/**/*{suffix}')
+            else:
+                specs.add(':(exclude,literal)' + name)
+    return sorted(specs)
+
+
+def git_exclusion_pathspecs(repo: Path) -> list[str]:
     """Git pathspecs excluding reserved directories and private state at every depth."""
     # Git exclusion pathspecs always win over inclusions. Match the complement
     # of the exact placeholder filename instead of excluding all .env* files.
@@ -53,8 +99,9 @@ def git_exclusion_pathspecs() -> list[str]:
     private_names += [example+'?*']
     env_patterns=[pattern for name in private_names for pattern in
                   (f':(exclude,glob,icase)**/{name}', f':(exclude,glob,icase)**/{name}/**')]
-    return [pattern for name in sorted(EXCLUDED)
-            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')] + env_patterns + [
+    outputs = _output_folder_pathspecs(repo)
+    return [pattern for name in sorted(EXCLUDED - (OUTPUT_FOLDERS if outputs is not None else set()))
+            for pattern in (f':(exclude,glob)**/{name}', f':(exclude,glob)**/{name}/**')] + (outputs or []) + env_patterns + [
                 ':(exclude,glob,icase)**/.env.example/**']
 
 
@@ -278,7 +325,7 @@ def clean(root: Path, project: dict | None = None) -> bool:
         # Untracked entries are listed one by one: a collapsed folder name cannot
         # show that it only contains caches or another reviewed repository.
         state = _run(['status', '--porcelain', '-z', '--untracked-files=no',
-                      '--', '.', *git_exclusion_pathspecs()], cwd=repo)
+                      '--', '.', *git_exclusion_pathspecs(repo)], cwd=repo)
         new = _untracked(repo, covered)
         if state is None or state.returncode or new is None:
             raise ValueError(f'Cannot inspect Git working tree: {repo}')
@@ -305,7 +352,8 @@ def tree_entries(folder: Path, base: Path):
     """Every entry below folder except private and generated ones; links are not followed."""
     for current, dirs, files in os.walk(folder, followlinks=False):
         here = Path(current)
-        dirs[:] = sorted(d for d in dirs if not is_untracked_noise((here/d).relative_to(base)))
+        # Output folders are searched too: handwritten source may be inside.
+        dirs[:] = sorted(d for d in dirs if d in OUTPUT_FOLDERS or not is_untracked_noise((here/d).relative_to(base)))
         for name in sorted([*dirs, *files]):
             if not is_untracked_noise((here/name).relative_to(base)):
                 yield here/name
@@ -358,10 +406,10 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
         import workspace_snapshot as snapshot
         _,after,indices=local
         digest.update(b'\0filesystem-v1\0'+snapshot.fingerprint(after,review_documents=review_documents,indices=indices).encode('ascii'))
-    excludes = git_exclusion_pathspecs()
     for repo in repos:
         digest.update(str(repo.relative_to(root)).encode() + b'\0')
         head = _run(['rev-parse', 'HEAD'], cwd=repo)
+        excludes = git_exclusion_pathspecs(repo)
         review_excludes=[]
         if review_documents:
             from acceptance_audit import review_only_document
@@ -393,9 +441,9 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
                 return None
     return digest.hexdigest()
 
-def _changed_entries(root: Path, repo: Path, excludes: list[str], covered) -> list[Path]:
+def _changed_entries(root: Path, repo: Path, covered) -> list[Path]:
     """Both sides of every change: a moved file also reports the path it left."""
-    changed = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *excludes], cwd=repo)
+    changed = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *git_exclusion_pathspecs(repo)], cwd=repo)
     others = _untracked(repo, covered)
     if changed is None or others is None or changed.returncode:
         raise ValueError(f'Cannot inspect Git changes in {repo}')
@@ -414,9 +462,8 @@ def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
         import workspace_snapshot as snapshot
         before,after,_=local
         baseline.update(snapshot.delta(root,before,after,repos))
-    excludes = git_exclusion_pathspecs()
     for repo in repos:
-        for path in _changed_entries(root, repo, excludes, covered):
+        for path in _changed_entries(root, repo, covered):
             # Never follow symlinks when reading pre-existing user content.
             value = entry_digest(path, root) if os.path.lexists(path) else 'deleted'
             baseline[path.relative_to(root).as_posix()] = value
@@ -447,7 +494,7 @@ def lead_rollback_snapshot(root: Path, scope: list[str]) -> dict:
             continue
         specs = ['.' if repo.is_relative_to(path) else ':(literal)' + path.relative_to(repo).as_posix()
                  for path in selected]
-        specs += git_exclusion_pathspecs()
+        specs += git_exclusion_pathspecs(repo)
         head = _run(['rev-parse', 'HEAD'], cwd=repo)
         index = _run(['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames',
                       '--ignore-submodules=none', '--binary', 'HEAD', '--', *specs], cwd=repo)
@@ -505,7 +552,7 @@ def safe_test_only_baseline(root: Path, project: dict | None = None) -> dict | N
         return None
     manifest = {}
     for repo in repos:
-        tracked = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *git_exclusion_pathspecs()], cwd=repo)
+        tracked = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', '.', *git_exclusion_pathspecs(repo)], cwd=repo)
         if tracked is None or tracked.returncode or tracked.stdout:
             return None
         files = _untracked(repo)
@@ -546,9 +593,9 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
         before,after,_=local
         patch,manifest=snapshot.review(root,before,after,snapshot.delta(root,before,after,repos))
         patches.append(patch);manifests.append(manifest)
-    excludes=git_exclusion_pathspecs()
     for repo in repos:
         label = repo.relative_to(root).as_posix()
+        excludes = git_exclusion_pathspecs(repo)
         diff = _run(['diff', '--no-ext-diff', '--binary', 'HEAD', '--', '.', *excludes], cwd=repo)
         status = _run(['status', '--porcelain', '--untracked-files=normal',
                        '--', '.', *excludes], cwd=repo)
@@ -584,8 +631,7 @@ def changed_paths(root: Path, project: dict | None = None) -> list[str]:
         import workspace_snapshot as snapshot
         before,after,_=local
         changes.update(snapshot.delta(root,before,after,repos))
-    excludes=git_exclusion_pathspecs()
     for repo in repos:
-        changes.update(path.relative_to(root).as_posix() for path in _changed_entries(root, repo, excludes, covered))
+        changes.update(path.relative_to(root).as_posix() for path in _changed_entries(root, repo, covered))
     return sorted(changes)
 
