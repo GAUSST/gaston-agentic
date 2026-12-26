@@ -157,7 +157,10 @@ def standalone_context(root,kind,project):
             if backend is None:return None
             java=environment_fingerprint(root,backend)
             node=shutil.which('node')
-            modules=folder/'node_modules'
+            import workspace_checks
+            runner=workspace_checks.installed_package(root,folder,'@playwright/test/cli.js')
+            if runner is None:return None
+            modules=runner.parents[2]
             inputs=[Path(node) if node else None,modules,modules/'@playwright/test/cli.js',
                     modules/'playwright-core/package.json',modules/'playwright-core/browsers.json']
             identities=[_file_identity(path) for path in inputs]
