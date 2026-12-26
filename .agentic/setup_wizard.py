@@ -131,6 +131,9 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
           (', '.join(discovered['java']) if discovered['java'] else tr(lang, 'none', 'aucun')))
     print(tr(lang, '  Detected Flutter projects: ', '  Projets Flutter détectés : ') +
           (', '.join(discovered['flutter']) if discovered['flutter'] else tr(lang, 'none', 'aucun')))
+    from stack_inventory import discover as discover_inventory
+    for entry in discover_inventory(root):
+        print('  '+entry['path']+' : '+', '.join(entry['technologies']))
     def provider_status(agent):
         if not ok_bin(agent):
             return tr(lang, 'missing', 'absent')
@@ -162,8 +165,8 @@ def setup_preview(root: Path, current: dict, lang: str, *, interactive: bool) ->
     items = [
         ('Detect projects and Git repositories',
          'Détecter les projets et les dépôts Git'),
-        ('Check development tools, mobile testing and Playwright',
-         'Vérifier les outils, les tests mobiles et Playwright'),
+        ('Check Serena and relevant development/testing tools',
+         'Vérifier Serena et les outils de développement et de test pertinents'),
         ('Choose AI assistants, sign in and prepare managed sessions',
          'Choisir les assistants IA, se connecter et préparer les sessions gérées'),
         ('Report current project test readiness (new repos are auto-detected later)',
@@ -570,7 +573,8 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
     Java backend candidates. Discovery never modifies the filesystem.
     """
     root = Path(root).resolve()
-    java, flutter = set(), set()
+    java, flutter, react_native = set(), set(), set()
+    from stack_inventory import package, is_native
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         directory = Path(current)
@@ -585,6 +589,8 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
         names = set(files)
         relative_name = relative.as_posix()
         if relative_name == '.': relative_name = '.'
+        if 'package.json' in names and is_native(package(directory/'package.json')[0]):
+            react_native.add(relative_name)
         if any(f in names for f in ('pom.xml', 'build.gradle', 'build.gradle.kts')):
             java.add(relative_name)
         if 'pubspec.yaml' in names:
@@ -596,11 +602,12 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
                     or re.search(r'(?m)^flutter\s*:', pubspec)):
                 flutter.add(relative_name)
 
-    # Flutter applications contain Android/Gradle tooling, not Java backends.
+    # Flutter and React Native Android builds are mobile tooling, not backends.
+    mobile_roots=flutter | react_native
     java = {p for p in java if not any(
         p.startswith(f + '/android/') or p == f + '/android'
-        for f in flutter if f != '.')}
-    if '.' in flutter:
+        for f in mobile_roots if f != '.')}
+    if '.' in mobile_roots:
         java = {p for p in java if p != 'android' and not p.startswith('android/')}
     return {'java': sorted(java, key=lambda x: (len(Path(x).parts), x)),
             'flutter': sorted(flutter, key=lambda x: (len(Path(x).parts), x))}
@@ -863,20 +870,22 @@ def database_tools(engine):
     raise ValueError('Unsupported database environment')
 
 
-def backend_test_readiness(root: Path, java: str | None, *, database='postgresql') -> dict[str, bool]:
+def backend_test_readiness(root: Path, java: str | None, *, database='postgresql', native_backend=False) -> dict[str, bool]:
     """Check runnable backend tooling without modifying the application or host OS."""
-    if java is None:
+    if java is None and not native_backend:
         return {}
-    base = Path(root)/java
-    runner = next((check for check in project_test_commands(Path(root),java,None,'none',[])
-                   if check.get('name') == 'backend_verify'), None)
-    command = runner['command'][0] if runner else None
-    runner_ok = bool(command and
-                     ((base/command).is_file() and os.access(base/command,os.X_OK)
-                      if command.startswith('./') else ok_bin(command)))
+    checks = {'curl':ok_bin('curl')}
+    if java is not None:
+        base = Path(root)/java
+        runner = next((check for check in project_test_commands(Path(root),java,None,'none',[])
+                       if check.get('name') == 'backend_verify'), None)
+        command = runner['command'][0] if runner else None
+        runner_ok = bool(command and
+                         ((base/command).is_file() and os.access(base/command,os.X_OK)
+                          if command.startswith('./') else ok_bin(command)))
+        checks.update({'Java >= 17': (installed_java_major() or 0) >= 17,
+                       'Java test runner': runner_ok})
     client_label, client, docker_label = database_tools(database)
-    checks = {'Java >= 17': (installed_java_major() or 0) >= 17,
-              'Java test runner': runner_ok, 'curl':ok_bin('curl')}
     if client:
         ready = host_setup.psql_ready if database == 'postgresql' else host_setup.mysql_ready
         checks[client_label] = ok_bin(client) and ready()
@@ -924,17 +933,17 @@ def testing_category_approval(name: str, checks: dict[str, bool], *, interactive
     return approved
 
 
-def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str, database='postgresql'):
+def prepare_backend_essentials(root: Path, java: str | None, *, approved: bool, lang: str, database='postgresql', native_backend=False):
     """Install only explicitly authorized system packages; never alter the app."""
-    if java is None or not approved:
+    if (java is None and not native_backend) or not approved:
         return
-    state = backend_test_readiness(root, java, database=database)
+    state = backend_test_readiness(root, java, database=database, native_backend=native_backend)
     client_label, client, docker_label = database_tools(database)
-    tools = [('Java >= 17','java'), ('curl','curl')]
+    tools = [('curl','curl')] + ([('Java >= 17','java')] if java is not None else [])
     if client:
         tools.append((client_label,client))
     missing = [key for name, key in tools if not state.get(name)]
-    if not state.get('Java test runner'):
+    if java is not None and not state.get('Java test runner'):
         base = Path(root)/java
         # Wrappers belong to the app; do not chmod or replace them implicitly.
         if not (base/'mvnw').exists() and not (base/'gradlew').exists():
@@ -1114,6 +1123,16 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     pref['setup_language'] = lang
     local.mkdir(parents=True, exist_ok=True)
     progress = _load_progress(local, root)
+    # Existing completed installations remain usable even if Serena disappears.
+    # Persist the decision across interrupted fresh installs.
+    if 'serena_required' not in progress:
+        try:
+            prior_status=json.loads((local/'setup-status.json').read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            prior_status={}
+        prior_ready=(isinstance(prior_status,dict) and prior_status.get('ready') is True
+                     and prior_status.get('project')==str(root))
+        progress['serena_required']=not (prior_ready or progress.get('state')=='ready')
     progress['state'] = 'in_progress'
     progress['language'] = lang
     def save_progress():
@@ -1351,10 +1370,15 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     lead_agents=lead_mcp_agents(pref)
     ui.section(tr(lang, 'Testing essentials', 'Outils essentiels de test'))
 
-    # Backend: only relevant if a Java project is detected. Do not assume a
-    # Docker engine exists or silently modify system packages/application POMs.
+    # Only offer relevant setup. Native project commands stay project-owned.
+    import native_stack
+    native_rows=native_stack.components(root)
+    native_backend=any(set(row['technologies']) & (native_stack.BACKENDS-{'Python'}) for row in native_rows)
+    has_backend=java is not None or native_backend
+    has_mobile=flutter is not None or any(set(row['technologies']) & native_stack.MOBILE for row in native_rows)
+    has_web=bool(current.get('project',{}).get('discovered_roots',{}).get('web'))
     database = 'none'
-    if java is not None:
+    if has_backend:
         saved = pref.get('database_engine')
         change_database = bool(interactive and saved in DATABASE_ENGINES and
             yesno(tr(lang,'Change saved database environment? Existing data will be preserved.',
@@ -1363,7 +1387,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         database = select_database_engine(pref,interactive=interactive,lang=lang,change=change_database)
         pref['database_engine'] = database
         checkpoint('database_environment')
-    backend_before=backend_test_readiness(root, java, database=database)
+    backend_before=backend_test_readiness(root, java, database=database, native_backend=native_backend)
     def approval_for(category):
         key = f'{category}:{mode}:{java or "no-java"}'
         return f'{key}:{database}' if category == 'backend' else key
@@ -1374,8 +1398,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                                                  interactive=interactive, lang=lang,
         resume_approved=bool(progress.get('approvals',{}).get(approval_for('backend'))),
         on_approve=lambda:remember_approval('backend'))
-    prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database)
-    backend_after=backend_test_readiness(root, java, database=database)
+    prepare_backend_essentials(root,java,approved=backend_approved,lang=lang,database=database,native_backend=native_backend)
+    backend_after=backend_test_readiness(root, java, database=database, native_backend=native_backend)
     for tool,ready in backend_after.items():
         mark('Backend '+tool,ready,
              (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
@@ -1383,7 +1407,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
               if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
              optional=not backend_approved)
 
-    if java is not None and database == 'postgresql':
+    if has_backend and database == 'postgresql':
         smoke_ok, smoke_attempted, smoke_detail = postgres_setup_check(
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
@@ -1410,7 +1434,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         gui=host_setup.offer_pgadmin(interactive=interactive,ask=yesno,lang=lang)
         mark('pgAdmin (optional desktop GUI)',gui=='ready',gui,optional=True)
 
-    elif java is not None and database == 'mysql':
+    elif has_backend and database == 'mysql':
         smoke_ok, smoke_attempted, smoke_detail = mysql_setup_check(
             interactive=interactive and (backend_approved or all(backend_before.values())),
             lang=lang,progress=progress,save_progress=save_progress)
@@ -1436,8 +1460,15 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         mark(tr(lang,'MySQL Workbench (optional desktop GUI)','MySQL Workbench (interface graphique facultative)'),
              gui=='ready',gui,optional=True)
 
+    for report in native_stack.prepare(root,interactive=interactive,ask=yesno,lang=lang):
+        for tool,ready in report['checks'].items():
+            mark(report['project']+' '+tool,ready,
+                 'Prepare the project-native dependency using its existing manifest',optional=True)
+        if not report['test_contract']:
+            ui.note(report['project']+': Native acceptance contract not configured; tests are not verified.',indent=4)
+
     # Mobile: reuse already installed CLI/MCP and never start an emulator.
-    mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)
+    mobile_before=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
     checkpoint('backend_testing')
     mobile_approved=testing_category_approval('Mobile testing', mobile_before,
                                                 interactive=interactive, lang=lang,
@@ -1455,7 +1486,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                       '    Le test mobile choisi dépend du projet ; sa configuration sera assurée lors du développement.'))
     if flutter is not None:
         mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor')
-    mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents)
+    mobile_after=mobile_test_readiness(e2e,flutter=flutter,lead_agents=lead_agents) if has_mobile else {}
     for tool,ready in mobile_after.items():
         mark('Mobile '+tool,ready,f'Prepare {tool} for mobile testing',
              optional=not mobile_approved)
@@ -1466,7 +1497,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     # Web: one approval covers Playwright MCP, Test and Chromium. A previously
     # complete environment never triggers a prompt, even on repeated init.
     from playwright_tools import setup_readiness
-    web_before=setup_readiness(root)
+    web_before=setup_readiness(root) if has_web else {}
     checkpoint('mobile_testing')
     web_approved=testing_category_approval('Web E2E',web_before,
                                              interactive=interactive,lang=lang,
@@ -1478,7 +1509,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         if not web_before.get('npm',True) or not web_before.get('npx',True): missing_host.append('npm')
         host_setup.install(missing_host,interactive=interactive,ask=yesno,lang=lang)
         playwright_setup(root,active_agents=lead_agents,interactive=True,approved=True)
-    web_after=setup_readiness(root)
+    web_after=setup_readiness(root) if has_web else {}
     for tool,ready in web_after.items():
         mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
     # Refresh after tooling installation. Do not replace real web-app gates
@@ -1594,6 +1625,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         ui.row(tr(lang, en, fr), ', '.join(roots),
                state=tr(lang, 'Detected', 'Détecté') if roots
                else tr(lang, 'Not detected', 'Non détecté'))
+    for entry in current.get('project',{}).get('stack_inventory',[]):
+        ui.note(entry['path']+' : '+', '.join(entry['technologies']),indent=4)
+    ui.note(tr(lang,'Other detected stacks can use their project-native tooling; automatic managed acceptance differs by stack.',
+                    'Les autres technologies détectées utilisent leurs outils natifs ; la recette automatisée varie selon la technologie.'),indent=4)
     runnable = []
     unavailable = []
     for check in current.get('checks', []):
@@ -1619,11 +1654,12 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                     'Les nouveaux dépôts et tests sont détectés automatiquement pendant le développement.'), indent=4)
 
     import serena_tools
-    semantic_ready=serena_tools.supported(serena_tools.executable(root))
-    if not semantic_ready and shutil.which('uv') and interactive:
-        if yesno(tr(lang,'Install optional workspace-local Serena semantic code tools?', 'Installer les outils sémantiques Serena facultatifs dans cet espace ?'),default=False,interactive=interactive,lang=lang):
-            semantic_ready=serena_tools.setup(root,approved=True)
-    mark('Serena semantic code tools',semantic_ready,'Optional: install uv then rerun dev init; native tools remain available',optional=True)
+    semantic_ready=serena_tools.setup_readiness(root,interactive=interactive,ask=yesno,lang=lang,required=progress['serena_required'])
+    mark('Serena semantic code tools',semantic_ready,
+         tr(lang,'Required for setup: approve Serena installation or install a compatible Serena CLI, then rerun dev init.',
+                 'Requis pour une nouvelle configuration : autorisez l’installation de Serena ou installez une CLI Serena compatible, puis relancez dev init.'),
+         optional=not progress['serena_required'])
+
 
     ui.step(5, tr(lang, 'Summary', 'Résumé'))
     deferred_items=[s for s in statuses if s['status']=='DEFERRED']
@@ -1635,6 +1671,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     local.mkdir(parents=True,exist_ok=True)
     _atomic_json(local/'setup-status.json', report)
     progress['state'] = 'ready' if not pending else 'incomplete'
+    if not pending:
+        progress['serena_required']=False
     progress.setdefault('steps', {})['summary'] = 'saved'
     save_progress()
     if pending:

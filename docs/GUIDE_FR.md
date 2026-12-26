@@ -40,6 +40,8 @@ dev init
 
 Dans un terminal interactif, `dev init` ouvre directement l’assistant complet de configuration (fournisseurs, rôles IA, modèles, outils et vérifications). Aucun argument `--setup` n’est nécessaire. Validez avec `GO`. Contexte du projet dans `.gaston/`.
 
+Serena (navigation sémantique dans le code) est requis pour terminer une nouvelle configuration interactive. Gaston réutilise une installation compatible ou propose, avec votre accord, une installation privée dans `.gaston/local/serena-venv`. En cas de refus ou d’échec, la configuration reste incomplète ; relancez `dev init` pour reprendre. Si Serena devient indisponible plus tard sur un projet déjà configuré, l’incident est diagnostiqué et le travail continue avec les outils natifs, sans bloquer le Builder.
+
 ## Commencer à développer
 
 ```sh

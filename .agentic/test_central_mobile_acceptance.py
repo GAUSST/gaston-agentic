@@ -108,6 +108,32 @@ class MobileAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.starts, [])
         self.assertEqual(self.screenshots, [])
 
+    def test_native_android_fresh_apk_and_stale_rejection(self):
+        import json
+        (self.app/'pubspec.yaml').unlink()
+        (self.app/'package.json').write_text(json.dumps({'dependencies':{'react-native':'*'}}))
+        (self.app/'gaston-android-e2e.json').write_text(json.dumps({'version':1,
+            'build_argv':['npm','run','test:apk'],'apk':self.apk.relative_to(self.app).as_posix()}))
+        original=self.execute
+        def execute(argv,**kwargs):
+            if argv==['npm','run','test:apk']:
+                self.commands.append(argv)
+                self.apk.write_bytes(b'native current APK')
+                return self.output()
+            return original(argv,**kwargs)
+        with patch.object(self,'execute',side_effect=execute):
+            result=self.run_check()
+        self.assertEqual(result['status'],'pass',result)
+        self.assertEqual(result['stack'],'react_native')
+        self.commands.clear()
+        def stale(argv,**kwargs):
+            if argv==['npm','run','test:apk']:return self.output()
+            return original(argv,**kwargs)
+        with patch.object(self,'execute',side_effect=stale):
+            result=self.run_check()
+        self.assertEqual(result['status'],'blocked',result)
+        self.assertFalse(any('install' in c for c in self.commands))
+
     def test_failed_build_never_installs_old_apk(self):
         self.apk.write_bytes(b'old build')
         self.build_code = 1

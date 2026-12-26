@@ -68,7 +68,8 @@ class BuilderAutonomyTests(unittest.TestCase):
         self.assertIn('even without Serena',brief)
         self.assertIn('Attempt delegate_to_builder',brief)
         self.assertIn('actual failed invocation',brief)
-        self.assertIn('Serena is optional',eng.builder_runtime_brief())
+        self.assertIn('Serena is a standard fresh-setup tool',eng.builder_runtime_brief())
+        self.assertIn('use native source navigation',eng.builder_runtime_brief())
 
     def test_claude_structured_native_tools_both_modes_and_resume(self):
         for role,mode in [('build','acceptEdits'),('plan','plan')]:

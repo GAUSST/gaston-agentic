@@ -11,7 +11,7 @@ import time
 import secrets
 import hashlib
 
-GATE_TYPES={'backend':'backend_verify','api':'api_integration',
+GATE_TYPES={'native_unit':'native_unit','native_integration':'native_integration','backend':'backend_verify','api':'api_integration',
             'web':'web_e2e','web_verify':'web_verify','mobile':'mobile_e2e','flutter_tests':'flutter_tests','flutter_analyze':'flutter_analyze'}
 
 
@@ -260,6 +260,17 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
         if gate.startswith('api_integration') and plan.get('managed_api_gates') and gate in plan['managed_api_gates'] and e.get('result')=='pass' and not (e.get('evidence') or {}).get('managed_application'):
             continue
         check=next((c for c in checked if c.get('name')==gate),{})
+        if gate.startswith(('native_unit','native_integration')) and e.get('result')=='pass':
+            contract=check.get('native_contract') or {}
+            params=e.get('parameters') or {}; receipt=e.get('evidence') or {}
+            if (not contract or params.get('native_command')!=contract.get('argv') or
+                    params.get('native_reports')!=contract.get('reports') or
+                    params.get('native_timeout')!=contract.get('timeout_seconds') or
+                    params.get('test_filter') is not None or receipt.get('network_enforced') is not True
+                    or receipt.get('native_tests') is not True or receipt.get('failures')!=0
+                    or type(receipt.get('tests')) is not int or type(receipt.get('skipped')) is not int
+                    or not 0<=receipt['skipped']<receipt['tests']):
+                continue
         if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):
             scoped_evidence.setdefault(gate,[]).append(e)
             continue
@@ -319,6 +330,11 @@ def pending_calls(task_id,plan,summary):
             args={'task_id':task_id,'kind':kind,'project':check.get('cwd','.')}
             args.update({k:v for k,v in selection.items() if k in ('test_filter','browser_project','local_check') and v is not None})
             tool='run_task_acceptance_check_offline' if kind in ('backend','api') else 'run_task_acceptance_check'
+            if kind in ('native_unit','native_integration'):
+                contract=check.get('native_contract')
+                if not contract:continue
+                tool='run_native_project_tests'
+                args.update(contract,full_suite=True)
             calls.append({'gate':name,'tool':tool,'arguments':args})
     return calls
 

@@ -235,6 +235,45 @@ for line in sys.stdin:
         self.assertEqual(set(results),{1,2,3,4});self.assertEqual(results[1]['result']['capabilities'],{'tools':{}})
         self.assertEqual(results[2]['result']['tools'],[{'name':'find_symbol'}]);self.assertEqual(results[3]['result']['content'][0]['text'],'symbol A');self.assertIn('error',results[4])
 
+    def test_serena_tools_interface_is_selected_only_when_cli_supports_it(self):
+        # Serena 2.x hides the semantic tools unless the tools interface is
+        # requested. Serena 1.x rejects the unknown option at startup.
+        for advertises in (True,False):
+            with self.subTest(advertises=advertises):
+                fake=self.root/f'serena-{advertises}'
+                fake.write_text('#!'+sys.executable+'\n'+f'ADVERTISES={advertises}\n'+"""import json,sys
+if '--help' in sys.argv:
+    print('--project --context --mode --enable-web-dashboard --open-web-dashboard'+(' --agent-interface' if ADVERTISES else ''));sys.exit(0)
+selected='--agent-interface' in sys.argv
+if selected and (not ADVERTISES or sys.argv[sys.argv.index('--agent-interface')+1]!='tools'):sys.exit(2)
+for line in sys.stdin:
+    msg=json.loads(line)
+    result={'tools':[{'name':'find_symbol' if selected or not ADVERTISES else 'serena_repl'}]} if msg['method']=='tools/list' else {}
+    print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':result}),flush=True)
+""")
+                fake.chmod(0o755)
+                calls=[{'jsonrpc':'2.0','id':n,'method':m,'params':{}} for n,m in ((1,'initialize'),(2,'tools/list'))]
+                result=subprocess.run([sys.executable,str(Path(serena.__file__)),'codex',str(fake)],input=''.join(json.dumps(c)+'\n' for c in calls),capture_output=True,text=True,timeout=15)
+                self.assertEqual(result.returncode,0,result.stderr)
+                rows={x['id']:x for x in map(json.loads,result.stdout.splitlines())}
+                self.assertEqual(rows[2]['result']['tools'],[{'name':'find_symbol'}])
+    def test_serena_without_semantic_tools_is_recorded_as_outage(self):
+        fake=self.root/'serena'
+        fake.write_text('#!'+sys.executable+'\n'+"""import json,sys
+if '--help' in sys.argv:
+    print('--project --context --mode --enable-web-dashboard --open-web-dashboard');sys.exit(0)
+for line in sys.stdin:
+    msg=json.loads(line)
+    result={'tools':[{'name':'serena_repl'}]} if msg['method']=='tools/list' else {}
+    print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':result}),flush=True)
+""")
+        fake.chmod(0o755)
+        calls=[{'jsonrpc':'2.0','id':n,'method':m,'params':{}} for n,m in ((1,'initialize'),(2,'tools/list'))]
+        with patch.object(serena,'project_root',return_value=self.root),patch.object(serena.sys,'argv',['serena_tools.py','codex',str(fake)]),\
+             patch.object(serena.sys,'stdin',iter(json.dumps(c)+'\n' for c in calls)),patch('builtins.print'):
+            serena.main()
+        self.assertEqual(serena.usage_summary(self.root)['startup']['codex']['status'],'no_semantic_tools')
+
     def test_failed_invocation_without_native_session_keeps_unknown(self):
         path=self.folder/'build.json';ti.finish_builder(self.root,'codex',None,path,None,'new_session',returncode=1)
         self.assertEqual(runtime.codex_usage(self.folder)['attempts_without_usage'],1)
