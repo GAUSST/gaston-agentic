@@ -182,10 +182,9 @@ the check is reported as blocked and never runs unprotected.
 | Native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
 
 macOS has no private network space, so a check shares local ports with the rest of
-your Mac. Services already running are out of reach. If another program opens a
-new local port during a check, Gaston stops the check, reports it as blocked and
-names the port. Gaston looks twice a second, so a port opened and closed between
-two looks can be missed. Visible browser runs need Linux.
+your Mac. Services already running are out of reach. A service that another
+program starts during a check is not: Gaston stops the check when it sees it
+connect to one, but can miss a very short connection. Visible browser runs need Linux.
 
 `dev init` tests this on your machine and shows the result as
 "Offline managed verification". It never changes system security settings.

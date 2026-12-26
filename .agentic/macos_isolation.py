@@ -8,8 +8,9 @@ the machine. The boundary is therefore made of four parts:
    and of the macOS services that start on demand.
 2. System services that could open a connection or start a program on behalf of
    a check are unreachable, because Mach lookups use a short allow list.
-3. A watcher outside the sandbox stops the check when an unrelated program opens
-   a new local port, since the fixed profile could not have excluded it.
+3. The fixed profile cannot exclude a service that another program starts later.
+   A watcher outside the sandbox stops the check when it sees the check connect
+   to one. A new port alone changes nothing: programs open them all the time.
 4. Every process of a run is found by the kernel-held sandbox it inherited, not by
    parentage, so detached and renamed processes are stopped too.
 
@@ -40,6 +41,7 @@ NETSTAT = '/usr/sbin/netstat'
 LSOF = '/usr/sbin/lsof'
 PS = '/bin/ps'
 WATCH_INTERVAL_SECONDS = .5
+WATCH_CLOSELY_SECONDS = .05  # While a service that the profile does not deny is open.
 CLEANUP_SECONDS = 10
 # launchd starts the macOS printing service whenever something asks about printers,
 # and it stops again when idle. It can appear during any check, so it is always denied.
@@ -63,7 +65,7 @@ class SeatbeltUnavailable(RuntimeError):
     pass
 
 
-class LocalServiceAppeared(RuntimeError):
+class LocalServiceReached(RuntimeError):
     pass
 
 
@@ -90,6 +92,25 @@ def parse_listeners(text):
     return found
 
 
+def parse_connections(text):
+    """(local address, local port, remote address, remote port, pid) from `netstat -anv -p tcp`.
+
+    Closed connections stay listed for a while, with the process that made them.
+    """
+    found = []
+    for line in text.splitlines():
+        fields = line.split(None, 6)
+        if len(fields) < 7 or not fields[0].startswith('tcp') or fields[5] == 'LISTEN':
+            continue
+        local, _, local_port = fields[3].rpartition('.')
+        remote, _, remote_port = fields[4].rpartition('.')
+        # Four counters, then `pid` or, since macOS 15, `process name:pid`.
+        owner = re.match(r'(?:\d+\s+){4}(?:.*?:)?(\d+)\s', fields[6] + ' ')
+        if local_port.isdigit() and remote_port.isdigit():
+            found.append((local, int(local_port), remote, int(remote_port), int(owner.group(1)) if owner else 0))
+    return found
+
+
 def parse_owned(text):
     """(address, port) of each listener in `lsof -Fn` output, in netstat's spelling."""
     found = set()
@@ -110,11 +131,15 @@ def parse_unix_sockets(text):
     return paths
 
 
-def listeners():
-    result = _run([NETSTAT, '-an', '-p', 'tcp'])
+def tcp_table():
+    result = _run([NETSTAT, '-anv', '-p', 'tcp'])
     if result.returncode or 'Active' not in result.stdout:
         raise SeatbeltUnavailable('Could not list the local services of this Mac')
-    return parse_listeners(result.stdout)
+    return result.stdout
+
+
+def listeners():
+    return parse_listeners(tcp_table())
 
 
 def host_unix_sockets():
@@ -223,13 +248,35 @@ class Membership:
             time.sleep(.05)
 
 
+def _loopback(address):
+    return address.startswith('127.') or address == '::1' or address.startswith('::ffff:127.')
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 class Watcher(threading.Thread):
-    """Notice a local service that somebody else starts while the check runs."""
+    """Notice the check connecting to a local service that somebody else started meanwhile.
+
+    It stops the check only on proof. A connection whose process cannot be named any
+    more is reported in `unattributed`. One that is reset between two looks leaves no trace.
+    """
 
     def __init__(self, membership, denied_ports):
         super().__init__(daemon=True)
         self.membership, self.denied_ports = membership, denied_ports
         self.finished = threading.Event()
+        self.foreign = set()        # Ports opened by other programs during the check.
+        self.unattributed = set()   # Those with a connection nobody can be named for.
+        self.members = set()
+        self.others = set()         # Connections known to be made by other programs.
         self.found = None
         self.failure = None
 
@@ -240,20 +287,51 @@ class Watcher(threading.Thread):
         return parse_owned(_run([LSOF, '-nP', '-a', '-p', ','.join(map(str, members)),
                                  '-iTCP', '-sTCP:LISTEN', '-Fn']).stdout)
 
-    def inspect(self):
+    def _undenied(self, table):
         # The profile denies a port on every address, whoever listens there later.
-        fresh = {(address, port) for address, port in listeners() if port not in self.denied_ports}
-        fresh = fresh and fresh - self._owned()
+        return {(address, port) for address, port in parse_listeners(table) if port not in self.denied_ports}
+
+    def inspect(self):
+        # A process can end right after it connects, so remember it before that.
+        self.members.update(self.membership.processes())
+        table = tcp_table()
+        fresh = self._undenied(table)
         if fresh:
+            owned = self._owned()
+            self.foreign -= {port for _, port in owned}
+            fresh -= owned
+        if {port for _, port in fresh} - self.foreign:
             # The check's own server may have closed between the two listings.
             # Only a port that is still open and still not the check's is foreign.
-            fresh = (fresh & listeners()) - self._owned()
-        if fresh:
-            self.found = sorted(port for _, port in fresh)[0]
+            table = tcp_table()
+            self.foreign |= {port for _, port in (fresh & self._undenied(table)) - self._owned()}
+        if self.foreign:
+            self._inspect_connections(parse_connections(table))
+
+    def _inspect_connections(self, rows):
+        clients = {}
+        for local, local_port, remote, port, pid in rows:
+            if port in self.foreign and _loopback(remote):
+                clients[local_port, port] = pid
+        for local, port, remote, remote_port, _ in rows:
+            # Only the service's side is left when the service closed first.
+            if port in self.foreign and _loopback(remote):
+                clients.setdefault((remote_port, port), 0)
+        for connection, pid in clients.items():
+            if connection in self.others:
+                continue
+            if pid in self.members or pid and self.membership.contains(pid):
+                self.found = connection[1]
+                return
+            if pid and _alive(pid):
+                self.others.add(connection)
+            else:
+                self.unattributed.add(connection[1])
 
     def run(self):
         try:
-            while self.found is None and not self.finished.wait(WATCH_INTERVAL_SECONDS):
+            while self.found is None and not self.finished.wait(
+                    WATCH_CLOSELY_SECONDS if self.foreign else WATCH_INTERVAL_SECONDS):
                 self.inspect()
         except SeatbeltUnavailable as exc:
             self.failure = exc
@@ -375,9 +453,11 @@ class Session:
             if watcher.failure is not None:
                 raise watcher.failure
             if watcher.found is not None:
-                raise LocalServiceAppeared(
-                    'Another program opened local port %d during the check, which the check could have '
-                    'reached. Close it or wait until it is running, then run the check again' % watcher.found)
+                raise LocalServiceReached(
+                    'The check connected to local port %d, which another program opened during the check. '
+                    'Close that program, or start it before the check so that it is blocked' % watcher.found)
+            self.foreign_ports = sorted(watcher.foreign)
+            self.unattributed_ports = sorted(watcher.unattributed)
             self.canary.setblocking(False)
             try:
                 self.canary.accept()[0].close()
@@ -451,23 +531,17 @@ def prove_boundary(boundary):
 
 def unavailable_reason():
     """Run the real boundary test on this Mac. None when it holds."""
-    for attempt in range(3):
-        try:
-            with tempfile.TemporaryDirectory(prefix='gaston-probe-') as root, session(root) as current:
-                result = current.execute(
-                    [sys.executable, '-I', str(Path(__file__).resolve()), '--prove', json.dumps(current.boundary)],
-                    cwd=root, env=current.environment(os.environ), timeout=30)
-        except LocalServiceAppeared as exc:
-            # Unrelated activity on this Mac says nothing about the sandbox.
-            if attempt < 2:
-                continue
-            return 'macOS isolation could not be tested: ' + str(exc)
-        except (SeatbeltUnavailable, OSError, subprocess.SubprocessError) as exc:
-            return 'macOS isolation is not available: ' + str(exc)
-        if result.returncode:
-            detail = (result.stderr.strip().splitlines() or ['no detail'])[-1][:200]
-            return 'macOS isolation test failed: ' + detail
-        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix='gaston-probe-') as root, session(root) as current:
+            result = current.execute(
+                [sys.executable, '-I', str(Path(__file__).resolve()), '--prove', json.dumps(current.boundary)],
+                cwd=root, env=current.environment(os.environ), timeout=30)
+    except (SeatbeltUnavailable, LocalServiceReached, OSError, subprocess.SubprocessError) as exc:
+        return 'macOS isolation is not available: ' + str(exc)
+    if result.returncode:
+        detail = (result.stderr.strip().splitlines() or ['no detail'])[-1][:200]
+        return 'macOS isolation test failed: ' + detail
+    return None
 
 
 if __name__ == '__main__' and len(sys.argv) == 3 and sys.argv[1] == '--prove':
