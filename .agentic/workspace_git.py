@@ -12,6 +12,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from stack_inventory import in_dependency_copy, is_dependency_copy, is_dependency_folder
+
 EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh', '.env', '.dart_tool', 'node_modules',
             'build', 'dist', '.gradle', '.idea', 'target', '.venv', 'venv'}
 # Written by running tests or a development server. Only untracked entries are
@@ -126,6 +128,8 @@ def repositories(root: Path, project: dict | None = None) -> list[Path]:
 
     Also discovers top-level and second-level nested repositories, such as
     backend/ and services/payments/. Never traverses outside the workspace.
+    A downloaded SDK is often a Git clone; it is not one of the project's
+    repositories unless the developer selected it as the main application.
     """
     root = Path(root).resolve()
     if shutil.which('git') is None:
@@ -138,6 +142,7 @@ def repositories(root: Path, project: dict | None = None) -> list[Path]:
             candidate = (root / value).resolve()
             if candidate.is_relative_to(root) and candidate.is_dir():
                 candidates.append(candidate)
+    selected = {_nearest_git_folder(candidate, root) for candidate in candidates}
     # Include later-added nested project repos (e.g. apps/mobile, services/api).
     # Config is refreshed before work and contains paths discovered at task time.
     for group in (project.get('discovered_roots') or {}).values():
@@ -152,9 +157,12 @@ def repositories(root: Path, project: dict | None = None) -> list[Path]:
     # Scan nested roots such as apps/mobile/android/ and services/api/backend/.
     # Only probe folders containing .git or configured source roots; never run
     # an expensive git command for every unrelated source directory.
-    for current, dirs, _files in os.walk(root, followlinks=False):
+    for current, dirs, files in os.walk(root, followlinks=False):
         here = Path(current)
         depth = len(here.relative_to(root).parts)
+        if here != root and is_dependency_copy(here, dirs, files):
+            dirs[:] = []
+            continue
         if depth > 7:
             dirs[:] = []
             continue
@@ -166,6 +174,9 @@ def repositories(root: Path, project: dict | None = None) -> list[Path]:
     # A source without .git inside the workspace cannot belong to one of its repositories.
     holders = {holder for candidate in candidates
                if (holder := _nearest_git_folder(candidate, root)) is not None}
+    seen: dict[Path, bool] = {}
+    holders = {holder for holder in holders
+               if holder in selected or not in_dependency_copy(root, holder.relative_to(root), seen)}
     output: set[Path] = set()
     for candidate in sorted(holders):
         probe = _run(['rev-parse', '--show-toplevel'], cwd=candidate, timeout=6)
@@ -188,6 +199,7 @@ def tracked_roots(root: Path, project: dict | None = None) -> tuple[list[Path], 
         candidate = (root / value).resolve()
         if not candidate.is_relative_to(root) or not any(candidate.is_relative_to(repo) for repo in repos):
             missing.append(str(value))
+    seen: dict[Path, bool] = {}
     for group in (project or {}).get('discovered_roots', {}).values():
         if not isinstance(group, list):
             continue
@@ -196,7 +208,9 @@ def tracked_roots(root: Path, project: dict | None = None) -> tuple[list[Path], 
                 continue
             candidate = (root / relative).resolve()
             if (candidate.is_relative_to(root) and candidate.is_dir() and
-                    not any(candidate.is_relative_to(repo) for repo in repos)):
+                    not any(candidate.is_relative_to(repo) for repo in repos) and
+                    # Earlier versions saved the folders of SDK copies as applications.
+                    not in_dependency_copy(root, candidate.relative_to(root), seen)):
                 if relative not in missing:
                     missing.append(relative)
     return repos, missing
@@ -409,7 +423,7 @@ def _untracked(repo: Path, covered=()) -> list[tuple[bytes, Path]] | None:
         target = repo / os.fsdecode(name)
         # Git lists a nested repository as one directory instead of its files.
         if not target.is_symlink() and target.is_dir():
-            if target.resolve() not in covered:
+            if target.resolve() not in covered and not is_dependency_folder(target):
                 items += [(os.fsencode(child.relative_to(repo)), child) for child in tree_entries(target, repo)
                           if child.is_symlink() or child.is_file()]
             continue

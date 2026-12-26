@@ -5,6 +5,7 @@ import functools
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
@@ -14,6 +15,7 @@ import eng
 import setup_wizard
 import stack_inventory
 import workspace_checks
+import workspace_git
 
 FLUTTER = 'dependencies:\n  flutter:\n    sdk: flutter\n'
 WEB = json.dumps({'dependencies': {'react-dom': '19.0.0'}})
@@ -196,6 +198,127 @@ class DependencyCopyTests(unittest.TestCase):
                   patch.object(setup_wizard, 'ok_bin', return_value=False), contextlib.redirect_stdout(output)):
                 setup_wizard.setup_preview(self.root, {}, lang, interactive=False)
                 self.assertIn(expected, output.getvalue())
+
+    def unfinished(self, blockers, project):
+        local, config = self.root/'local', self.root/'config.json'
+        local.mkdir(exist_ok=True)
+        checks = [{'name': 'Git installed', 'status': 'OK', 'action': None}]
+        checks += [{'name': text, 'status': 'MISSING', 'action': text} for text in blockers]
+        (local/'setup-status.json').write_text(json.dumps(
+            {'ready': False, 'project': str(self.root), 'blockers': blockers, 'checks': checks}), encoding='utf-8')
+        (local/'setup-progress.json').write_text(json.dumps(
+            {'state': 'incomplete', 'workspace': str(self.root)}), encoding='utf-8')
+        config.write_text(json.dumps({
+            'project': project, 'models': {'codex_builder': 'a', 'codex_reviewer': 'a'},
+            'reasoning': {'codex_builder': 'low', 'codex_reviewer': 'low'},
+            'preferences': {'builder': 'codex', 'reviewer': 'codex', 'models_configured': True}}), encoding='utf-8')
+        return local, config
+
+    def open_after_update(self, local, config):
+        output = io.StringIO()
+        with (patch.object(eng, 'ROOT', self.root), patch.object(eng, 'LOCAL', local),
+              patch.object(eng, 'CFG_FILE', config), contextlib.redirect_stdout(output)):
+            eng.require_setup_complete()
+        return output.getvalue()
+
+    def test_plain_dev_finishes_a_setup_that_only_missed_the_project_choice(self):
+        self.write('phone/pubspec.yaml', FLUTTER)
+        self.write('api/pom.xml')
+        self.flutter_sdk('phone/tools/flutter/')
+        local, config = self.unfinished([setup_wizard.PROJECT_CHOICES['Flutter']],
+                                        {'java_root': 'api', 'flutter_root': None})
+        self.assertIn('Setup complete. Flutter project: phone.', self.open_after_update(local, config))
+        project = json.loads(config.read_text(encoding='utf-8'))['project']
+        self.assertEqual(project, {'java_root': 'api', 'flutter_root': 'phone'})
+        status = json.loads((local/'setup-status.json').read_text(encoding='utf-8'))
+        self.assertEqual((status['ready'], status['blockers'], {c['status'] for c in status['checks']}), (True, [], {'OK'}))
+        self.assertEqual(self.open_after_update(local, config), '')
+
+    def test_several_real_applications_do_not_keep_setup_incomplete(self):
+        self.write('one/pubspec.yaml', FLUTTER)
+        self.write('two/pubspec.yaml', FLUTTER)
+        local, config = self.unfinished([setup_wizard.PROJECT_CHOICES['Flutter']], {'flutter_root': None})
+        self.assertIn('Every detected application is available', self.open_after_update(local, config))
+        self.assertIsNone(json.loads(config.read_text(encoding='utf-8'))['project']['flutter_root'])
+
+    def test_other_missing_setup_still_stops(self):
+        self.write('phone/pubspec.yaml', FLUTTER)
+        local, config = self.unfinished([setup_wizard.PROJECT_CHOICES['Flutter'], 'Run codex login'],
+                                        {'flutter_root': None})
+        before = (local/'setup-status.json').read_bytes(), config.read_bytes()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises((SystemExit, RuntimeError)):
+            self.open_after_update(local, config)
+        self.assertEqual(((local/'setup-status.json').read_bytes(), config.read_bytes()), before)
+
+    def git(self, folder, *args):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false',
+                        '-c', 'protocol.file.allow=always', *args], cwd=self.root/folder, check=True, capture_output=True)
+
+    def repository(self, folder):
+        self.git(folder, 'init', '-q')
+        self.git(folder, 'add', '-A')
+        self.git(folder, 'commit', '-qm', 'start')
+
+    def cloned_sdk(self, where):
+        # Hidden or not, and as earlier versions saved it: its folders are project roots.
+        packages = self.flutter_sdk(f'{where}/')
+        self.repository(where)
+        return {'discovered_roots': {'flutter': ['phone', *packages], 'web': [], 'java': []}}
+
+    def names(self, project=None):
+        return [repo.relative_to(self.root).as_posix() for repo in workspace_git.repositories(self.root, project)]
+
+    def test_a_cloned_sdk_is_not_a_project_repository(self):
+        for number, where in enumerate(('.tools/flutter', 'tools/flutter')):
+            with self.subTest(where=where):
+                self.root = self.root/str(number)
+                self.write('phone/pubspec.yaml', FLUTTER)
+                self.write('phone/.gitignore', '.tools/\n')
+                self.repository('phone')
+                saved = self.cloned_sdk(f'phone/{where}')
+                self.assertEqual(self.names(saved), ['phone'])
+                self.assertEqual(self.names(), ['phone'])
+                self.assertEqual(workspace_git.tracked_roots(self.root, saved)[1], [])
+                # Nor does an SDK that Git does not ignore count as thousands of new files.
+                before = workspace_git.fingerprint(self.root, saved)
+                self.write(f'phone/{where}/bin/cache/stamp', 'new')
+                self.assertEqual(workspace_git.existing_changes(self.root, saved), {})
+                self.assertEqual(workspace_git.fingerprint(self.root, saved), before)
+                self.write('phone/lib/main.dart', 'void main() {}')
+                self.assertEqual(list(workspace_git.existing_changes(self.root, saved)), ['phone/lib/main.dart'])
+                self.assertNotEqual(workspace_git.fingerprint(self.root, saved), before)
+
+    def test_a_cloned_sdk_beside_unversioned_applications(self):
+        self.write('phone/pubspec.yaml', FLUTTER)
+        saved = self.cloned_sdk('flutter')
+        self.assertEqual(workspace_git.prepare_tracking(self.root, saved), 'filesystem')
+        self.write('flutter/bin/cache/stamp', 'new')
+        self.assertEqual(workspace_git.existing_changes(self.root, saved), {})
+        self.write('phone/lib/main.dart', 'void main() {}')
+        self.assertEqual(list(workspace_git.existing_changes(self.root, saved)), ['phone/lib/main.dart'])
+
+    def test_a_baseline_made_while_the_sdk_counted_as_a_repository_still_works(self):
+        self.write('phone/pubspec.yaml', FLUTTER)
+        saved = self.cloned_sdk('flutter')
+        with patch.object(workspace_git, 'is_dependency_copy', return_value=False), \
+                patch.object(workspace_git, 'in_dependency_copy', return_value=False):
+            self.assertEqual(self.names(saved), ['flutter'])
+            self.assertEqual(workspace_git.prepare_tracking(self.root, saved), 'mixed')
+        self.assertEqual(self.names(saved), [])
+        self.assertEqual(workspace_git.existing_changes(self.root, saved), {})
+
+    def test_submodules_nested_and_selected_repositories_still_count(self):
+        self.write('library/pubspec.yaml', FLUTTER)
+        self.repository('library')
+        self.write('app/pubspec.yaml', FLUTTER)
+        self.repository('app')
+        self.git('app', 'submodule', 'add', '-q', str(self.root/'library'), 'packages/library')
+        self.write('app/server/pom.xml')
+        self.repository('app/server')
+        self.assertEqual(self.names(), ['app', 'app/packages/library', 'app/server', 'library'])
+        self.cloned_sdk('sdk')
+        self.assertEqual(self.names({'flutter_root': 'sdk/packages/extra_0'}),
+                         ['app', 'app/packages/library', 'app/server', 'library', 'sdk'])
 
 
 if __name__ == '__main__':

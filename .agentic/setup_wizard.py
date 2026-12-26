@@ -626,6 +626,50 @@ def stacks(root):
                  for paths in (found['java'], found['flutter']))
 
 
+# Earlier versions let the developer skip this choice and then refused to open.
+PROJECT_CHOICES = {kind: f'Choose which {kind} project to manage on the next dev init run' for kind in ('Java', 'Flutter')}
+
+
+def settle_project_choice(root: Path, local: Path, config_file: Path) -> str | None:
+    """Finish a setup whose only open point is the choice of a main project.
+
+    Work covers every detected application, so the choice never prevents it.
+    Returns what to tell the developer, or None when nothing was settled.
+    """
+    root, status_file, progress_file = Path(root).resolve(), local/'setup-status.json', local/'setup-progress.json'
+    try:
+        status = json.loads(status_file.read_text(encoding='utf-8'))
+        current = json.loads(config_file.read_text(encoding='utf-8'))
+        blockers = status['blockers']
+        if (status.get('ready') is not False or status.get('project') != str(root) or not blockers
+                or not set(blockers) <= set(PROJECT_CHOICES.values())):
+            return None
+        checks, project = status['checks'], current['project']
+        progress = json.loads(progress_file.read_text(encoding='utf-8'))
+        if progress['state'] != 'incomplete':
+            return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    found, chosen = discover_stacks(root), []
+    for kind, action in PROJECT_CHOICES.items():
+        if action not in blockers:
+            continue
+        only = found[kind.lower()][0] if len(found[kind.lower()]) == 1 else None
+        if only:
+            project[f'{kind.lower()}_root'] = only
+            chosen.append(f'{kind} project: {only}')
+        for check in checks:
+            if check.get('action') == action:
+                check.update(status='OK' if only else 'OPTIONAL', action=None if only else action)
+    status.update(ready=True, blockers=[])
+    progress.update(state='ready', serena_required=False)
+    # The status goes last: an interruption before it repeats the whole step.
+    _atomic_json(config_file, current)
+    _atomic_json(progress_file, progress)
+    _atomic_json(status_file, status)
+    return 'Setup complete. ' + ('; '.join(chosen) if chosen else 'Every detected application is available') + '.'
+
+
 def choose_stack_root(kind, choices, configured, root, *, interactive, lang='en'):
     """Keep valid prior choices; auto-select unique match; ask only for ambiguity.
 
@@ -1195,9 +1239,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
                               interactive=interactive, lang=lang)
     current['project']={'java_root':java,'flutter_root':flutter}
     if len(candidates['java']) > 1 and java is None:
-        mark('Java project selection', False, 'Choose which Java project to manage on the next dev init run')
+        mark('Java project selection', False, PROJECT_CHOICES['Java'], optional=True)
     if len(candidates['flutter']) > 1 and flutter is None:
-        mark('Flutter project selection', False, 'Choose which Flutter project to manage on the next dev init run')
+        mark('Flutter project selection', False, PROJECT_CHOICES['Flutter'], optional=True)
     # Include web and nested roots before checking the Git baseline.
     import workspace_checks
     saved=current
