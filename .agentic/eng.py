@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_store import Store
 import playwright_tools
 import verification_planner
+import codex_launch
 from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
                            LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE,
                            INDEPENDENT_ENGINEERING_GUIDANCE, ENGINEERING_DESIGN_GUIDANCE)
@@ -2407,6 +2408,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
                  *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode,browser_mode=browser_mode,profile=tool_profile) if role=='reviewer' else []), *codex_lead_serena_args(profile=tool_profile),
+                 *(codex_launch.builder_wait_args(ROOT) if role=='reviewer' else []),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
