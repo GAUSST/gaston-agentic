@@ -1543,7 +1543,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '
-      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE + ' ' + __import__('ui_quality').BUILDER_GUIDANCE + ' ' +
+      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' Follow the engineering and interface guidance in your Gaston Builder role instructions. '
       'Never stage, commit, stash, create branches, reset, clean, merge, or push unless '
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
