@@ -1,10 +1,14 @@
 """Deterministic audit of the complete manifest-owned toolkit, not project state."""
 from __future__ import annotations
 
+import argparse
+import ast
 import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 MANIFEST = '.agentic/manifest.json'
 HISTORICAL_HEADING = re.compile(r'^#{1,6}\s+.*\bv\d{2,}\b', re.M | re.I)
@@ -63,6 +67,32 @@ def validate_new_release(tag, latest):
         raise ValueError('Release components must be between 0 and 10 inclusive')
     if previous < version_tuple(FIRST_BOUNDED_RELEASE) and tag != FIRST_BOUNDED_RELEASE:
         raise ValueError('The next release must be '+FIRST_BOUNDED_RELEASE)
+
+
+def release_keys(updater_source):
+    """Read TRUSTED_RELEASE_KEYS from updater source without executing it."""
+    for node in ast.parse(updater_source).body:
+        if isinstance(node,ast.Assign) and any(
+                isinstance(target,ast.Name) and target.id == 'TRUSTED_RELEASE_KEYS' for target in node.targets):
+            return ast.literal_eval(node.value)
+    return None
+
+
+def validate_release_signer(tag_object, tag, previous_updater):
+    """Refuse a signed tag that existing installations could not accept.
+
+    The previous release decides, because its updater is the one that will check
+    this tag. A new key therefore cannot sign the release that introduces it.
+    Releases before key pinning have no key list and accept any verified tag.
+    """
+    from updater import release_key_commit
+    marker = '-----BEGIN PGP SIGNATURE-----'
+    payload, found, signature = tag_object.partition(marker)
+    commit = release_key_commit(payload, found+signature, tag)
+    previous_keys = release_keys(previous_updater)
+    if previous_keys is not None:
+        release_key_commit(payload, found+signature, tag, keys=previous_keys)
+    return commit
 
 
 def audit(root, *, publication=False):
@@ -124,7 +154,30 @@ def audit(root, *, publication=False):
             'failures': failures}
 
 
-if __name__ == '__main__':
-    result = audit(Path(__file__).resolve().parent.parent, publication=True)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--signed-tag', metavar='TAG',
+                        help='Check the raw tag object on stdin against the release keys instead of auditing files')
+    parser.add_argument('--previous', metavar='TAG', help='Latest published release, whose updater must accept the tag')
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parent.parent
+    if bool(args.signed_tag) != bool(args.previous):
+        parser.error('--signed-tag and --previous are used together')
+    if args.signed_tag:
+        version_tuple(args.previous)
+        previous = subprocess.check_output(['git','show',args.previous+':.agentic/updater.py'],cwd=root)
+        tag_object = sys.stdin.buffer.read().decode('utf-8')
+        try:
+            commit = validate_release_signer(tag_object, args.signed_tag, previous.decode('utf-8'))
+        except RuntimeError as exc:
+            print('Release signature refused: '+str(exc),file=sys.stderr)
+            return 1
+        print(commit)
+        return 0
+    result = audit(root, publication=True)
     print(json.dumps(result, indent=2))
-    raise SystemExit(0 if result['status'] == 'pass' else 1)
+    return 0 if result['status'] == 'pass' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -34,5 +34,5 @@ Git tag, downloads its exact commit source snapshot, verifies each manifest-owne
 file, checks active sessions and modifications, requests exact user consent, and
 installs via a recovery journal with rollback. It does not alter the current
 application repository, local history, or credentials. The updater requires an
-**actual published GitHub release with a verified signed tag**, not merely a Git
-tag, a ZIP attachment, or an unsigned `main` branch.
+**actual published GitHub release with a verified signed tag**, signed by a
+Gaston release key for the official repository, not merely a Git tag, a ZIP attachment, or an unsigned `main` branch.
