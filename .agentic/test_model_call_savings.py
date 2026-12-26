@@ -234,5 +234,35 @@ class ResponseSizeTests(unittest.TestCase):
         self.assertEqual((out['status'], out['questions']), ('blocked', []))
 
 
+@unittest.skipIf(os.name == 'nt', 'uses a POSIX fixture compiler')
+class JavaDiscoveryTests(unittest.TestCase):
+    def test_each_jdk_is_asked_once_until_it_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / 'bin').mkdir()
+            calls = home / 'calls'
+
+            def install(version, code=0):
+                for name in ('java', 'javac'):
+                    tool = home / 'bin' / name
+                    tool.unlink(missing_ok=True)
+                    tool.write_text(textwrap.dedent(f'''\
+                        #!/bin/sh
+                        echo x >> "{calls}"
+                        echo "javac {version}"
+                        exit {code}
+                        '''), encoding='utf8')
+                    tool.chmod(0o755)
+            install('17.0.1', code=1)
+            self.assertIsNone(backend_runner._jdk_version(home))
+            self.assertIsNone(backend_runner._jdk_version(home))
+            self.assertEqual(calls.read_text().count('x'), 2, 'a failed start must not be remembered')
+            install('21.0.10')
+            self.assertEqual([backend_runner._jdk_version(home) for _ in range(3)], [21, 21, 21])
+            self.assertEqual(calls.read_text().count('x'), 3)
+            install('25.0.1-replacement')
+            self.assertEqual(backend_runner._jdk_version(home), 25)
+
+
 if __name__ == '__main__':
     unittest.main()
