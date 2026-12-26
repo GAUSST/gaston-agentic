@@ -241,7 +241,16 @@ def claude_advisor_env(role: str, config: dict | None = None) -> dict:
         try: previous_timeout=int(env.get('MCP_TOOL_TIMEOUT','0'))
         except ValueError: previous_timeout=0
         env['MCP_TOOL_TIMEOUT']=str(max(previous_timeout,MCP_TOOL_TIMEOUT_SECONDS*1000))
+        # The Lead often waits longer than the default 5-minute prompt cache for
+        # its Builder, then pays to store its whole conversation again. An
+        # explicit developer cache choice always wins.
+        if not any(name=='ENABLE_PROMPT_CACHING_1H' or name.startswith(('FORCE_PROMPT_CACHING','DISABLE_PROMPT_CACHING'))
+                   for name in env):
+            env.update(ENABLE_PROMPT_CACHING_1H='1',GASTON_LEAD_CACHE_DEFAULT='1')
     if role == 'builder':
+        # The worker inherits the Lead's environment. A Builder works without long
+        # pauses, so Gaston's own Lead default would only make its cache dearer.
+        if env.pop('GASTON_LEAD_CACHE_DEFAULT',None):env.pop('ENABLE_PROMPT_CACHING_1H',None)
         env.pop('GASTON_LEAD_TOKEN', None)
         env.pop('GASTON_READONLY_DATABASE_URL', None)
         env.pop('GASTON_DATABASE_ALLOW_FIXTURE_DATA', None)
