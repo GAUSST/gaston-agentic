@@ -100,7 +100,7 @@ macOS offers no private network namespace to an ordinary program. Gaston runs th
 |---|---|---|
 | Outside connections, datagrams and name lookups | Blocked | Blocked |
 | Local services already running, TCP and Unix sockets | Not visible | Denied by port and path |
-| Local TCP service another program starts during the check | Not visible | Detected twice a second; the check stops and is blocked with `LOCAL_SERVICE_APPEARED` |
+| Local TCP service another program starts during the check | Not visible | Detected twice a second; the check stops and is blocked with `LOCAL_SERVICE_APPEARED`. The macOS printing service (port 631) starts on demand, so its port is always denied instead |
 | Starting programs through the system (launchd, Launch Services, Apple events) | Separate process space | Denied |
 | Process cleanup | Private process space | Every process carrying the sandbox is found and stopped, or the check is blocked |
 | Connections from outside to a server the check opens | Impossible | Possible while the check runs, as for any local development server |

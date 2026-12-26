@@ -57,12 +57,19 @@ class PolicyTests(unittest.TestCase):
         for service in ('launchd', 'launchservicesd', 'nsurlsessiond', 'trustd', 'dnssd'):
             self.assertNotIn(service, text)
 
+    def test_the_printing_service_may_start_during_a_check(self):
+        self.assertIn(631, mac.ON_DEMAND_PORTS)
+        watcher = mac.Watcher(None, mac.ON_DEMAND_PORTS)
+        with patch.object(mac, 'listeners', return_value={('127.0.0.1', 631), ('::1', 631)}):
+            watcher.inspect()
+        self.assertIsNone(watcher.found)
+
     def test_a_path_cannot_add_rules_to_the_profile(self):
         with self.assertRaises(mac.SeatbeltUnavailable):
             self.profile(root='/a\n(allow network*)')
 
     def watcher(self, snapshots, owned):
-        watcher = mac.Watcher(None, {('127.0.0.1', 1)})
+        watcher = mac.Watcher(None, {1})
         with patch.object(mac, 'listeners', side_effect=snapshots), \
              patch.object(watcher, '_owned', side_effect=owned):
             watcher.inspect()
@@ -71,6 +78,7 @@ class PolicyTests(unittest.TestCase):
     def test_only_a_lasting_listener_of_another_program_stops_a_check(self):
         old, new = ('127.0.0.1', 1), ('*', 9000)
         self.assertIsNone(self.watcher([{old}], []))
+        self.assertIsNone(self.watcher([{old, ('::1', 1)}], []))
         self.assertIsNone(self.watcher([{old, new}], [{new}]))
         self.assertIsNone(self.watcher([{old, new}, {old}], [set(), set()]))
         self.assertIsNone(self.watcher([{old, new}, {old, new}], [set(), {new}]))
@@ -251,6 +259,20 @@ time.sleep(float(sys.argv[1]))
         with self.assertRaisesRegex(mac.LocalServiceAppeared, 'Another program opened local port'):
             self.execute('import time; time.sleep(30)',
                          during=lambda: (time.sleep(1), opened.append(socket.create_server(('127.0.0.1', 0)))))
+
+    def test_an_on_demand_system_service_neither_stops_the_check_nor_is_reachable(self):
+        with socket.socket() as service:
+            service.bind(('127.0.0.1', 0))  # Reserved, but not listening until the check runs.
+            port = service.getsockname()[1]
+            with patch.object(mac, 'ON_DEMAND_PORTS', frozenset({port})):
+                result = self.execute('''
+import socket, sys, time
+time.sleep(3)
+try: socket.create_connection(('127.0.0.1', int(sys.argv[1])), 2)
+except PermissionError: print('denied')
+''', port, during=lambda: (time.sleep(1), service.listen()))
+            self.assertEqual(result.stdout.strip(), 'denied', result.stderr)
+            socket.create_connection(('127.0.0.1', port), 2).close()  # It was listening all along.
 
     def test_a_service_of_the_check_itself_does_not(self):
         result = self.execute('''
