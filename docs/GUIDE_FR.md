@@ -60,7 +60,7 @@ Le Builder travaille sur une tâche délimitée pendant que le Lead reste dispon
 4. **Développer** — Implémenter les changements et corrections.
 5. **Examiner** — Contrôler le code et la documentation.
 6. **Valider** — Exécuter les tests pertinents.
-7. **Corriger** — Retester ; le Lead traite les défauts récurrents.
+7. **Corriger** — Renvoyer les défauts au Builder, puis retester.
 8. **Rendre compte** — Résumer changements, preuves et blocages.
 
 Répéter jusqu’à satisfaction des critères ou décision du développeur. Un test indisponible n’est pas un test réussi.
@@ -96,9 +96,9 @@ Conservez vos décisions et votre architecture dans les documents du projet. Dem
 
 ## Outils de vérification
 
-Backend : Maven/Gradle et tests du projet. Base : PostgreSQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet.
+Backend : Maven/Gradle et tests du projet. Base : PostgreSQL ou MySQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet.
 
-Les vérifications backend, API et navigateur liées aux tâches exigent l’isolation réseau de Linux (WSL 2 compris). Sur macOS et Windows natif, elles sont signalées comme bloquées et une tâche qui les exige ne peut pas y être finalisée. `dev init` teste votre machine et affiche le résultat.
+Les vérifications backend, API et navigateur liées aux tâches exigent l’isolation réseau de Linux (WSL 2 compris). Sur macOS et Windows natif, elles sont signalées comme bloquées et une tâche qui les exige ne peut pas y être finalisée. Ubuntu 24.04 demande d’abord [un réglage administrateur](GUIDE.md#allow-the-checks-on-ubuntu-2404). `dev init` teste votre machine et affiche le résultat.
 
 ## Principes d’ingénierie
 
