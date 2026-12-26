@@ -55,67 +55,10 @@ class IsolationTests(unittest.TestCase):
         with patch.object(network_isolation.os,'getloadavg',side_effect=OSError('unavailable'),create=True):
             self.assertIsNone(network_isolation._host_load())
 
-    @unittest.skipUnless(sys.platform=='darwin','macOS Seatbelt capability characterization')
-    def test_macos_port_scope_is_not_private_loopback_ownership(self):
-        """Real OS probe: an allowed port may belong to an unrelated host.
-
-        This is deliberately not an offline-worker acceptance test. It
-        demonstrates why merely allowing selected localhost ports cannot
-        substitute for a worker-owned private network namespace.
-        """
-        sandbox=Path('/usr/bin/sandbox-exec')
-        if not sandbox.is_file():
-            self.skipTest('macOS Seatbelt launcher unavailable; native worker remains disabled')
-        with socket.socket() as allowed, socket.socket() as unrelated:
-            for listener in (allowed,unrelated):
-                listener.bind(('127.0.0.1',0));listener.listen(8);listener.settimeout(3)
-            a,b=allowed.getsockname()[1],unrelated.getsockname()[1]
-            for listener in (allowed,unrelated):
-                with socket.create_connection(listener.getsockname(),timeout=2):
-                    peer,_=listener.accept();peer.close()
-            profile='(version 1)(allow default)(deny network*)'+(
-                '(allow network-outbound (remote ip "localhost:%d"))'%a)
-            probe="""import json,socket,sys
-def connects(port):
-    try:
-        with socket.create_connection(('127.0.0.1',int(port)),timeout=2):return True
-    except OSError:return False
-print(json.dumps([connects(port) for port in sys.argv[1:]]))
-"""
-            child="""import json,subprocess,sys
-source,*ports=sys.argv[1:]
-one=subprocess.run([sys.executable,'-I','-c',source,*ports],capture_output=True,text=True,check=True,timeout=8)
-two=subprocess.run([sys.executable,'-I','-c',source,*ports],capture_output=True,text=True,check=True,timeout=8)
-print(json.dumps([json.loads(one.stdout),json.loads(two.stdout)]))
-"""
-            observed=subprocess.run([str(sandbox),'-p',profile,sys.executable,'-I','-c',child,probe,str(a),str(b)],
-                capture_output=True,text=True,timeout=25)
-            if observed.returncode!=0:
-                self.skipTest('Seatbelt capability probe could not run; no native worker enabled')
-            evidence=json.loads(observed.stdout)
-            self.assertEqual(len(evidence),2)
-            self.assertTrue(all(isinstance(row,list) and len(row)==2 and all(type(x) is bool for x in row) for row in evidence))
-            print('macOS Seatbelt host port reachability (allowed,unrelated): '+json.dumps(evidence),flush=True)
-            # A successful connection to the explicitly allowed HOST listener
-            # proves port filtering alone does not establish ownership.
-            # If both connections are refused, this mechanism also cannot
-            # demonstrate the positive local service capability.
-            for row in evidence:
-                self.assertFalse(row[1],'Seatbelt profile admitted an unrelated host port')
-            for row in evidence:
-                if row[0]:
-                    peer,_=allowed.accept();peer.close()
-            unrelated.settimeout(.1)
-            with self.assertRaises(socket.timeout):unrelated.accept()
-            result=network_isolation.run_worker('api','.','.',options={},timeout=5)
-            self.assertEqual(result['status'],'blocked')
-            self.assertFalse(result['network_enforced'])
-            if not any(row[0] for row in evidence):
-                self.skipTest('Seatbelt did not demonstrate even the permitted local connection; native worker remains disabled')
-
     def test_unsupported_platform_fails_closed(self):
-        for platform in ('win32', 'darwin'):
+        for platform in ('win32', 'freebsd14'):
             with self.subTest(platform=platform), patch.object(network_isolation.sys, 'platform', platform):
+                self.assertIn('not implemented on this OS', network_isolation.unavailable_reason())
                 with self.assertRaises(network_isolation.IsolationUnavailable):
                     network_isolation.isolated_command([sys.executable, '-c', 'pass'])
                 with patch('docker_gateway.session') as docker, patch.object(network_isolation, '_run_worker') as worker:
@@ -244,6 +187,18 @@ subprocess.run([sys.executable, '-I', '-c', source, *args], check=True, timeout=
                 host.recvfrom(512)
 
 
+def host_address():
+    """A non-loopback address of this machine, found without contacting anyone."""
+    if sys.platform == 'darwin':
+        for number in range(10):
+            found = subprocess.run(['/usr/sbin/ipconfig', 'getifaddr', f'en{number}'], capture_output=True, text=True)
+            if found.returncode == 0:
+                return found.stdout.strip()
+        raise AssertionError('Fixture requires a non-loopback IPv4 address')
+    return next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
+                if '.' in a and not a.startswith('127.'))
+
+
 class PublicWorkerTests(unittest.TestCase):
     def fixture(self, root, address, port, host_socket_path):
         project = root / 'backend'
@@ -264,7 +219,7 @@ class PublicWorkerTests(unittest.TestCase):
             binary.write_text('#!/bin/sh\necho javac 25\n')
             binary.chmod(0o755)
         probe = """
-import socket, tempfile
+import socket, sys, tempfile
 from pathlib import Path
 def probe():
     try:
@@ -275,7 +230,7 @@ def probe():
         conn.close()
         raise AssertionError('External IP connection escaped')
     host_socket = Path(HOST_SOCKET)
-    if host_socket.is_socket():
+    if sys.platform == 'linux' and host_socket.is_socket():
         raise AssertionError('Host pathname Unix socket remained visible')
     try:
         with socket.socket(socket.AF_UNIX) as conn:
@@ -284,7 +239,7 @@ def probe():
         pass
     else:
         raise AssertionError('Host pathname Unix socket remained reachable')
-    with tempfile.TemporaryDirectory(prefix='gaston-private-', dir='/tmp') as temp:
+    with tempfile.TemporaryDirectory(prefix='gaston-private-') as temp:
         path = str(Path(temp)/'worker.sock')
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(path); server.listen()
@@ -336,12 +291,11 @@ Path('driver-ran').write_text('yes')
             'readiness_path': '/health', 'scenario_driver': 'src/test/driver.py'}))
         return project, jdk.parent
 
-    @unittest.skipUnless(sys.platform == 'linux', 'Linux native isolation worker')
+    @unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'Native isolation worker')
     def test_backend_and_api_workers_deny_egress_and_share_api_loopback(self):
         import backend_runner
         import managed_backend
-        address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
-                       if '.' in a and not a.startswith('127.'))
+        address = host_address()
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener, socket.socket(socket.AF_UNIX) as host_unix:
             listener.bind((address, 0))
             listener.listen()
@@ -350,7 +304,7 @@ Path('driver-ran').write_text('yes')
                 pass
             peer, _ = listener.accept()
             peer.close()
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             host_socket_path = root/'host.sock'
             host_unix.bind(str(host_socket_path)); host_unix.listen()
             project, jdk = self.fixture(root, address, port, host_socket_path)
@@ -374,16 +328,15 @@ Path('driver-ran').write_text('yes')
                 listener.accept()
 
 
-    @unittest.skipUnless(sys.platform == 'linux', 'Linux native isolation worker')
+    @unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'Native isolation worker')
     def test_managed_browser_driver_shares_backend_loopback(self):
         self.assertIsNotNone(shutil.which('node'), 'CI fixture requires Node')
-        address = next(a for a in subprocess.check_output(['hostname', '-I'], text=True).split()
-                       if '.' in a and not a.startswith('127.'))
+        address = host_address()
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener, socket.socket(socket.AF_UNIX) as host_unix:
             listener.bind((address, 0))
             listener.listen()
             port = listener.getsockname()[1]
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             host_socket_path = root/'host.sock'
             host_unix.bind(str(host_socket_path)); host_unix.listen()
             backend, jdk = self.fixture(root, address, port, host_socket_path)
@@ -432,7 +385,7 @@ http.get(api + '/health', r => {
             with self.assertRaises(socket.timeout):
                 listener.accept()
 
-    @unittest.skipIf(sys.platform == 'linux', 'Unsupported native isolation platforms')
+    @unittest.skipIf(sys.platform in ('linux', 'darwin'), 'Unsupported native isolation platforms')
     def test_unsupported_public_worker_refuses_to_execute(self):
         import backend_runner
         import managed_backend
@@ -492,21 +445,21 @@ class NativeProjectTestEvidence(unittest.TestCase):
                 self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['report.xml'])['status'],'fail')
             self.assertEqual(native_test_runner.run(root,'project',[sys.executable,'-V'],['../report.xml'])['status'],'blocked')
 
-    @unittest.skipUnless(sys.platform=='linux','Linux namespace worker')
+    @unittest.skipUnless(sys.platform in ('linux', 'darwin'),'Native isolation worker')
     def test_real_native_command_returns_fresh_test_evidence_in_isolation(self):
         with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as host_unix:
             root=Path(tmp).resolve();folder=root/'project';folder.mkdir()
             host_socket_path=folder/'host.sock';host_unix.bind(str(host_socket_path));host_unix.listen()
             script=folder/'project_test.py'
-            script.write_text("""import socket, tempfile, unittest
+            script.write_text("""import socket, sys, tempfile, unittest
 from pathlib import Path
 class ProjectTest(unittest.TestCase):
     def test_actual_behavior(self):
         self.assertEqual(sum([1,2]),3)
-        self.assertFalse(Path(HOST_SOCKET).is_socket())
+        if sys.platform=='linux':self.assertFalse(Path(HOST_SOCKET).is_socket())
         with socket.socket(socket.AF_UNIX) as client:
             with self.assertRaises(OSError):client.connect(HOST_SOCKET)
-        with tempfile.TemporaryDirectory(prefix='private-',dir='/tmp') as temp:
+        with tempfile.TemporaryDirectory(prefix='private-') as temp:
             path=str(Path(temp)/'worker.sock')
             with socket.socket(socket.AF_UNIX) as server:
                 server.bind(path);server.listen()

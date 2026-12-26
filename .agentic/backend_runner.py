@@ -332,7 +332,8 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
         return {'status':'blocked','reason_code':'CACHE_UNAVAILABLE',
                 'reason':f'Project-local dependency cache is not writable: {exc}'}
     import offline_postgres
-    env = offline_postgres.clean_environment(os.environ.copy(), database_env)
+    from network_isolation import worker_environment
+    env = worker_environment(offline_postgres.clean_environment(os.environ.copy(), database_env))
     if scoped_docker:
         import docker_gateway
         docker_gateway.environment(env,True)

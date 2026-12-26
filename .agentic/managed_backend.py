@@ -78,7 +78,8 @@ def _env(root,jdk,*,allow_docker=True):
     env.update(MAVEN_USER_HOME=str(cache/'maven-user'),CI='true',SPRING_PROFILES_ACTIVE='gaston-e2e',GASTON_E2E='true')
     if jdk:
         env['JAVA_HOME']=jdk['home'];env['PATH']=str(Path(jdk['home'])/'bin')+os.pathsep+env.get('PATH','')
-    return env,cache
+    from network_isolation import worker_environment
+    return worker_environment(env),cache
 
 def _launch(cmd,*,cwd,env,log):
     from platform_compat import WINDOWS,prepare_subprocess,popen_kwargs,_WindowsVerificationJob

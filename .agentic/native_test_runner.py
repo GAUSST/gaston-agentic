@@ -127,6 +127,8 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped
               'FLUTTER_ROOT','PUB_CACHE','VIRTUAL_ENV','XDG_CACHE_HOME','SYSTEMROOT','TMPDIR'}
         env=offline_postgres.clean_environment({k:v for k,v in os.environ.items() if k in keep},database_env)
         env['CI']='true'
+        from network_isolation import worker_environment
+        worker_environment(env)
         if scoped_docker:
             import docker_gateway
             docker_gateway.environment(env,True)

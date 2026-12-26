@@ -98,7 +98,7 @@ Conservez vos décisions et votre architecture dans les documents du projet. Dem
 
 Backend : Maven/Gradle et tests du projet. Base : PostgreSQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet.
 
-Les vérifications backend, API et navigateur liées aux tâches exigent l’isolation réseau de Linux (WSL 2 compris). Sur macOS et Windows natif, elles sont signalées comme bloquées et une tâche qui les exige ne peut pas y être finalisée. `dev init` teste votre machine et affiche le résultat.
+Les vérifications backend, API et navigateur liées aux tâches s’exécutent isolées, sous Linux (WSL 2 compris) et macOS. Sous macOS, celles qui utilisent Docker exigent Linux, et l’ouverture d’un nouveau port local par un autre programme arrête la vérification. Sur Windows natif, elles sont signalées comme bloquées et une tâche qui les exige ne peut pas y être finalisée. `dev init` teste votre machine et affiche le résultat.
 
 ## Principes d’ingénierie
 

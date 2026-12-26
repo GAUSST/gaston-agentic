@@ -9,7 +9,8 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Conversations: deliver the Lead's checkpoint and plan at Claude session start; keep hook protections active after the working folder changes; bound Claude Builder work by its deadline, not by 24 turns; recover a killed Builder while the Lead is open.
 - Git: `git_commit` accepts renames, leaves the staging area as it was when it refuses, and reports trailing spaces instead of refusing them. Unresolved conflict markers still stop it.
 - Setup: `dev init` recovers a moved, renamed or copied project, can continue without a tool that could not be installed, tests whether offline managed verification works on the machine, and ends with a message when input closes. Help and init options work before a project exists. `dev uninstall` finishes and removes Gaston's hooks.
-- Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](../README.md#verification-by-operating-system).
+- macOS: run task-linked backend, API, native test and headless browser checks in isolation. Outside connections and services that were already running are denied by the system sandbox, every process of a check is stopped, and a check is blocked when another program opens a local port while it runs. The native PostgreSQL fixture also finds Homebrew and Postgres.app servers. Scoped Docker and visible browser checks still need Linux.
+- Known limit: on native Windows, task-linked backend, API and browser checks are still reported as blocked; see [Verification by operating system](../README.md#verification-by-operating-system).
 
 ## v2.7.0
 

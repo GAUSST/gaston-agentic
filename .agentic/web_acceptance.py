@@ -22,6 +22,8 @@ def _environment(*, allow_docker=False, isolated_display_name=None):
                'PLAYWRIGHT_BROWSERS_PATH'}
     env = {k:v for k,v in os.environ.items() if k in allowed}
     env.update(CI='true', GSETTINGS_BACKEND='memory', GASTON_E2E='true')
+    from network_isolation import worker_environment
+    worker_environment(env)
     if isolated_display_name is not None:env['DISPLAY']=isolated_display_name
     if allow_docker:
         # Never inherit the host's Docker endpoint. Only the scoped in-namespace

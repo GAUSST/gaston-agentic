@@ -87,10 +87,33 @@ Maven and Gradle dependency resolution for \`run_backend_tests\`, task-linked ba
 
 An online dependency-resolution run requires `allow_network=true`, `explicit_developer_approval=true` and the genuine verbatim developer `approval_quote`. Use `request_network_approval` to register intended online checks and present its generated scope question verbatim. The developer may explicitly approve in ordinary language; the Lead interprets intent and never treats refusal, ambiguity or unrelated requests as consent. Necessary retries within those exact scopes and current reply are covered. New scopes or a new user turn need renewed consent. Legacy exact single-check consent is supported. `network_allowed` records permission; `network_usage` and `network_attempted` describe observed dependency-manager activity, not proof of all process network activity.
 
-Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Gaston preserves only the private broker sockets required by the scoped Docker relay. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Docker clients can reach only the scoped internal gateway, through either its explicit TCP endpoint or a private `/var/run/docker.sock` proxy inside the worker namespace; the host Docker socket and host network are never exposed. This is not a filesystem sandbox. Other operating systems fail closed when native isolation is required. `dev init` probes the current machine and reports the outcome as "Offline managed verification"; on Ubuntu 24.04 and similar systems the kernel may refuse unprivileged user namespaces even though the tools are installed. Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
+Offline managed backend/API/browser checks on Linux require private network, PID and mount namespaces. Worker-local AF_UNIX IPC is available for JVM attach and test tooling. Gaston mounts a PID-namespace-matched `/proc`, uses private `/tmp` and `/run` mounts, and masks host pathname Unix sockets discovered at worker start (including sockets inside the selected workspace) when the worker has DAC permission to reach them. Sockets protected by host ownership or permissions may remain visible, but the same permission check is applied during final verification and the worker must not be able to connect to them. Gaston preserves only the private broker sockets required by the scoped Docker relay. Abstract Unix sockets are isolated through the network namespace. Direct IP egress is blocked; loopback remains available. Docker clients can reach only the scoped internal gateway, through either its explicit TCP endpoint or a private `/var/run/docker.sock` proxy inside the worker namespace; the host Docker socket and host network are never exposed. This is not a filesystem sandbox. macOS uses a different mechanism, described in [Isolation on macOS](#isolation-on-macos). Other operating systems fail closed when native isolation is required. `dev init` probes the current machine and reports the outcome as "Offline managed verification"; on Ubuntu 24.04 and similar systems the kernel may refuse unprivileged user namespaces even though the tools are installed. Approved online backend/API checks do not have this OS isolation. `network_usage=unknown` describes unobserved build-manager activity, not a failure of the enforced boundary.
 
 
 Browser and backend verification tools expose `timeout_seconds` (default 600 seconds; browser 1–3600, backend 1–1200). The timeout is part of the tool contract and should be set explicitly for known long-running suites; it does not change the network or Docker permissions for the run.
+
+### Isolation on macOS
+
+macOS offers no private network namespace to an ordinary program. Gaston runs the whole worker under the system Seatbelt sandbox (`sandbox-exec`), which every descendant inherits and none can leave. No administrator rights are needed and no system setting changes.
+
+| Guarantee | Linux | macOS |
+|---|---|---|
+| Outside connections, datagrams and name lookups | Blocked | Blocked |
+| Local services already running, TCP and Unix sockets | Not visible | Denied by port and path |
+| Local TCP service another program starts during the check | Not visible | Detected twice a second; the check stops and is blocked with `LOCAL_SERVICE_APPEARED` |
+| Starting programs through the system (launchd, Launch Services, Apple events) | Separate process space | Denied |
+| Process cleanup | Private process space | Every process carrying the sandbox is found and stopped, or the check is blocked |
+| Connections from outside to a server the check opens | Impossible | Possible while the check runs, as for any local development server |
+| Filesystem | Not restricted | Not restricted |
+
+Before project code runs, the worker tests this boundary from inside: a service that was already running, an outside address and a signal to another program must all be refused, and its own loopback and Unix sockets must work. `network_enforced=true` is recorded only after that test, a clean watch and a confirmed cleanup.
+
+Known differences for project tests on macOS:
+
+- Local UDP is denied, because UDP ports of other programs change too often to exclude reliably.
+- Java runs with `java.net.preferIPv4Stack=true` through `JAVA_TOOL_OPTIONS`. Java otherwise uses an address form that the sandbox does not recognize as local. A Java test that needs `::1` fails.
+- Scoped Docker checks need Linux, because Docker on a Mac runs in a virtual machine without the internal bridge they rely on. The [native PostgreSQL fixture](#disposable-postgresql-inside-offline-verification) works with a Homebrew `postgresql@<major>` or Postgres.app server.
+- Visible browser runs need Linux. Chromium is the browser verified in this sandbox.
 
 ## Evidence standard
 
@@ -186,9 +209,9 @@ Ordinary unit tests and compile-only gates require no Docker grant.
 
 ## Disposable PostgreSQL inside offline verification
 
-For Linux backend, managed API and managed browser checks, a reviewed backend-root
+For Linux and macOS backend, managed API and managed browser checks, a reviewed backend-root
 `gaston-postgres.json` can opt into a fresh native PostgreSQL server on the
-worker's private loopback:
+worker's isolated loopback:
 
 ```json
 {"major": 16}
@@ -196,7 +219,7 @@ worker's private loopback:
 
 The specified major's PostgreSQL server tools (`postgres`, `initdb`, `psql`)
 must already be installed in a supported system directory (e.g.
-`/usr/lib/postgresql/16/bin`). Use an ordinary non-root developer account.
+`/usr/lib/postgresql/16/bin`, or Homebrew `postgresql@16` on macOS). Use an ordinary non-root developer account.
 Gaston does not install packages, pull images, touch host databases or grant
 access to Docker. Each check creates its own temporary cluster and database,
 uses a random test password, shuts down the owned process and removes its data.

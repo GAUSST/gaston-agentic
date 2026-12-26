@@ -16,6 +16,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 
 DESCRIPTOR = 'gaston-postgres.json'
@@ -67,6 +68,9 @@ def binaries(major):
     # Do not execute project-controlled PATH entries or download missing tools.
     dirs = [Path('/usr/lib/postgresql')/str(major)/'bin',
             Path('/usr/local/pgsql/bin'), Path('/usr/bin'), Path('/usr/local/bin')]
+    if sys.platform == 'darwin':
+        dirs = [Path('/opt/homebrew/opt')/f'postgresql@{major}'/'bin', Path('/usr/local/opt')/f'postgresql@{major}'/'bin',
+                Path('/Applications/Postgres.app/Contents/Versions')/str(major)/'bin', *dirs]
     for folder in dirs:
         paths = {name: folder/name for name in ('postgres', 'initdb', 'psql')}
         if all(path.is_file() and os.access(path, os.X_OK) for path in paths.values()):
