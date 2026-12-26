@@ -159,7 +159,30 @@ def required_java_release(project: Path) -> int | None:
     return None
 
 
+_JDK_VERSIONS={}
+
+
+def _jdk_identity(home: Path):
+    """Change whenever an installation is replaced or upgraded in place."""
+    rows=[]
+    for name in ('bin/javac','bin/javac.exe','bin/java','bin/java.exe','release','lib/modules'):
+        try:info=(home/name).stat()
+        except OSError:continue
+        rows.append((name,info.st_size,info.st_mtime_ns,info.st_ino))
+    return tuple(rows)
+
+
 def _jdk_version(home: Path) -> int | None:
+    """Ask each installed JDK once per process; never remember a failed start."""
+    key=(str(home),_jdk_identity(home))
+    if key not in _JDK_VERSIONS:
+        version=_probe_jdk_version(home)
+        if version is None:return None
+        _JDK_VERSIONS[key]=version
+    return _JDK_VERSIONS[key]
+
+
+def _probe_jdk_version(home: Path) -> int | None:
     suffix='.exe' if os.name=='nt' else ''
     javac=home/'bin'/('javac'+suffix)
     java=home/'bin'/('java'+suffix)

@@ -78,7 +78,7 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'feedback':{'type':'string','description':'Complete reviewed implementation defects and requested edits'},'specification_files':{'type':'array','items':{'type':'string'},'description':'Optional additional workspace-relative specification documents'},'risk':{'type':'string','enum':['normal','high']}},'required':['task_id','feedback'],'additionalProperties':False}},
     {'name':'verify_delegated_backend_task','description':'Record independent backend test results and code review, reusing current results when available. A backend pass alone never finalizes a task with incomplete required gates. Run other gates and finalize separately.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
-    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
+    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. If a Codex script cell yields first, resume it with the longest yield_time_ms, not short repeated waits. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs a supported Flutter or declared React Native Android APK and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Allow Maven dependency network access for this check; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
@@ -149,7 +149,9 @@ _ui_review_schema={'type':'object','properties':{
         'surface':_str,'severity':{'type':'string','enum':['material','minor']},'observed':_str,'expected':_str},
         'required':['surface','severity','observed','expected'],'additionalProperties':False}}},
     'required':['surfaces','findings'],'additionalProperties':False}
-_schema('review_work_slice','Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema},['task_id','review_notes'])
+_quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
+_code_review_fields={'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str}
+_schema('review_work_slice','After reading every changed file, supply code_review here instead of separate task_code_review and record_code_review calls. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
 _schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
 # Final checkpoint can record the same current-surface visual attestation.
@@ -162,7 +164,6 @@ _schema('learning_report','Refresh local evidence signals and observed token usa
 _schema('record_engineering_lesson','Record deduplicated evidence-backed prevention after a finalized project task or a validated toolkit candidate. Keep project facts local; never record secrets. Not a permission or policy override.',{'trigger':_str,'cause':_str,'prevention':_str,'evidence':_str,'scope':{'type':'string','enum':['project','toolkit']},'candidate_id':_str},['trigger','cause','prevention','evidence'])
 _schema('code_health','Read-only advisory static hints: Python and Java dead-code candidates, complexity and difficult-logic comment review (Python/brace languages), historical release documents. No automatic deletion or quality score. Inspect runtime usage and actual code.',{'relative_path':_str,'max_files':{'type':'integer'}},[])
 _schema('task_code_review','List exact changed source files requiring independent Lead review, and current revision status. Inspect each actual file (including tests and deletion effects); static hints do not replace semantic review.',{'task_id':_str},['task_id'])
-_quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
 _schema('prepare_performance_tools','Reuse native k6, or install the pinned checksum-verified official Grafana release asset privately in this project. No global package changes, telemetry or test traffic. A missing tool returns a concrete approval question; present it and pass only the genuine developer approval quote. No automatic download.',{'explicit_developer_approval':{'type':'boolean'},'approval_quote':_str},[])
 _schema('performance_environment','Discover optional performance executables and configured database. No benchmark or server capacity is inferred.',{},[])
 _schema('estimate_capacity_workload','Convert peak active users and requests per active user per minute into estimated RPS and explicit headroom. Model only; not measured capacity or a hosting price.',{'peak_active_users':{'type':'integer','minimum':1},'requests_per_user_minute':{'type':'number','exclusiveMinimum':0},'headroom_percent':{'type':'number','minimum':0,'maximum':400}},['peak_active_users','requests_per_user_minute','headroom_percent'])
@@ -171,7 +172,7 @@ _schema('run_performance_benchmark','Run a bounded, explicitly authorized k6 rea
  'stages':{'type':'array','items':{'type':'object','properties':{'rps':{'type':'integer'},'seconds':{'type':'integer'}},'required':['rps','seconds'],'additionalProperties':False},'minItems':1,'maxItems':12},
  'max_vus':{'type':'integer','minimum':1,'maximum':2000},'p95_ms':{'type':'number'},'p99_ms':{'type':'number'},'error_percent':{'type':'number'},'isolated_target_confirmed':{'type':'boolean'},'request_budget':{'type':'integer','minimum':1,'maximum':1000000},'resource_pids':{'type':'array','items':{'type':'integer'},'maxItems':12},'context':{'type':'object','properties':{'build':_str,'target_environment':_str,'dataset':_str,'workload':_str},'required':['build','target_environment','dataset','workload'],'additionalProperties':False}},['project','target','routes','stages','max_vus','p95_ms','p99_ms','error_percent','isolated_target_confirmed','request_budget'])
 _schema('compare_performance_benchmarks','Compare private completed performance receipts only when recorded workload, environment, dataset, generator and scenario match. No implied statistical significance, guaranteed capacity or cost estimate.',{'baseline_id':_str,'candidate_id':_str},['baseline_id','candidate_id'])
-_schema('record_code_review','Record actual independent review of changed files. Use one concise factual note per file or one consolidated review_summary with reviewed_paths. Legacy four-dimension records also work. Address architecture, correctness, security and maintainability where relevant; evaluate human-verifiable names, control flow, justified abstractions, business rules, meaningful tests and natural product copy. Cite concrete defects and list unresolved material findings; distinguish subjective preferences. Byte-identical reviewed files can be reused after corrections.',{'task_id':_str,'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str},['task_id','findings'])
+_schema('record_code_review','Record actual independent review of changed files. Use one concise factual note per file or one consolidated review_summary with reviewed_paths. Legacy four-dimension records also work. Address architecture, correctness, security and maintainability where relevant; evaluate human-verifiable names, control flow, justified abstractions, business rules, meaningful tests and natural product copy. Cite concrete defects and list unresolved material findings; distinguish subjective preferences. Byte-identical reviewed files can be reused after corrections.',{'task_id':_str,**_code_review_fields},['task_id','findings'])
 _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['string','null']},'content':{'type':['string','null'],'description':'Full new file text; null removes an existing manifest-owned toolkit file'},'replacements':{'type':'array','items':{'type':'object','properties':{'old_text':_str,'new_text':_str},'required':['old_text','new_text'],'additionalProperties':False},'description':'Ordered unique exact text replacements against the hash-verified existing file; use instead of content'}},'required':['path','before_sha256'],'oneOf':[{'required':['content']},{'required':['replacements']}],'additionalProperties':False}
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
@@ -1888,6 +1889,21 @@ def _retry_known_startup_failure(folder):
         return None
 
 
+def _pending_review(folder):
+    """Name what the Lead must read next, saving a separate status call."""
+    try:
+        quality=code_quality.report(folder)
+        documents=documentation_review._required(folder)
+    except (OSError,ValueError,TypeError,KeyError) as exc:
+        return {'reason':f'Use task_code_review: {type(exc).__name__}'}
+    planned=bool(orch.read_record(folder/'task.json').get('work_plan_id'))
+    return {'source_files':quality.get('missing_files',[]),'documents':documents,
+            'open_findings':quality.get('open_findings',[]),
+            'next_step':'Read every listed file independently, then '+(
+                'call review_work_slice once with code_review and documentation_reviews.' if planned else
+                'record_code_review before finalizing.')}
+
+
 def wait_for_builder(task_id, timeout_seconds=BUILDER_WAIT_SECONDS, *, cancel_event=None, progress=None):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
@@ -1945,6 +1961,8 @@ def wait_for_builder(task_id, timeout_seconds=BUILDER_WAIT_SECONDS, *, cancel_ev
                 waited.update(status='blocked',next_action='Inspect the actual provider log and requirement. Do not count this as implementation or abandon Builder for other tasks. Correct a diagnosed blocker or verify the requested behavior was already satisfied; no blind retries.')
     wait_guard.finish(folder, lease, attempt, waited, cancelled=cancel_event is not None and cancel_event.is_set())
     trace('settled',status=waited.get('status'),builder_finished=waited.get('builder_finished'),elapsed=waited.get('elapsed_wait_seconds'),attempt=attempt)
+    if waited.get('builder_finished') and waited.get('status')=='ready' and not waited.get('questions'):
+        waited['review']=_pending_review(folder)
     return {**waited,'task_id':task_id,'toolkit_release':TOOLKIT_RELEASE,'toolkit_build':TOOLKIT_BUILD,'metrics':task_runtime.task_metrics(folder)}
 
 
@@ -2597,6 +2615,10 @@ def review_work_slice(args):
     if state.get('stage') in ('lead_implementing','lead_takeover_required') or orch.active_builders(ROOT) or build.get('status')!='done' or build.get('questions'):raise ValueError('Finish implementation before review')
     if not args.get('review_notes') or not str(args['review_notes']).strip():raise ValueError('Actual code review findings required')
     if not build.get('changed_files'):raise ValueError('No changed implementation files to review')
+    if args.get('code_review') is not None:
+        if not isinstance(args['code_review'],dict):raise ValueError('code_review must contain the source review fields')
+        recorded=_code_review('record',{**args['code_review'],'task_id':f.name})
+        if recorded.get('status')=='blocked':return recorded
     doc= documentation_review.record(f,args.get('documentation_reviews'),args.get('documentation_gaps'))
     if doc['status']=='incomplete':return response('blocked',reason='Resolve documentation or material findings',documentation_review=doc)
     quality=code_quality.report(f)
@@ -3027,6 +3049,16 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
     CALLS[_alias]=(lambda args, alias=_alias, target=_target:CALLS[target](_offline_mcp_args(alias,args)))
 
 
+GOAL_ECHO_CHARS=300
+
+
+def _without_empty(value):
+    """Drop unmeasured fields only: a zero or false is a recorded fact."""
+    if not isinstance(value,dict):return value
+    kept={k:_without_empty(v) for k,v in value.items()}
+    return {k:v for k,v in kept.items() if v is not None and v not in ('',[],{})}
+
+
 def compact_tool_response(name,out,args):
     if not isinstance(out,dict):return out
     compact_tools={
@@ -3046,10 +3078,23 @@ def compact_tool_response(name,out,args):
                 row.update({k:item[k] for k in ('goal','paths','acceptance_criteria') if k in item})
             items.append(row)
         return {**plan,'items':items,'detail_available':'work_plan_status(detailed=true); full evidence retained on disk'}
+    def shorten_goal(plan):
+        # The Lead already holds the request it planned. Repeating it on every
+        # call costs more than any other field; checkpoints keep the full text.
+        goal=plan.get('goal') if isinstance(plan,dict) else None
+        if not isinstance(goal,str) or len(goal)<=GOAL_ECHO_CHARS or name=='prepare_checkpoint_acceptance':return plan
+        return {**plan,'goal':f'{goal[:GOAL_ECHO_CHARS]}... [shortened from {len(goal)} characters; work_plan_status(detailed=true) returns the full request]'}
     result=dict(out)
+    if name=='wait_for_builder':
+        for key in ('metrics','implementation_outcome'):
+            if isinstance(result.get(key),dict):result[key]=_without_empty(result[key])
+        if isinstance(result.get('metrics'),dict):
+            result['metrics']['omitted']='Fields without a measured value are left out; task_metrics lists every field.'
     if name in ('record_lead_inspection','extend_work_plan','defer_work_item','supersede_work_item','work_plan_status') and not args.get('detailed'):
         result=compact(result,detail_ids=[args.get('item_id')])
-    if isinstance(result.get('work_plan'),dict):result['work_plan']=compact(result['work_plan'])
+    if isinstance(result.get('work_plan'),dict):result['work_plan']=shorten_goal(compact(result['work_plan']))
+    if name in ('plan_work','extend_work_plan','record_lead_inspection','defer_work_item','supersede_work_item','work_plan_status') and not args.get('detailed'):
+        result=shorten_goal(result)
     if name in ('task_code_review','record_code_review') and isinstance(result.get('review'),dict):
         # required_files is the authoritative list; only emit missing subset if
         # it differs. Never lose open findings or historical changed paths.

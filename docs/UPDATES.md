@@ -9,6 +9,11 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Conversations: deliver the Lead's checkpoint and plan at Claude session start; keep hook protections active after the working folder changes; bound Claude Builder work by its deadline, not by 24 turns; recover a killed Builder while the Lead is open.
 - Git: `git_commit` accepts renames, leaves the staging area as it was when it refuses, and reports trailing spaces instead of refusing them. Unresolved conflict markers still stop it.
 - Setup: `dev init` recovers a moved, renamed or copied project, can continue without a tool that could not be installed, tests whether offline managed verification works on the machine, and ends with a message when input closes. Help and init options work before a project exists. `dev uninstall` finishes and removes Gaston's hooks.
+- Fewer model calls: a Codex Lead (0.148.0 or later) stays in one call while the Builder works, instead of being asked again about every 10 seconds, and a new Codex Lead conversation no longer needs a setup call. `wait_for_builder` lists the files to review and `review_work_slice` accepts the source review through `code_review`, with the same required evidence; `task_code_review` and `record_code_review` still work.
+- Less repeated context: routine plan results shorten a long request (final acceptance and `work_plan_status(detailed=true)` keep it whole), the Builder receives its role guidance once, and the wait result omits fields that were not measured (recorded zeros stay).
+- Claude Lead sessions use the 1-hour prompt cache, because a Builder often works longer than the 5-minute default. This matters mainly with API billing, where storing costs 2 times the input price instead of 1.25. To keep the short cache, set `FORCE_PROMPT_CACHING_5M=1` before starting `dev`. Builder sessions are unchanged.
+- Installed Java versions are looked up once per run instead of before every Java check.
+- A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
 - Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](../README.md#verification-by-operating-system).
 
 ## v2.7.0

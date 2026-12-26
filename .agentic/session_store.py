@@ -20,10 +20,13 @@ from platform_compat import file_lock, identity as windows_identity, process_sta
 import socket
 import stat
 import tempfile
+import time
 import uuid
 
 PROVIDERS = ('codex', 'claude')
 ROLES = ('builder', 'reviewer')
+# Covers helpers that are still shutting down, not ones that were left behind.
+PROVIDER_EXIT_GRACE_SECONDS = 5
 
 
 def now():
@@ -781,6 +784,7 @@ class Store:
                 os.environ.pop('GASTON_SESSION_LEASE', None)
             else:
                 os.environ['GASTON_SESSION_LEASE'] = old
+            self._await_provider_exit(provider, role, lease)
             with self.guard(provider, role):
                 _, marker, owner, activity = self._records(provider, role)
                 if owner and owner.get('lease') == lease:
@@ -789,6 +793,28 @@ class Store:
                         if activity and activity.get('lease') == lease:
                             marker.unlink()
                         shutil.rmtree(lock)
+
+    def _await_provider_exit(self, provider, role, lease):
+        """Let helpers of a finished provider exit before judging the lease.
+
+        A CLI can return while its MCP servers are still shutting down. Checked
+        only once, that keeps the lease and blocks this process's own next step.
+        A helper that stays alive still keeps the lease.
+        """
+        deadline = time.monotonic() + PROVIDER_EXIT_GRACE_SECONDS
+        while True:
+            try:
+                with self.guard(provider, role):
+                    owner = self._records(provider, role)[2]
+            except (RuntimeError, OSError):
+                return  # The release below reports unreadable records.
+            child = (owner or {}).get('child') if (owner or {}).get('lease') == lease else None
+            # A provider that is itself alive was abandoned, not finishing.
+            if not child or process_state(child) != 'dead' or not provider_child_active(child):
+                return
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.05)
 
     def record_child(self, pid, *, isolated_group=False):
         lease = os.environ.get('GASTON_SESSION_LEASE')
