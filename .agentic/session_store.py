@@ -248,14 +248,40 @@ def provider_child_active(child):
     return isolated_group_active(pid)
 
 
-def possible_native_chat(root, provider, session_id):
+def _linux_in_tree(pid, roots):
+    """True only when pid is one of roots or a proven descendant of one."""
+    seen = set()
+    while pid > 1 and pid not in seen:
+        if pid in roots:
+            return True
+        seen.add(pid)
+        try:
+            pid = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            return False
+    return False
+
+
+def _mac_in_tree(pid, roots, rows):
+    seen = set()
+    while pid in rows and pid not in seen and pid not in roots:
+        seen.add(pid); pid = rows[pid][0]
+    return pid in roots
+
+
+def possible_native_chat(root, provider, session_id, *, exclude=()):
     """Conservative Linux check for an orphaned or externally opened native CLI.
+
+    exclude holds live PIDs recorded for another role. Their process trees are
+    accounted for: an open Lead is not evidence of a surviving Builder. An
+    orphan is reparented away from them, and the session ID always counts.
 
     Legacy locks have no child PID. Never infer their orphaned chat ended from
     the wrapper PID alone. An uninspectable matching provider is a blocker.
     """
     if WINDOWS:
-        return any(p['provider']==provider for p in native_processes(root))
+        return any(p['provider']==provider for p in native_processes(root, exclude=exclude))
+    excluded = set(exclude)
     proc = Path('/proc')
     if not proc.is_dir():
         if platform.system()!='Darwin': return True
@@ -264,6 +290,7 @@ def possible_native_chat(root, provider, session_id):
         for pid,(_,names,args) in rows.items():
             if provider_name(names)!=provider: continue
             if session_id and session_id in args: return True
+            if _mac_in_tree(pid, excluded, rows): continue
             cwd=_mac_cwd(pid)
             if cwd is None or cwd==root or root in cwd.parents: return True
         return False
@@ -287,6 +314,8 @@ def possible_native_chat(root, provider, session_id):
             continue
         if session_id and os.fsencode(session_id) in argv:
             return True
+        if _linux_in_tree(int(entry.name), excluded):
+            continue
         # Match the normal native-process ownership check: a proven detached
         # Codex infrastructure daemon is not itself an interactive session.
         # Unknown binaries/arguments, terminals and actual clients still block.
@@ -415,26 +444,11 @@ def native_processes(root, *, exclude=(), include_services=False):
         for pid,(_,names,_) in rows.items():
             provider=provider_name(names)
             if not provider: continue
-            seen=set(); ancestor=pid
-            while ancestor in rows and ancestor not in seen and ancestor not in excluded:
-                seen.add(ancestor); ancestor=rows[ancestor][0]
-            if ancestor in excluded: continue
+            if _mac_in_tree(pid, excluded, rows): continue
             cwd=_mac_cwd(pid)
             if cwd is not None and (cwd==root or root in cwd.parents): result.append({'pid':pid,'provider':provider})
         return sorted(result,key=lambda row:row['pid'])
     excluded = set(exclude)
-    def in_managed_tree(pid):
-        seen = set()
-        while pid > 1 and pid not in seen:
-            if pid in excluded:
-                return True
-            seen.add(pid)
-            try:
-                fields = (proc/str(pid)/'stat').read_text().rsplit(')',1)[1].split()
-                pid = int(fields[1])
-            except (OSError, IndexError, ValueError):
-                return False
-        return False
     result = []
     for entry in proc.iterdir():
         if not entry.name.isdigit():
@@ -448,7 +462,7 @@ def native_processes(root, *, exclude=(), include_services=False):
             argv = (entry/'cmdline').read_bytes().split(b'\0')
             names = [(entry/'comm').read_text().strip(), *[Path(os.fsdecode(a)).name for a in argv[:3] if a]]
             provider = next((p for p in PROVIDERS if any(n == p or n == p+'.js' or n.startswith(p+'-') for n in names)), None)
-            if not provider or process_state({'pid':pid}) == 'dead' or in_managed_tree(pid):
+            if not provider or process_state({'pid':pid}) == 'dead' or _linux_in_tree(pid, excluded):
                 continue
             cwd = (entry/'cwd').resolve(strict=True)
             if cwd == root or root in cwd.parents:
@@ -648,7 +662,8 @@ class Store:
                 raise RuntimeError('Activity marker belongs to a different native lease')
             if activity.get('native_process') and process_state(activity['native_process']) != 'dead':
                 raise RuntimeError('Native activity process is live or unknown')
-        if possible_native_chat(self.root, provider, sid):
+        others = self._live_children(roles=[r for r in ROLES if r != role])
+        if possible_native_chat(self.root, provider, sid, exclude=others):
             raise RuntimeError('A native provider chat may still be active')
         # The lock and marker are reconciled as one operation under the guard.
         if activity is not None:
@@ -676,18 +691,24 @@ class Store:
         with file_lock(path):
             yield
 
+    def _live_children(self, roles=None):
+        """PIDs of running provider processes that Gaston recorded for these roles."""
+        known = []
+        for provider in PROVIDERS:
+            for role in roles or ROLES:
+                try:
+                    _, _, owner, _ = self._records(provider,role)
+                    child = (owner or {}).get('child')
+                    if child and process_state(child) == 'live':
+                        known.append(child['pid'])
+                except (RuntimeError, OSError, ValueError):
+                    continue
+        return known
+
     def unmanaged_native(self, *, include_managed=False, include_services=False):
         known = []
         if not include_managed:
-            for provider in PROVIDERS:
-                for role in ROLES:
-                    try:
-                        _, _, owner, _ = self._records(provider,role)
-                        child = (owner or {}).get('child')
-                        if child and process_state(child) == 'live':
-                            known.append(child['pid'])
-                    except (RuntimeError, OSError, ValueError):
-                        continue
+            known = self._live_children()
         return native_processes(self.root,exclude=known, **({'include_services':True} if include_services else {}))
 
     def lead_caller(self, lease, provider, pid):
