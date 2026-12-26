@@ -32,7 +32,9 @@ def handle(req,**kwargs):
 vm.handle=handle
 vm.main()
 """
-            proc=subprocess.Popen([sys.executable,'-c',code,tmp],stdin=subprocess.PIPE,
+            # Import the engine from its own directory: self-repair validation
+            # runs this suite without PYTHONPATH.
+            proc=subprocess.Popen([sys.executable,'-c',code,tmp],cwd=Path(__file__).resolve().parent,stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
             def send(req):
                 proc.stdin.write(json.dumps({'jsonrpc':'2.0',**req})+'\n');proc.stdin.flush()

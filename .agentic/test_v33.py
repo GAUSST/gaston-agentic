@@ -72,8 +72,9 @@ class BuilderAutonomyTests(unittest.TestCase):
         self.assertIn('use native source navigation',eng.builder_runtime_brief())
 
     def test_claude_structured_native_tools_both_modes_and_resume(self):
-        for role,mode in [('build','acceptEdits'),('plan','plan')]:
-            with self.subTest(role=role):
+        # Pin the detected mode: it depends on the Claude CLI installed on this machine.
+        for role,mode in [('build','auto'),('plan','plan')]:
+            with self.subTest(role=role), patch.object(eng,'claude_development_permission_mode',return_value='auto'):
                 cfg={'models':{'claude_builder':'claude-sonnet-5-5'},'reasoning':{'claude_builder':'low'}}
                 with patch.object(eng,'SESSIONS',self.session),patch.object(eng,'recover_claude_session',return_value={'id':SID}),\
                      patch.object(eng,'load_config',return_value=cfg),patch.object(eng,'claude_prompt_refresh_args',return_value=['--system-prompt-snapshot','off']),\
@@ -162,8 +163,9 @@ class BuilderAutonomyTests(unittest.TestCase):
         self.assertEqual(args[args.index('--disallowedTools')+1],'mcp__gaston_verify__*')
 
     def test_claude_structured_with_serena_keeps_native_and_lead_boundaries(self):
-        for role,mode in [('build','acceptEdits'),('plan','plan')]:
+        for role,mode in [('build','auto'),('plan','plan')]:
             with self.subTest(role=role), patch.object(eng.serena_tools,'executable',return_value='/test/serena'),\
+                 patch.object(eng,'claude_development_permission_mode',return_value='auto'),\
                  patch.object(eng,'SESSIONS',self.session),patch.object(eng,'recover_claude_session',return_value={'id':SID}),\
                  patch.object(eng,'claude_prompt_refresh_args',return_value=[]),\
                  patch.object(eng,'run_process',return_value=subprocess.CompletedProcess([],0,stdout='{"structured_output":{"status":"done"}}')) as run:
