@@ -169,14 +169,23 @@ calling an unexecuted check successful.
 
 ### Verification by operating system
 
-Task-linked backend, API and browser checks run in a private network and process
-space that only Linux provides today.
+Task-linked backend, API and browser checks run isolated: no outside network, no
+access to services already running on your machine, and no process left behind.
+Each system needs its own way to do this. Where it is missing or its test fails,
+the check is reported as blocked and never runs unprotected.
 
 | System | Conversations, planning, delegation | Task-linked backend, API and browser checks |
 |---|---|---|
 | Linux | Available | Available when private user namespaces are allowed. Ubuntu 24.04 restricts them by default. |
 | Windows with WSL 2 | Available inside WSL | As on Linux |
-| macOS, native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
+| macOS | Available | Available, with the differences below. Checks that use Docker need Linux. |
+| Native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
+
+macOS has no private network space, so a check shares local ports with the rest of
+your Mac. Services already running are out of reach. If another program opens a
+new local port during a check, Gaston stops the check, reports it as blocked and
+names the port. Gaston looks twice a second, so a port opened and closed between
+two looks can be missed. Visible browser runs need Linux.
 
 `dev init` tests this on your machine and shows the result as
 "Offline managed verification". It never changes system security settings.
