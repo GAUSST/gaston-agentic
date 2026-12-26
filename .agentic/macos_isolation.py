@@ -4,7 +4,8 @@ macOS has no private network namespace, so loopback is shared with the rest of
 the machine. The boundary is therefore made of four parts:
 
 1. A kernel-enforced profile, inherited by every descendant, permits only
-   loopback TCP and denies the ports of every service that was already listening.
+   loopback TCP and denies the ports of every service that was already listening
+   and of the macOS services that start on demand.
 2. System services that could open a connection or start a program on behalf of
    a check are unreachable, because Mach lookups use a short allow list.
 3. A watcher outside the sandbox stops the check when an unrelated program opens
@@ -40,6 +41,9 @@ LSOF = '/usr/sbin/lsof'
 PS = '/bin/ps'
 WATCH_INTERVAL_SECONDS = .5
 CLEANUP_SECONDS = 10
+# launchd starts the macOS printing service whenever something asks about printers,
+# and it stops again when idle. It can appear during any check, so it is always denied.
+ON_DEMAND_PORTS = frozenset({631})
 
 # Name lookups, logging, preferences, fonts and power assertions only. Nothing here
 # can open a network connection or launch a program for the caller. In particular
@@ -222,9 +226,9 @@ class Membership:
 class Watcher(threading.Thread):
     """Notice a local service that somebody else starts while the check runs."""
 
-    def __init__(self, membership, baseline):
+    def __init__(self, membership, denied_ports):
         super().__init__(daemon=True)
-        self.membership, self.baseline = membership, baseline
+        self.membership, self.denied_ports = membership, denied_ports
         self.finished = threading.Event()
         self.found = None
         self.failure = None
@@ -237,7 +241,8 @@ class Watcher(threading.Thread):
                                  '-iTCP', '-sTCP:LISTEN', '-Fn']).stdout)
 
     def inspect(self):
-        fresh = listeners() - self.baseline
+        # The profile denies a port on every address, whoever listens there later.
+        fresh = {(address, port) for address, port in listeners() if port not in self.denied_ports}
         fresh = fresh and fresh - self._owned()
         if fresh:
             # The check's own server may have closed between the two listings.
@@ -276,12 +281,13 @@ class Session:
             raise
 
     def _prepare(self):
-        self.baseline = listeners()
-        if self.canary.getsockname() not in self.baseline:
+        baseline = listeners()
+        if self.canary.getsockname() not in baseline:
             raise SeatbeltUnavailable('The list of local services on this Mac is incomplete')
+        self.denied_ports = {port for _, port in baseline} | ON_DEMAND_PORTS
         self.profile = profile(root=self.root, temporary=self.temporary,
                                user_temporary=user_temporary_directory(), sealed=self.sealed,
-                               ports={port for _, port in self.baseline},
+                               ports=self.denied_ports,
                                unix_sockets=host_unix_sockets())
         self.boundary = {'sealed': str(self.sealed), 'canary_port': self.canary.getsockname()[1],
                          'host_pid': os.getpid()}
@@ -333,7 +339,7 @@ class Session:
 
     def execute(self, argv, *, cwd, env, timeout, cancel=None):
         deadline = time.monotonic() + timeout
-        watcher = Watcher(self.membership, self.baseline)
+        watcher = Watcher(self.membership, self.denied_ports)
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             if cancel is not None and cancel.is_set():
                 raise InterruptedError('Isolated verification cancelled before launch')

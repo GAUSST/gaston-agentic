@@ -105,7 +105,7 @@
     "CLAUDE.md": "34426130e873c0ed5fcacf867459b8c0390a2a03cfc4e642ff4821ea726b451e",
     "README.md": "8f83ba66790562eeb39861ca5ed4d324412866d930f168e30f62d9568b47dd89",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "77abc214a67a4e3b855b9fd8de2687e9902bc21c25a50dccd09fdce84086f255",
+    "docs/BACKEND_VERIFICATION.md": "a27df3ef9b23fdd230cae1af654662d0bce501544ff2a68a12783fb3ea83a99b",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "16320fbb02c365ee022b46b0265ecb6d6f951070aa547d30de03eb3eae9b35cd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "gaston_cli.py": "cc3e705e1c39d898e9c0bdfbfddca9363507b00ad8a7785b556d3c9bfae0ef84",
@@ -169,8 +169,8 @@
     ".agentic/test_stack_compatibility.py": "893ce07eafaf822b042feeb865559e908ff26e1f528185e1deea58abafacecad",
     ".agentic/native_stack.py": "b0afec6254d683cd4b642b73e9a6f9a8983b0a7c30545b01710f0f9de367b82f",
     ".agentic/test_native_stack.py": "bf0e012fbfd036b4735255d7d99996ae8c827af5aba7591cc47fe84bbfc39847",
-    ".agentic/macos_isolation.py": "d4bed39d3bded3854ddca8bacf38d02d5c189f58494a008466edd8b117b2a3bc",
-    ".agentic/test_macos_isolation.py": "6ea29532c5115e0a7f5798cefcd51f06e67d0ae017ff0d2a5b68df89a2a8c409"
+    ".agentic/macos_isolation.py": "53a3857eef15ce534b896ed04c1459862b72c3757530ce97b65eb26c8c6484ca",
+    ".agentic/test_macos_isolation.py": "907dcb3db330c99a0554a0988ddbbcf8b91fb3a0cd31522f51188cfa6b70e182"
   },
   "build": "2.7.0"
 }
