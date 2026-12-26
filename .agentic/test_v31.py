@@ -3,7 +3,6 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -127,11 +126,11 @@ class ExactModelTests(unittest.TestCase):
         fixture=test_v30.SetupRecoveryTests()
         with tempfile.TemporaryDirectory() as td:
             with patch.object(mm,'direct_codex_check',return_value=(True,'accepted')) as probe:
-                cfg,_=fixture.setup_run(Path(td),fixture.saved(),[CUSTOM,'high'],catalog=VISIBLE,codex_bin='/usr/bin/codex')
+                cfg,_=fixture.setup_run(Path(td),fixture.saved(),['',CUSTOM,'high'],catalog=VISIBLE,codex_bin='/usr/bin/codex')
                 self.assertTrue(cfg['preferences']['models_configured'])
                 self.assertEqual(cfg['models']['codex_builder'],CUSTOM)
                 self.assertEqual(cfg['reasoning']['codex_builder'],'high')
-                cfg,_=fixture.setup_run(Path(td),cfg,AssertionError('must reuse pair'),catalog=VISIBLE,codex_bin='/usr/bin/codex')
+                cfg,_=fixture.setup_run(Path(td),cfg,[],catalog=VISIBLE,codex_bin='/usr/bin/codex')
                 self.assertTrue(cfg['preferences']['models_configured'])
                 probe.assert_called_once_with(CUSTOM,'high')
 
@@ -178,7 +177,7 @@ class ExcludedEffortTests(unittest.TestCase):
         fixture=test_v30.SetupRecoveryTests()
         for level in self.excluded:
             with self.subTest(level=level),tempfile.TemporaryDirectory() as td:
-                cfg,_=fixture.setup_run(Path(td),fixture.saved(CUSTOM,level),['max'],catalog={CUSTOM:('low','max')},codex_bin='/usr/bin/codex')
+                cfg,_=fixture.setup_run(Path(td),fixture.saved(CUSTOM,level),['','max'],catalog={CUSTOM:('low','max')},codex_bin='/usr/bin/codex')
                 self.assertEqual(cfg['models']['codex_builder'],CUSTOM)
                 self.assertEqual(cfg['reasoning']['codex_builder'],'max')
                 self.assertTrue(cfg['preferences']['models_configured'])

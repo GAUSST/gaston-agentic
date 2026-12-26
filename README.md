@@ -10,9 +10,9 @@ work, hands substantial coding to a second agent, the **Builder**, then reviews
 the changes and runs the checks itself. A check that did not run is reported as
 missing, never as passed.
 
-![Terminal recording of dev init: Gaston detects a Node.js backend and a web frontend, shows its setup plan, waits for GO, then checks prerequisites and asks which AI agents to use](docs/images/dev-init.gif)
+![Terminal recording of dev init: Gaston finds a Java API, a Node.js service and PostgreSQL, suggests a complete setup, and after one Enter tests the database, installs Serena and reports that it is ready](docs/images/dev-init.gif)
 
-*Real recording of `dev init` in a sample workspace, up to the AI sign-in step.
+*Real recording of `dev init` in a sample workspace with Claude Code signed in.
 Pauses are adjusted for reading.*
 
 ## Quick install
@@ -35,7 +35,7 @@ dev init   # one-time guided setup
 dev        # start working
 ```
 
-Setup shows its plan first and asks before it installs anything. A new project needs
+Setup looks at your project, shows one plan and installs nothing before you press Enter. A new project needs
 [Serena](https://github.com/oraios/serena), a code navigation tool, which setup can
 install privately. If setup is interrupted, run `dev init` again to resume.
 

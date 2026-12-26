@@ -41,6 +41,7 @@ def setup(root, *, approved=False):
     root=Path(root); binary=executable(root)
     if supported(binary):return True
     if not approved:return False
+    from terminal_ui import command_output
     local=project_state(root)/'local'
     folder=local/'serena-venv'
     bootstrap=local/'serena-bootstrap'
@@ -56,14 +57,14 @@ def setup(root, *, approved=False):
             bootstrap_python=bootstrap/scripts/('python.exe' if os.name=='nt' else 'python')
             if not private_uv.is_file():
                 if not bootstrap_python.is_file():
-                    if subprocess.run([sys.executable,'-m','venv',str(bootstrap)],env=env,timeout=180).returncode:return False
-                if subprocess.run([str(bootstrap_python),'-m','pip','install','--only-binary=:all:','uv'],env=env,timeout=180).returncode:return False
+                    if subprocess.run([sys.executable,'-m','venv',str(bootstrap)],env=env,timeout=180,**command_output()).returncode:return False
+                if subprocess.run([str(bootstrap_python),'-m','pip','install','--only-binary=:all:','uv'],env=env,timeout=180,**command_output()).returncode:return False
             if not private_uv.is_file():return False
             uv=str(private_uv)
         python=folder/scripts/('python.exe' if os.name=='nt' else 'python')
         if not python.is_file():
-            if subprocess.run([uv,'venv','--python','3.13',str(folder)],env=env,timeout=180).returncode:return False
-        if subprocess.run([uv,'pip','install','--upgrade','--python',str(python),'serena-agent'],env=env,timeout=600).returncode:return False
+            if subprocess.run([uv,'venv','--python','3.13',str(folder)],env=env,timeout=180,**command_output()).returncode:return False
+        if subprocess.run([uv,'pip','install','--upgrade','--python',str(python),'serena-agent'],env=env,timeout=600,**command_output()).returncode:return False
         return supported(executable(root))
     except (OSError,subprocess.TimeoutExpired):return False
 

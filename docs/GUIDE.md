@@ -30,19 +30,38 @@ creates the adapter only; run interactive setup before starting the agents.
 
 ## What the setup wizard does
 
-1. Preview the current workspace and ask for `GO`.
-2. Choose English or French, discover project technologies, and inspect prerequisites.
-3. Select Claude Code, Codex, or both; choose exact role models and reasoning levels.
-4. Prepare needed project testing tools with consent and configure native sessions.
-5. Check Serena and summarize what is actually ready or missing.
+`dev init` looks at the project and the machine first, then shows one plan:
+
+- the applications, Git repositories and AI assistants it found;
+- the suggested language, assistants, models, database, test tools and extras;
+- everything it would install or download, and why.
+
+On a machine without Claude Code or Codex, setup first asks which one you have an
+account for, offers its official installer and opens its own sign-in. One is enough.
+
+Press Enter to accept the whole plan, type a number to change one line, or `q` to
+leave without saving anything. Saved models and reasoning levels are never changed
+for you: one that is no longer available has to be chosen again.
+
+After Enter, Gaston first asks what only you can answer: a missing system package, a
+system setting, or your review of its hooks in Codex. Then it works through the plan
+without questions. The output of each command goes to `.gaston/local/setup.log`.
+
+If a test tool cannot be installed, for example because a company network refuses the
+download, setup names the cause and Gaston still opens. The checks that need the tool
+are reported as blocked, never as passed, until you run `dev init` again.
+
+Extras are off unless you add them: a local development database, pgAdmin or MySQL
+Workbench, and accessibility checks. Running `dev init` again on a project that is
+ready lists only what is new, or lets you start with one Enter.
 
 A fresh setup cannot be marked ready without a compatible Serena executable.
 Gaston reuses a compatible installation or offers to install Serena in
 `.gaston/local/serena-venv`, using uv and Python 3.13. If uv is absent, an isolated
 bootstrap environment can be prepared; if the required Python is missing, uv
 may download it privately. No global package installation is needed for this
-path. The network download requires approval. Declining or failed installation
-leaves fresh setup incomplete; rerun `dev init` to resume. An existing previously
+path. The plan lists the download before you accept it. A failed installation
+leaves a fresh setup incomplete; rerun `dev init` to resume. An existing previously
 completed installation remains usable if Serena is absent; a later tool outage
 does not disable Builder delegation. Language-server availability depends on
 the programming language and its installed tooling. A compatible CLI check is
@@ -194,9 +213,10 @@ requires one of them cannot be completed on that machine.
 
 | Symptom | What Gaston checks or what to do |
 |---|---|
-| Setup interrupted | Run `dev init` again; completed choices are saved and readiness is rechecked. |
+| Setup interrupted | If the project already worked, plain `dev` rechecks the saved setup, opens, and names what is still not installed. Otherwise run `dev init` again: accepted choices are saved, and only what is missing is listed. |
+| A tool could not be installed | Setup names the cause; details are in `.gaston/local/setup.log`. Choose "try again", or run `dev init` later. |
 | Missing provider or unsupported model | Sign in through the relevant native CLI; select an accessible exact model with `dev models`. |
-| Serena missing on a fresh setup | Approve the private installation or provide an existing compatible CLI, then resume setup. |
+| Serena missing on a fresh setup | Run `dev init` again to retry the private installation, or provide an existing compatible CLI, then resume setup. |
 | Serena stops responding during work | Diagnose its actual MCP startup/call evidence; use native source tools while it is unavailable. Do not treat this as a Builder failure. |
 | Builder does not implement changes | Lead checks actual attempt evidence, provider outcome, and scoped edits; only genuine implementation/review advances acceptance. |
 | Tests cannot run | Resolve the actual SDK, project dependency, fixture, network or device issue. Discovery is not a pass. |

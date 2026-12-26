@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import eng
+import setup_flow
 import setup_wizard
 import stack_inventory
 import workspace_checks
@@ -196,7 +197,8 @@ class DependencyCopyTests(unittest.TestCase):
             with (self.subTest(lang=lang), patch.object(setup_wizard.ui, 'slow_step', quick),
                   patch.object(stack_inventory, 'discover', slow),
                   patch.object(setup_wizard, 'ok_bin', return_value=False), contextlib.redirect_stdout(output)):
-                setup_wizard.setup_preview(self.root, {}, lang, interactive=False)
+                setup_flow.run_setup(self.root, {}, interactive=False, maestro_setup=None, playwright_setup=None,
+                                     config_file=self.root/'config.json', local=self.root/'local', language=lang)
                 self.assertIn(expected, output.getvalue())
 
     def unfinished(self, blockers, project):
@@ -240,6 +242,13 @@ class DependencyCopyTests(unittest.TestCase):
         local, config = self.unfinished([setup_wizard.PROJECT_CHOICES['Flutter']], {'flutter_root': None})
         self.assertIn('Every detected application is available', self.open_after_update(local, config))
         self.assertIsNone(json.loads(config.read_text(encoding='utf-8'))['project']['flutter_root'])
+
+    def test_a_missing_test_tool_from_an_older_setup_no_longer_stops_dev(self):
+        local, config = self.unfinished(['Web Chromium'], {'java_root': None, 'flutter_root': None})
+        self.assertIn('stay blocked until they are installed: Web Chromium', self.open_after_update(local, config))
+        status = json.loads((local/'setup-status.json').read_text(encoding='utf-8'))
+        self.assertTrue(status['ready'])
+        self.assertEqual([c['status'] for c in status['checks']], ['OK', 'OPTIONAL'])
 
     def test_other_missing_setup_still_stops(self):
         self.write('phone/pubspec.yaml', FLUTTER)
