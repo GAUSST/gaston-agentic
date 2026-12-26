@@ -51,7 +51,7 @@ def execute(root, folder, job, manifest, *, sleep=time.sleep):
                 # the persisted consent for this exact job permits the resume.
                 if vm.ROOT.resolve()!=root.resolve():return 'workspace mismatch'
                 from session_store import Store
-                if Store(root).unmanaged_native():return 'unmanaged native chat; manual resume required'
+                if Store(root).conflicting_chats():return 'unmanaged native chat; manual resume required'
                 result=vm._resume_builder({'task_id':folder.name,'recovery_token':record['recovery_token']})
                 if result.get('status')!='queued':
                     latest=orch.read_record(folder/'quota-recovery.json')
