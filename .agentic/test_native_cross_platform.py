@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import platform_compat as pc
@@ -296,6 +297,14 @@ class NativePlatformTests(unittest.TestCase):
                     for command in commands:
                         children.append(subprocess.Popen(command,cwd=root,start_new_session=True,
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
+                    # Popen returns while Linux is still replacing the program: for some
+                    # milliseconds /proc shows no command line and the previous name.
+                    deadline=time.monotonic()+10
+                    for child,command in zip(children,commands):
+                        expected=b'\0'.join(map(os.fsencode,command))+b'\0'
+                        while Path(f'/proc/{child.pid}/cmdline').read_bytes()!=expected:
+                            self.assertLess(time.monotonic(),deadline,'fixture process did not start')
+                            time.sleep(.001)
                     rows=session_store.native_processes(root)
                     self.assertEqual({row['pid'] for row in rows},{children[2].pid,children[3].pid},rows)
                     rows=session_store.native_processes(root,include_services=True)

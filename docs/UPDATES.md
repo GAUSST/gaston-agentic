@@ -21,8 +21,9 @@ Corrections from a complete review of the toolkit. No command, Lead or Builder m
 - A slow first Java start, mostly seen on Windows, no longer makes an installed JDK look missing.
 - Stopping `dev init` partway no longer locks a project that already worked. Plain `dev` runs the setup checks again with your saved choices, without questions or installations, and opens when they pass. Otherwise it names what is missing. A first setup still has to be finished with `dev init`.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
+- macOS: run task-linked backend, API, native test and headless browser checks in isolation. Outside connections and services that were already running are denied by the system sandbox, every process of a check is stopped, and a check is stopped when Gaston sees it connect to a service that another program started meanwhile. A very short connection of that kind can be missed. The native PostgreSQL fixture also finds Homebrew and Postgres.app servers. Scoped Docker and visible browser checks still need Linux.
+- Windows: task-linked browser checks can run directly on the computer after the developer approves the exact check, as backend and API checks already could. The approval question now says that these runs are not isolated and can reach local services, and their results are marked as not isolated. Without approval they stay blocked; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 - On Ubuntu 24.04, which refuses the private space offline checks need, `dev init` explains the setting and its tradeoff and offers to change it. The default answer is no, noninteractive runs never change the system, and a change that does not help is undone. A blocked check names the setting and the fix.
-- Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 
 ## v2.7.0
 
