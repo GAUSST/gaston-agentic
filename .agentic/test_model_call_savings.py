@@ -52,5 +52,58 @@ class CodexWaitTests(unittest.TestCase):
                 self.assertEqual(codex_launch.builder_wait_args('/project'), [])
 
 
+class SliceReviewTests(unittest.TestCase):
+    """Fewer Lead calls per slice, with the same evidence required."""
+    setUp = test_v36.CoordinationTests.setUp
+    for _name in ('write', 'call', 'item', 'plan', 'delegate', 'finish_worker'):
+        locals()[_name] = getattr(test_v36.CoordinationTests, _name)
+    del _name
+
+    def finished_slice(self):
+        plan = self.plan(self.item('admin', 'builder', self.source))
+        task = self.delegate(plan)['task_id']
+        return task, self.finish_worker(task, [self.source, self.source2])
+
+    def review(self, task, **fields):
+        return self.call('review_work_slice', task_id=task, review_notes='Read both services',
+                         documentation_reviews={}, documentation_gaps=[], **fields)
+
+    def test_wait_names_the_files_and_one_call_accepts_the_reviewed_slice(self):
+        task, folder = self.finished_slice()
+        finished = {'status': 'ready', 'stage': 'awaiting_lead_review', 'builder_finished': True, 'questions': []}
+        with patch('task_runtime.wait_worker', return_value=finished), patch('runtime_recovery.recover', return_value=[]), \
+                patch('wait_guard.attach', return_value='a'), patch('wait_guard.finish'):
+            waited = vm.wait_for_builder(task)
+        self.assertEqual(waited['review']['source_files'], sorted([self.source, self.source2]))
+        self.assertIn('review_work_slice', waited['review']['next_step'])
+        accepted = self.review(task, code_review={'review_summary': 'Clear responsibilities, correct access rule',
+                                                  'reviewed_paths': waited['review']['source_files'], 'findings': []})
+        self.assertEqual(accepted['status'], 'pass', accepted)
+        saved = orch.read_record(folder / code_quality.RECORD)
+        self.assertEqual(set(saved['files']), {self.source, self.source2})
+        self.assertTrue(saved['revision_fingerprint'])
+
+    def test_missing_partial_or_negative_reviews_still_block(self):
+        task, folder = self.finished_slice()
+        self.assertEqual(self.review(task)['status'], 'blocked')
+        partial = self.review(task, code_review={'review_summary': 'Read it', 'reviewed_paths': [self.source], 'findings': []})
+        self.assertEqual(partial['code_review']['missing_files'], [self.source2])
+        for bad in ({'review_summary': 'Read it', 'reviewed_paths': ['other.java'], 'findings': []},
+                    {'reviews': {self.source: ' '}, 'findings': []}, {'review_summary': 'x', 'reviewed_paths': [self.source]}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.review(task, code_review=bad)['status'], 'blocked')
+        found = self.review(task, code_review={'review_summary': 'Access rule is inverted',
+                                               'reviewed_paths': [self.source, self.source2], 'findings': ['Inverted rule']})
+        self.assertEqual((found['status'], found['code_review']['open_findings']), ('blocked', ['Inverted rule']))
+        self.assertNotEqual(orch.read_record(folder / 'state.json')['stage'], 'slice_reviewed')
+
+    def test_a_review_of_older_source_does_not_accept_new_source(self):
+        task, _ = self.finished_slice()
+        self.call('record_code_review', task_id=task, review_summary='Read both', findings=[],
+                  reviewed_paths=[self.source, self.source2])
+        self.write(self.source, 'class IdentityService { int changed; }')
+        self.assertEqual(self.review(task)['status'], 'blocked')
+
+
 if __name__ == '__main__':
     unittest.main()
