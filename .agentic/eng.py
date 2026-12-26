@@ -2375,7 +2375,10 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         fail(f'{agent}/{role} is not an enrolled role in this project')
     try:
         with slow_step('looking for the applications in this project'):
+            saved=cfg
             cfg=refresh_workspace_checks(cfg,persist=True)
+            removed=workspace_checks.removed_copy_checks(ROOT,saved,cfg)
+        if removed: print(workspace_checks.removal_notice(removed),flush=True)
         with slow_step('checking the Git repositories and changed files'):
             workspace_git.prepare_tracking(ROOT,cfg.get('project'))
     except (OSError,ValueError,RuntimeError) as exc:

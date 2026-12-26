@@ -14,6 +14,7 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Claude Lead sessions use the 1-hour prompt cache, because a Builder often works longer than the 5-minute default. This matters mainly with API billing, where storing costs 2 times the input price instead of 1.25. To keep the short cache, set `FORCE_PROMPT_CACHING_5M=1` before starting `dev`. Builder sessions are unchanged.
 - Installed Java versions are looked up once per run instead of before every Java check.
 - `dev` opens quickly in projects that contain hundreds of Flutter packages or HTML folders, such as a Flutter SDK copy or generated reports. Every folder was compared with all of them, which took minutes without a message in v2.7.0. A startup step that takes more than 3 seconds now says what it is doing.
+- Downloaded SDKs and package caches kept inside a project (Flutter and Android SDKs, pub, Gradle and Go caches, Python environments, folders tagged `CACHEDIR.TAG`) no longer count as its applications. They are recognised by their layout, not by their name. The first `dev` after the update removes the checks Gaston had generated for them, says how many, and keeps every check you wrote or edited. A project opened directly inside an SDK works as before.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
 - Known limit: task-linked backend, API and browser checks still need Linux isolation; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 

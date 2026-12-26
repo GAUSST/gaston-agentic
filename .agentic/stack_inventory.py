@@ -28,6 +28,67 @@ SKIP = {'.git','.gaston','.agentic','.agents','.claude','.serena','.venv','venv'
         'Pods','coverage','.cache','.m2','.tox','.pytest_cache','examples','example','tests','test'}
 
 
+# What package managers name the folders they unpack downloads into.
+HOSTED_PACKAGE = re.compile(r'.+-\d+\.\d+\.\d+[-+.\w]*')
+GIT_PACKAGE = re.compile(r'.+-[0-9a-f]{40}')
+CACHE_TAG = b'Signature: 8a477f597d28d172789f06886806bc55'
+
+
+def _has_child(folder, pattern, entry=''):
+    try:
+        return any(pattern.fullmatch(child.name) and (child/entry).exists() for child in folder.iterdir())
+    except OSError:
+        return False
+
+
+def is_dependency_copy(here, dirs, files):
+    """Whether this folder is a downloaded SDK or package cache, not project source.
+
+    Decided by the layout those tools create, never by where a project keeps
+    them. Git-ignored is deliberately not a sign: an outer repository often
+    ignores the real application repositories below it.
+    """
+    here=Path(here)
+    if 'pyvenv.cfg' in files or here.name=='site-packages':
+        return True
+    if 'CACHEDIR.TAG' in files:
+        try:
+            with (here/'CACHEDIR.TAG').open('rb') as tag:
+                return tag.read(len(CACHE_TAG))==CACHE_TAG
+        except OSError:
+            return False
+    if 'bin' in dirs and 'packages' in dirs:  # Flutter SDK
+        return ((here/'packages/flutter/pubspec.yaml').is_file() and
+                (here/'packages/flutter_tools/pubspec.yaml').is_file() and
+                any((here/'bin'/name).is_file() for name in ('flutter','flutter.bat')))
+    if 'platform-tools' in dirs and ('platforms' in dirs or 'build-tools' in dirs):  # Android SDK
+        return (here/'platform-tools/source.properties').is_file()
+    if here.name=='hosted':  # Pub cache: hosted/<server>/<package>-<version>
+        return any(_has_child(here/server,HOSTED_PACKAGE,'pubspec.yaml') for server in dirs)
+    if here.name=='git':  # Pub cache: git/<package>-<commit>
+        return _has_child(here,GIT_PACKAGE,'.git')
+    if here.name=='caches':  # Gradle user home
+        return any(re.fullmatch(r'modules-\d+',name) for name in dirs)
+    if here.name=='dists':
+        return here.parent.name=='wrapper'
+    return here.name=='mod' and (here/'cache/download').is_dir()  # Go modules
+
+
+def in_dependency_copy(root, relative):
+    """Whether a workspace-relative folder is, or is inside, such a copy."""
+    root=Path(root).resolve()
+    here=root
+    for part in Path(relative).parts:
+        here=here/part
+        try:
+            children=list(here.iterdir())
+        except OSError:
+            return False
+        if is_dependency_copy(here,{c.name for c in children if c.is_dir()},{c.name for c in children if c.is_file()}):
+            return True
+    return False
+
+
 def read_text(path):
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 200_000:
@@ -87,7 +148,7 @@ def discover(root, *, max_depth=7, max_dirs=10000):
         here=Path(current)
         depth=len(here.relative_to(root).parts)
         dirs[:]=sorted(d for d in dirs if d not in SKIP and not (here/d).is_symlink()) if depth<max_depth else []
-        if here in generated_native:
+        if here in generated_native or here!=root and is_dependency_copy(here,dirs,files):
             dirs[:]=[]
             continue
         names={name for name in files if not (here/name).is_symlink()}
