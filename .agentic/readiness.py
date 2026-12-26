@@ -119,13 +119,12 @@ def _isolated_checks_problem(context):
 
 def _codex_hooks_need_review(context, progress) -> bool:
     """Prefer the answer of Codex itself; fall back to Gaston's own record."""
-    from native_hooks import _managed_hook_command, codex_review_fingerprint, codex_trust_status
-    from project_layout import central_mode, runtime_script
+    from native_hooks import _managed_hook_command, codex_review_fingerprint, codex_trust_status, hook_script
     import codex_launch
     import setup_wizard
     if not setup_wizard.codex_review_needed(context.root, progress, codex_trust_status(context.root)):
         return False
-    script = runtime_script('native_hooks.py') if central_mode() else context.root/'.agentic/native_hooks.py'
+    script = hook_script(context.root)
     if codex_launch.hooks_approved(context.root, lambda command: _managed_hook_command(command, 'codex', script)):
         # Approved in an ordinary Codex conversation instead of through Gaston.
         progress['codex_reviewed_declarations'] = codex_review_fingerprint(context.root)
@@ -136,8 +135,7 @@ def _codex_hooks_need_review(context, progress) -> bool:
 
 def codex_hooks(context, progress) -> dict:
     """Let the developer review changed hooks in Codex; return Codex's recorded state."""
-    from native_hooks import codex_review_fingerprint, codex_trust_status
-    from project_layout import central_mode, runtime_script
+    from native_hooks import STABLE_HOOK_ENTRY, codex_review_fingerprint, codex_trust_status, hook_script
     from session_store import Store
     import setup_wizard
     import terminal_ui as ui
@@ -148,10 +146,14 @@ def codex_hooks(context, progress) -> dict:
     ui.note(tr(lang,
         'Review the four Gaston project hooks in Codex, including any changes since your previous review. They recognize registered sessions, enforce role permissions, and handle lifecycle events.',
         'Vérifiez les quatre hooks Gaston dans Codex, notamment les changements depuis votre dernière validation. Ils reconnaissent les sessions, protègent les rôles et gèrent leur cycle de vie.'), indent=6, tone=None)
-    script = runtime_script('native_hooks.py') if central_mode() else root/'.agentic/native_hooks.py'
+    script = hook_script(root)
     ui.note(tr(lang,
         f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
         f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
+    if script.parts[-len(STABLE_HOOK_ENTRY.parts):] == STABLE_HOOK_ENTRY.parts:
+        ui.note(tr(lang,
+            'You approve once for this project. After that, signed Gaston updates can change what these hooks do without Codex asking you again. Codex asks again only if the hook command itself changes.',
+            'Vous autorisez une seule fois pour ce projet. Ensuite, les mises à jour signées de Gaston peuvent changer ce que font ces hooks sans que Codex vous redemande. Codex ne redemande que si la commande du hook change.'), indent=6)
     ui.note(tr(lang,
         'On supported Linux terminals, Gaston requests a normal exit after newly recorded approval. If Codex stays open, exit it normally using /exit. Gaston continues only after Codex exits.',
         'Sur les terminaux Linux compatibles, Gaston demande une fermeture normale après un nouvel accord enregistré. Si Codex reste ouvert, quittez-le normalement avec /exit. Gaston reprend uniquement à sa fermeture.'), indent=6)
@@ -249,7 +251,7 @@ def open_steps(context) -> list[tuple[Step, str]]:
 
 
 @contextmanager
-def _central(root: Path):
+def central_project(root: Path):
     """The updater imports this module without the environment `dev` prepares."""
     names = {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(root)}
     saved = {name: os.environ.get(name) for name in names}
@@ -273,7 +275,7 @@ def announce(root, *, output=print) -> None:
         return  # `dev` already sends an unfinished project to `dev init`.
     lang = config.get('preferences', {}).get('setup_language') or 'en'
     context = Context(root, config, local, interactive=False, lang=lang, ask=lambda *_a, **_k: False)
-    with _central(root):
+    with central_project(root):
         found = open_steps(context)
     if not found:
         return

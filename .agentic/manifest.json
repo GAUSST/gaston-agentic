@@ -36,7 +36,7 @@
     ".agentic/live_builder_worker.py": "89e90a2f7f740c0b38d309be124f1133d0941341f3555aea7e993844f9f19cc0",
     ".agentic/managed_backend.py": "e7cbdc635fb6506a425a2c297d1a2285858f2d29224a1d25d4a2887ac5f8d3c8",
     ".agentic/model_menu.py": "e366017933039f8bce866b9f10bda38da31779d9b15e7305e6f867b7ccb66a47",
-    ".agentic/native_hooks.py": "77b4c4449299b77d96615073f6d14b07688576b020d91db4a98108306dbfde91",
+    ".agentic/native_hooks.py": "df74cc215838732b0c846db4ceeba803c41d0842196714c9c18107848d506673",
     ".agentic/orchestration.py": "83e2cb37898fb5c97553443cfd5718475111398cb348d3d4344c10be45751196",
     ".agentic/pipeline_worker.py": "81f55abdd01abde237c5d0f29bb20cb4e0ad2ac21ae14b89c1c64c91da1f8337",
     ".agentic/platform_compat.py": "a4c08a4a71c450417da7de303ec9ce645eab282dd8a10632bc88cbd973258212",
@@ -113,7 +113,7 @@
     ".agentic/updater.py": "722ce20ec6ef119115f9bfab77c6283a7fee7714b2997ca719625dc8c5576de5",
     ".agentic/test_updater.py": "dcf2029bee2a4fd4e979799393b89921327a2ff16e78a2cc86a0d585fe50256c",
     ".github/workflows/release.yml": "cc9a535a957fc37cad1cdcd9778448a56981110aaf3d0f4a3709e9454c6b8ee9",
-    "docs/UPDATES.md": "468c57e9f1e1fdc1f2b9951f54889ebd7d2fbe603038bcca3e8cb1bee1b7c417",
+    "docs/UPDATES.md": "ee09b90f267cfaa24251b4f63c645e6c6edb1ba53533c26928e3ca838f7eb876",
     ".agentic/test_engineering_quality_contract.py": "943336bdfee7430f7ebe8abb2045de7dcae634c11d9857641dded016129d83ae",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -161,7 +161,7 @@
     ".agentic/local_env.py": "8ee33d090fae35ad11414c41403dd5c3d513aedb9232ed8182aca1ad7bb00d75",
     ".agentic/test_central_local_env.py": "a49f0fb0bb36846097141175f4a3461c4e7834b8756700ad47e03079607319eb",
     ".agentic/workspace_snapshot.py": "d18f460b7c865d1f00beaab1530afb5681f4b352d45d2b988da2fbf0f2d69caa",
-    ".agentic/ui_quality.py": "eee29e54a94697f705f3d6b5ca2e436acdb6eb0c11cfecc5a3e0a2e927d073e7",
+    ".agentic/ui_quality.py": "206ca8aa42e2ed60cdb9e1064b7b44de3ebc2e266984779cacc3a716c5416c56",
     ".agentic/test_ui_quality.py": "e2ccc7f3dbd7b9fc8e332a1bb26316bb06644bcfdcdabe2d2af6d6a4d9086f91",
     ".agentic/performance_engineering.py": "f3ebab0eeafa5b178c0cc97133f74ced7d4f59b66d45f10db75f43d14673e89c",
     ".agentic/test_performance_engineering.py": "1d8b1710f38498b1d7b2d6fb816518d2378ca3266617ae15371a3e32f5553418",
@@ -181,8 +181,10 @@
     ".agentic/macos_isolation.py": "83d4d65ba3f9545e7f2ff425e38feaf80154fbe3ebd69a39d9acdc75b198a008",
     ".agentic/test_macos_isolation.py": "a5bfe6c95cb0067222b5ba187727b72edc81ef30a605e0f4289d37d6cbc9c226",
     ".agentic/test_unisolated_browser_check.py": "c45a48afe01ebbc14c518431baa47756c579f4a8104af5015f7fe92728b7f7d1",
-    ".agentic/readiness.py": "415f2ff87e4c1c329fb1f06551e2565bd8b05e04a414e16f86ab275219c8c687",
-    ".agentic/test_readiness.py": "ebbe80698ecd4c243c07f80b268926a72ba68d2bb91f13e45cfd74f61c75b53b"
+    ".agentic/readiness.py": "90350f58f4705ae3e09f5474ee070987c3985d69f3defd8bfcd5ed562af9e116",
+    ".agentic/test_readiness.py": "d72aed9b50aff12ede1ce78f6f0b239c78981afc7e3cc23fb99dc6ee87327e6a",
+    ".agentic/hook_entry.py": "9a2bd5d79b124ae6778b85f413b4f25448fd3f54f4116be24c0099c7415feb90",
+    ".agentic/test_hook_entry.py": "9b6d31d6bb2894f26d2fc5f71ae578e9280f05e632601cc86c2a6947dddeb4d1"
   },
   "build": "2.7.0"
 }

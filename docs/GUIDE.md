@@ -208,11 +208,17 @@ An update brings existing projects to the same state as a new one. When somethin
 needs your answer, `dev update` names it and the next `dev` asks about it once:
 
 - the Ubuntu setting for isolated checks;
-- your review of the updated hooks in Codex, which Codex can require after every update;
+- your approval of Gaston's hooks in Codex, once for each project;
 - Serena, if the project was set up before it became standard.
 
 Nothing changes without a yes, and Gaston keeps working after a no. Run `dev init` to
 be asked again.
+
+Gaston's hooks are small safety scripts that Codex runs, for example to refuse edits to
+`.env`. Codex skips them until you approve them. Your approval covers later signed
+Gaston updates: they can change what the hooks do without Codex asking again. Codex
+asks again only if the hook command itself changes, or after `dev update --rollback` to
+v2.7.0 or older.
 
 `dev update` activates a verified signed release after approval. Legacy engine
 workspaces can be consolidated into the central integration with backups;

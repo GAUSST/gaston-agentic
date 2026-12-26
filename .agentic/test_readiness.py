@@ -171,10 +171,21 @@ class UpdatedProjectTests(Project):
         (self.local/readiness.ANSWERS).unlink()
         self.assertNotIn('setting?', self.start())
 
-    def test_changed_hooks_need_a_new_review_after_every_update(self):
+    def test_a_changed_hook_command_needs_a_new_review(self):
         self.start(answer=False)
         (self.root/'.codex/hooks.json').write_text('{"version": 2}')
         self.assertEqual([q for q in self.start() if 'hooks' in q], ['Open Codex to review these hooks?'])
+
+    def test_the_last_approval_says_what_later_updates_can_do(self):
+        promise = 'signed Gaston updates can change what these hooks do without Codex asking you again'
+        for script, expected in ((self.machine/native_hooks.STABLE_HOOK_ENTRY, True),
+                                 (self.machine/'versions/v2.7.0/gaston_engine/native_hooks.py', False)):
+            shown = io.StringIO()
+            context = readiness.Context(self.root, self.config, self.local, interactive=True, lang='en',
+                                        ask=lambda *_a, **_k: False)
+            with patch.object(native_hooks, 'hook_script', return_value=script), contextlib.redirect_stdout(shown):
+                readiness.codex_hooks(context, {})
+            self.assertEqual(promise in ' '.join(shown.getvalue().split()), expected)
 
     def test_hooks_already_approved_in_codex_are_not_asked_about(self):
         self.approved = True

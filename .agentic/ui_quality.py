@@ -294,6 +294,11 @@ def reconcile(root, *, output=print, ask=None, ask_again=False, retry_dependenci
             _write(_safe(root,'.gaston/local/ui-tools.json'),(json.dumps(report,indent=2,sort_keys=True)+'\n').encode())
     if retry_dependencies:
         import readiness
+        from native_hooks import refresh_central_provider_hooks
+        # The previous release ran this update and may have written its own style
+        # of hook path. Settle it before announcing what is still open.
+        with readiness.central_project(root):
+            refresh_central_provider_hooks(root)
         readiness.announce(root, output=output)
     return report
 
