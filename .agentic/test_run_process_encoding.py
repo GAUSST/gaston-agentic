@@ -195,6 +195,9 @@ class RunProcessEncodingTests(unittest.TestCase):
             stderr = EmptyStream()
             returncode = 0
 
+            def poll(self):
+                return None
+
             def wait(self, timeout=None):
                 return self.returncode
 

@@ -27,7 +27,12 @@ def _within(root: Path, candidate: Path) -> bool:
 
 
 def discover(root: Path) -> list[dict]:
-    """Discover only build roots, skipping local/generated dependency trees."""
+    """Discover only build roots, skipping local/generated dependency trees.
+
+    The android folder of a Flutter or React Native app is mobile tooling, not a
+    backend: setup already treats it that way.
+    """
+    import stack_inventory
     root = Path(root).resolve()
     result = []
     ignore = {'.git','.agentic','.gaston','.m2','node_modules','target','build','.gradle','.dart_tool', '.venv'}
@@ -35,12 +40,25 @@ def discover(root: Path) -> list[dict]:
         here = Path(current)
         depth = len(here.relative_to(root).parts)
         dirs[:] = sorted(x for x in dirs if x not in ignore and not (here/x).is_symlink()) if depth < 7 else []
+        if 'android' in dirs and stack_inventory.is_mobile_app(here):dirs.remove('android')
         if 'pom.xml' in files:
             result.append({'path':here.relative_to(root).as_posix(),'system':'maven'})
         elif ('build.gradle' in files or 'build.gradle.kts' in files):
             result.append({'path':here.relative_to(root).as_posix(),'system':'gradle'})
     return result
 
+
+
+def wrapper_command(wrapper: Path) -> list[str] | None:
+    """Run the project's pinned build wrapper even if a checkout dropped its mode bit.
+
+    ZIP downloads, Windows clones and copied folders lose it. The wrapper is a
+    portable shell script; the project file itself is never changed.
+    """
+    if not wrapper.is_file():return None
+    if os.name=='nt' or os.access(wrapper,os.X_OK):return [str(wrapper)]
+    shell=shutil.which('sh')
+    return [shell,str(wrapper)] if shell else None
 
 
 def _report_files(directory: Path) -> dict:
@@ -343,11 +361,12 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
     build = targets[rel]
     if build == 'maven':
         wrapper=directory/('mvnw.cmd' if os.name=='nt' else 'mvnw')
-        # Use the project's pinned Maven distribution whenever its POSIX
-        # wrapper is executable. A system Maven can have different artifact
-        # origin metadata and fail offline against the same local repository.
-        wrapper_ready=wrapper.is_file() and (os.name=='nt' or os.access(wrapper,os.X_OK))
+        # Use the project's pinned Maven distribution whenever it has one. A
+        # system Maven can have different artifact origin metadata and fail
+        # offline against the same local repository.
+        launcher=wrapper_command(wrapper);wrapper_ready=launcher is not None
         binary=str(wrapper) if wrapper_ready else shutil.which('mvn')
+        launcher=launcher or [binary]
         if not binary:return {'status':'blocked','reason_code':'RUNNER_UNAVAILABLE','reason':'Executable Maven wrapper or system Maven not found'}
         if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'.mvn/wrapper/maven-wrapper.properties',Path(env['MAVEN_USER_HOME']),'maven'):
             return {'status':'blocked','reason_code':'DEPENDENCY_RESOLUTION_UNAVAILABLE',
@@ -362,15 +381,16 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             return {'status':'blocked','reason_code':'CACHE_UNAVAILABLE',
                     'reason':f'Project-local Maven repository is not writable: {exc}',
                     'project':rel,'build_system':build,'goal':goal}
-        args=[binary,'-B','-ntp',f'-Dmaven.repo.local={repo}']
+        args=[*launcher,'-B','-ntp',f'-Dmaven.repo.local={repo}']
         if offline or not allow_network:args+=['-o']
         if test_filter:args += [f'-Dtest={test_filter}']
         args += [goal]
     else:
         wrapper=directory/('gradlew.bat' if os.name=='nt' else 'gradlew')
-        binary = str(wrapper) if wrapper.is_file() else shutil.which('gradle')
+        launcher=wrapper_command(wrapper);wrapper_ready=launcher is not None
+        binary = str(wrapper) if wrapper_ready else shutil.which('gradle')
+        launcher=launcher or [binary]
         if not binary:return {'status':'blocked','reason':'Gradle binary or wrapper not found'}
-        wrapper_ready=wrapper.is_file()
         if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'gradle/wrapper/gradle-wrapper.properties',Path(env['GRADLE_USER_HOME']),'gradle'):
             return {'status':'blocked','reason_code':'DEPENDENCY_RESOLUTION_UNAVAILABLE',
                     'reason':'Pinned Gradle Wrapper distribution cannot be verified as cached; online fallback requires explicit approval',
@@ -378,7 +398,7 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
                     'cache_path':str(cache.relative_to(root)), 'network_allowed':False,
                     'network_policy':'offline','network_usage':'not_used_by_build_tool','network_attempted':False,
                     'network_scope':'Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated'}
-        args=[binary,'--no-daemon','--console=plain']
+        args=[*launcher,'--no-daemon','--console=plain']
         if goal!='test-compile':
             init_script=cache/'run-tests.init.gradle'
             try:

@@ -18,3 +18,10 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser('models', help='Interactively choose model, effort and Claude Advisor')
     commands.add_parser('uninstall', help='Remove Gaston Agentic from this workspace')
     return result
+
+
+def interrupted_message(arguments: list[str]) -> str:
+    """Closing the terminal input or pressing Ctrl-C is a choice, not a crash."""
+    if arguments[:1] == ['init']:
+        return 'Gaston: setup stopped. Finished steps are saved; run dev init to continue.'
+    return 'Gaston: stopped.'
