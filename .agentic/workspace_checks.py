@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 
 from setup_wizard import discover_stacks, SKIP_SCAN_DIRS
+import stack_inventory
 
 MANAGED = 'workspace-discovery'
 GENERATED = {'backend_verify', 'flutter_analyze', 'flutter_tests', 'mobile_e2e', 'web_e2e'}
@@ -39,16 +40,10 @@ def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
                     and not any(here.is_relative_to(root/rel) for rel in found)):
                 found.add(here.relative_to(root).as_posix())
             continue
-        # package.json by itself is not proof of a web UI or Playwright tests.
-        try:
-            metadata = json.loads((here/'package.json').read_text(encoding='utf-8')[:100000])
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        deps = {**(metadata.get('dependencies') or {}), **(metadata.get('devDependencies') or {})}
-        if (any((here/config).is_file() for config in CONFIGS) or
-                set(deps) & {'@playwright/test','playwright','next','vite','react',
-                             'react-dom','@angular/core','vue','svelte','@sveltejs/kit'} or
-                'test:e2e' in (metadata.get('scripts') or {})):
+        # React Native is not a browser app unless real web markers also exist.
+        deps,scripts=stack_inventory.package(here/'package.json')
+        if (any((here/config).is_file() for config in CONFIGS)
+                or stack_inventory.is_web(deps,scripts)):
             found.add(here.relative_to(root).as_posix())
     return sorted(found, key=lambda s:(len(Path(s).parts),s))
 
@@ -145,6 +140,7 @@ def refresh(root: Path, cfg: dict) -> tuple[dict, bool]:
     updated['checks']=custom + [g for g in generated if g['name'] not in names]
     project=dict(cfg.get('project',{}))
     project['discovered_roots']=discovered
+    project['stack_inventory']=stack_inventory.discover(root)
     updated['project']=project
     return updated, updated.get('project')!=cfg.get('project') or updated['checks']!=old
 
