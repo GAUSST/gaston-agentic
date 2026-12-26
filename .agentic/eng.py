@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_store import Store
 import playwright_tools
 import verification_planner
+import codex_launch
 from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
                            LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE,
                            INDEPENDENT_ENGINEERING_GUIDANCE, ENGINEERING_DESIGN_GUIDANCE)
@@ -240,7 +241,16 @@ def claude_advisor_env(role: str, config: dict | None = None) -> dict:
         try: previous_timeout=int(env.get('MCP_TOOL_TIMEOUT','0'))
         except ValueError: previous_timeout=0
         env['MCP_TOOL_TIMEOUT']=str(max(previous_timeout,MCP_TOOL_TIMEOUT_SECONDS*1000))
+        # The Lead often waits longer than the default 5-minute prompt cache for
+        # its Builder, then pays to store its whole conversation again. An
+        # explicit developer cache choice always wins.
+        if not any(name=='ENABLE_PROMPT_CACHING_1H' or name.startswith(('FORCE_PROMPT_CACHING','DISABLE_PROMPT_CACHING'))
+                   for name in env):
+            env.update(ENABLE_PROMPT_CACHING_1H='1',GASTON_LEAD_CACHE_DEFAULT='1')
     if role == 'builder':
+        # The worker inherits the Lead's environment. A Builder works without long
+        # pauses, so Gaston's own Lead default would only make its cache dearer.
+        if env.pop('GASTON_LEAD_CACHE_DEFAULT',None):env.pop('ENABLE_PROMPT_CACHING_1H',None)
         env.pop('GASTON_LEAD_TOKEN', None)
         env.pop('GASTON_READONLY_DATABASE_URL', None)
         env.pop('GASTON_DATABASE_ALLOW_FIXTURE_DATA', None)
@@ -1533,7 +1543,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'implementation that preserves boundaries and contracts. Do not optimize for the fewest lines, files or fastest apparent delivery. Use focused tests as source files when requested. Model domain responsibilities, failure scenarios and integration effects; justify material abstractions and design tradeoffs. Document non-obvious WHY, invariants, business rules, transaction/concurrency, security and rounding decisions near difficult code. Do not comment obvious statements. Remove proven obsolete code in scope. Self-review readability and maintainability before handoff. '
       'This handoff authorizes local implementation only, not deployment, use of production credentials, production data access or destructive operations. A mention of such topics in specifications is not authorization to perform them. '
       'Preserve unrelated user edits and report any overlaps. '
-      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' ' + BUILDER_ENGINEERING_GUIDANCE + ' ' + __import__('ui_quality').BUILDER_GUIDANCE + ' ' +
+      + BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' Follow the engineering and interface guidance in your Gaston Builder role instructions. '
       'Never stage, commit, stash, create branches, reset, clean, merge, or push unless '
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
@@ -2345,6 +2355,16 @@ def codex_bootstrap_prompt(role: str) -> str:
             ' Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].')
 
 
+def create_codex_lead_session(model: str) -> bool:
+    """Enroll a new Lead conversation without a model call when Codex allows it."""
+    with SESSIONS.locked('codex','reviewer'):
+        if SESSIONS.get('codex','reviewer'):return True
+        created=codex_launch.create_session('You are the persistent Engineering Lead for this project. '+lead_runtime_brief(),
+                                            cwd=ROOT,model=model)
+        if created:SESSIONS.bind('codex',created,role='reviewer')
+        return bool(created)
+
+
 def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
@@ -2389,10 +2409,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         codex_interactive_lead_tool_modes(cfg) if agent=='codex' and role=='reviewer'
         else ('inherit','native','native','native'))
     if agent=='codex' and not existing:
-        # Bootstrap outside the interactive role lock: codex_structured locks itself.
-        path=LOCAL/(f'bootstrap-{agent}-{role}.json')
-        prompt=codex_bootstrap_prompt(role)
-        codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
+        if role=='reviewer':create_codex_lead_session(model)
+        if not SESSIONS.get(agent,role):
+            # Bootstrap outside the interactive role lock: codex_structured locks itself.
+            path=LOCAL/(f'bootstrap-{agent}-{role}.json')
+            prompt=codex_bootstrap_prompt(role)
+            codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
         if agent=='codex':
@@ -2407,6 +2429,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             cmd=['codex',*(codex_lead_permission_args(interactive=True,approval_mode=approval_mode) if role=='reviewer' else codex_builder_permission_args('workspace-write',interactive=True)),
                  *codex_effort_args('codex',role),
                  *(codex_lead_mcp_args(interactive=True,include_maestro=visual,routine_mode=routine_mode,browser_mode=browser_mode,profile=tool_profile) if role=='reviewer' else []), *codex_lead_serena_args(profile=tool_profile),
+                 *(codex_launch.builder_wait_args(ROOT) if role=='reviewer' else []),
                  *(['--model',model] if model else []),'resume',existing['id']]
         else:
             existing=recover_claude_session(role)
