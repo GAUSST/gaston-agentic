@@ -219,9 +219,14 @@ jobs:
       - name: Full regression suite (Linux)
         timeout-minutes: 5
         if: runner.os == 'Linux'
+        # No PYTHONPATH: evolution.py validates toolkit repairs without it.
         run: python -m unittest discover -s .agentic -p 'test_*.py' -q
-        env:
-          PYTHONPATH: .agentic
+      - name: Toolkit self-tests required by self-repair validation (Linux)
+        # selftest.py is outside the test_*.py pattern, but evolution.py refuses
+        # to validate any toolkit repair unless it passes.
+        timeout-minutes: 5
+        if: runner.os == 'Linux'
+        run: python .agentic/selftest.py
       - name: Restore disposable Linux namespace fixture policy
         if: always() && runner.os == 'Linux' && runner.environment == 'github-hosted'
         shell: bash
