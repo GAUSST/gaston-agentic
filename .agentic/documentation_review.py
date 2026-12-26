@@ -5,6 +5,8 @@ import acceptance_audit
 import task_runtime
 
 INTEGRATION_KEY='__integration__'
+# Gaston's own state and Git internals are never project documentation.
+PRIVATE_FOLDERS={'.git','.gaston','.agentic'}
 
 
 def required_paths(paths):
@@ -12,7 +14,7 @@ def required_paths(paths):
     for value in paths or []:
         if not isinstance(value,str):continue
         p=PurePosixPath(value.replace('\\','/')); name=p.name.lower()
-        if p.is_absolute() or '..' in p.parts:continue
+        if p.is_absolute() or '..' in p.parts or PRIVATE_FOLDERS.intersection(p.parts):continue
         if p.suffix.lower() in ('.md','.rst','.adoc','.puml','.plantuml','.uml','.drawio','.mmd') or (
                 ('docs' in p.parts or 'documentation' in p.parts) and p.suffix.lower() in ('.txt','.yaml','.yml','.json','.xml','.pdf','.svg','.html')) or (
                 any(x in name for x in ('openapi','swagger','asyncapi')) and p.suffix.lower() in ('.json','.yaml','.yml')):
@@ -33,7 +35,9 @@ def _required(folder):
 def _document_digest(folder, name, *, allow_deleted=False):
     root=folder.parent.parent.parent.resolve()
     raw=Path(name)
-    if not name or raw.is_absolute() or '..' in raw.parts or any(part.startswith('.') for part in raw.parts):
+    # Whatever this module requires must also be recordable, including .github.
+    if not name or raw.is_absolute() or '..' in raw.parts or (
+            any(part.startswith('.') for part in raw.parts) and not required_paths([name])):
         raise ValueError('Unsafe documentation path: '+name)
     if raw.suffix.lower() not in ('.md','.rst','.adoc','.puml','.plantuml','.uml','.drawio','.mmd','.txt','.yaml','.yml','.json','.xml','.pdf','.svg','.html'):
         raise ValueError('Choose a real documentation or contract file: '+name)

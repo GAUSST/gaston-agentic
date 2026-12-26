@@ -1,4 +1,5 @@
 """Per-document review reuse and current-revision integration review regressions."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -63,6 +64,33 @@ class DocumentationReviewReuseTests(unittest.TestCase):
         },[])
         self.assertEqual(result['status'],'pass')
         self.assertEqual(result['missing_documents'],[])
+
+
+class RequiredDocumentsAreRecordableTests(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory();self.addCleanup(td.cleanup)
+        self.root=Path(td.name).resolve()
+        self.folder=self.root/'.agentic/runs/task-documentation';self.folder.mkdir(parents=True)
+        (self.folder/'task.json').write_text('{}')
+
+    def change(self,*names):
+        (self.folder/'build.json').write_text(json.dumps({'changed_files':list(names)}))
+        for name in names:
+            path=self.root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('text')
+
+    def test_every_required_document_can_be_recorded(self):
+        names=['.github/pull_request_template.md','.github/docs/setup.txt','.changeset/new.md','docs/.hidden/a.md','README.md','docs/openapi.yaml']
+        self.change(*names)
+        self.assertEqual(review.report(self.folder)['missing_documents'],sorted(names))
+        result=review.record(self.folder,{**{n:'Read in full' for n in names},'__integration__':'Consistent'},[])
+        self.assertEqual(result['status'],'pass')
+
+    def test_private_state_and_hidden_data_are_not_documents(self):
+        self.change('.gaston/note.md','.git/note.md','.agentic/note.md','.secrets.json')
+        self.assertEqual(review.report(self.folder)['status'],'not_required')
+        for name in ('.gaston/note.md','.git/note.md','.secrets.json','../outside.md'):
+            with self.subTest(name),self.assertRaises(ValueError):
+                review.record(self.folder,{name:'Read'},[])
 
 
 if __name__=='__main__':unittest.main()
