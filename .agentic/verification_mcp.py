@@ -3052,6 +3052,13 @@ for _alias,_target in OFFLINE_MCP_ALIASES.items():
 GOAL_ECHO_CHARS=300
 
 
+def _without_empty(value):
+    """Drop unmeasured fields only: a zero or false is a recorded fact."""
+    if not isinstance(value,dict):return value
+    kept={k:_without_empty(v) for k,v in value.items()}
+    return {k:v for k,v in kept.items() if v is not None and v not in ('',[],{})}
+
+
 def compact_tool_response(name,out,args):
     if not isinstance(out,dict):return out
     compact_tools={
@@ -3078,6 +3085,11 @@ def compact_tool_response(name,out,args):
         if not isinstance(goal,str) or len(goal)<=GOAL_ECHO_CHARS or name=='prepare_checkpoint_acceptance':return plan
         return {**plan,'goal':f'{goal[:GOAL_ECHO_CHARS]}... [shortened from {len(goal)} characters; work_plan_status(detailed=true) returns the full request]'}
     result=dict(out)
+    if name=='wait_for_builder':
+        for key in ('metrics','implementation_outcome'):
+            if isinstance(result.get(key),dict):result[key]=_without_empty(result[key])
+        if isinstance(result.get('metrics'),dict):
+            result['metrics']['omitted']='Fields without a measured value are left out; task_metrics lists every field.'
     if name in ('record_lead_inspection','extend_work_plan','defer_work_item','supersede_work_item','work_plan_status') and not args.get('detailed'):
         result=compact(result,detail_ids=[args.get('item_id')])
     if isinstance(result.get('work_plan'),dict):result['work_plan']=shorten_goal(compact(result['work_plan']))
