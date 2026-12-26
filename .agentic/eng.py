@@ -6,7 +6,9 @@ never enables unrestricted CLI permissions, deploys, merges or contacts producti
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import queue
 import re
 import threading
@@ -179,7 +181,10 @@ def require_setup_complete(*, require_models=True):
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
-            fail('Setup is incomplete: readiness checks did not pass. See setup-status.json for recorded blockers and run dev init.')
+            blockers = data.get('blockers')
+            fail('Setup is incomplete: readiness checks did not pass. '
+                 + (f'Still open: {"; ".join(map(str, blockers))}. ' if isinstance(blockers, list) and blockers else '')
+                 + 'See setup-status.json for recorded blockers and run dev init.')
         for role in ('builder', 'reviewer'):
             provider = prefs.get(role)
             if provider not in ('codex', 'claude'):
@@ -1923,6 +1928,59 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
                          config_file=CFG_FILE, local=LOCAL, language=language)
 
 
+def finish_interrupted_setup():
+    """Recheck a setup that was completed before and whose later run was interrupted.
+
+    Starting dev init again marks the setup as unfinished until its last step.
+    Every check of the wizard runs again with the saved choices, without
+    questions or installations. A first setup still needs its answers.
+    """
+    from setup_wizard import run_setup
+    from platform_compat import file_lock
+
+    def interrupted():
+        try:
+            status, progress, current = (json.loads(path.read_text(encoding='utf-8')) for path in (
+                LOCAL/'setup-status.json', LOCAL/'setup-progress.json', CFG_FILE))
+            return (status.get('ready') is False and status.get('state') == 'in_progress'
+                    and status.get('project') == str(ROOT) and progress.get('workspace') == str(ROOT)
+                    and progress.get('serena_required') is False
+                    and current['preferences'].get('models_configured') is True)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            return False
+
+    if not interrupted():
+        return
+    settle_open_chats()
+    try:
+        # The wizard holds this lock while it runs, possibly in another terminal.
+        with file_lock(SESSIONS.local/'session-guards'/'workspace-lead.lock', nonblocking=True):
+            pass
+    except BlockingIOError:
+        fail('dev init is still running in another terminal. Finish it there, then run dev.')
+    with SESSIONS.lead_gate():
+        if not interrupted():
+            return
+        SESSIONS.assert_idle_for_setup()
+        print('The last dev init was interrupted. Checking the saved setup; this can take a minute...', flush=True)
+        saved = load_config()
+        files = {path: path.read_bytes() for path in (CFG_FILE, LOCAL/'setup-progress.json', LOCAL/'setup-status.json')}
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_setup(ROOT, load_config(), interactive=False, resuming=True, maestro_setup=maestro_setup,
+                      playwright_setup=playwright_tools.configure, write_json=write_json,
+                      config_file=CFG_FILE, local=LOCAL)
+        report = json.loads((LOCAL/'setup-status.json').read_text(encoding='utf-8'))
+        if report.get('ready') is not True:
+            # Keep the interrupted state, so that dev can check again once this is fixed.
+            for path, content in files.items():
+                path.write_bytes(content)
+            fail('Setup is incomplete. Still open: ' + '; '.join(report.get('blockers') or ['see dev init'])
+                 + '. Fix this and run dev again, or run dev init.')
+        removed = workspace_checks.removed_copy_checks(ROOT, saved, load_config())
+        if removed: print(workspace_checks.removal_notice(removed), flush=True)
+    print('Setup complete. Your saved choices are unchanged.', flush=True)
+
+
 def latest_task_id() -> str | None:
     if not RUNS.exists(): return None
     paths = [p for p in RUNS.iterdir() if p.is_dir() and (p/'state.json').exists()]
@@ -2932,6 +2990,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command=='sessions':
         sessions_command('show',None,None,False,None)
         return
+    finish_interrupted_setup()
     require_setup_complete()
     recover_before_lead_start()
     cfg=load_config()

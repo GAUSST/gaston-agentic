@@ -1154,8 +1154,12 @@ def prepare_local_git(root: Path, project: dict, *, interactive: bool, lang: str
 
 
 def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, playwright_setup, write_json,
-              config_file: Path, local: Path, language: str | None = None):
-    """Return readiness for core tools and project gates; no device boot during setup."""
+              config_file: Path, local: Path, language: str | None = None, resuming: bool = False):
+    """Return readiness for core tools and project gates; no device boot during setup.
+
+    resuming rechecks an interrupted setup without questions or installs. A tool
+    whose installation the developer had approved then has to be there.
+    """
     root=Path(root).resolve()
     existing_preferences = current.get('preferences', {})
     previously_configured = (existing_preferences.get('setup_language') in ('en', 'fr')
@@ -1457,6 +1461,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     def remember_approval(category):
         progress.setdefault('approvals', {})[approval_for(category)] = True
         save_progress()
+    def awaited(category):
+        return resuming and bool(progress.get('approvals', {}).get(approval_for(category)))
     def forget_approval(category):
         progress.get('approvals', {}).pop(approval_for(category), None)
         save_progress()
@@ -1475,7 +1481,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
              (tr(lang,'Install the PostgreSQL command-line client (not the server); rerun dev init.',
                  'Installez le client en ligne de commande PostgreSQL (pas le serveur), puis relancez dev init.')
               if tool == 'PostgreSQL client (psql)' else f'Prepare {tool} for isolated backend verification'),
-             optional=not backend_approved)
+             optional=not (backend_approved or awaited('backend')))
 
     if has_backend or has_web:
         from network_isolation import unavailable_reason
@@ -1578,10 +1584,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         forget_approval('mobile')
     if flutter is not None:
         mark('Flutter SDK',ok_bin('flutter'),'Install Flutter SDK and run flutter doctor',
-             optional=not mobile_approved)
+             optional=not (mobile_approved or awaited('mobile')))
     for tool,ready in mobile_after.items():
         mark('Mobile '+tool,ready,f'Prepare {tool} for mobile testing',
-             optional=not mobile_approved)
+             optional=not (mobile_approved or awaited('mobile')))
     if reviewer=='codex':
         print(tr(lang,'    Codex Lead: user-scoped MCP registration skipped (not role-isolated).',
                       '    Pilotage Codex : MCP global ignoré (non isolé par rôle).'))
@@ -1608,7 +1614,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         web_approved=False
         forget_approval('web')
     for tool,ready in web_after.items():
-        mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not web_approved)
+        mark('Web '+tool,ready,f'Prepare {tool} for web E2E',optional=not (web_approved or awaited('web')))
     # Refresh after tooling installation. Do not replace real web-app gates
     # with a generic sandbox harness test command.
     with waiting(lang,*scanning):
