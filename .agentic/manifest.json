@@ -24,7 +24,7 @@
     ".agentic/development_db.py": "2b01233cec3bb0ba4819ce6dae7fb4a8897dcf046f09b200296ee9da8b455cc7",
     ".agentic/documentation_review.py": "4745deb78aa86b12cc46de804c69e5fda97a9e848551c5d21d916181b0db35c2",
     ".agentic/efficiency_runtime.py": "c17f26c1660862da4fb6cb2e56da724d7e95920e10b9c45519eae716ce642a43",
-    ".agentic/eng.py": "32357acfeb0be6f675525b78d94f4bc317c0f31310ba421a0e2ea4b8b6d949b2",
+    ".agentic/eng.py": "9684512e35e5ab6ddcd824488649d0a51e10f4124c105ded6a442f5299e53fdb",
     ".agentic/evidence_efficiency.py": "6084d4868a0507c7f0a448fdec53fcaa3c849e36bc197d0824aebda6afe3cac1",
     ".agentic/evolution.py": "cf4dd07b1609ebe22619eea0b33f131e24f0d8b2b0c6c9f7ef61bdfcdc012b7a",
     ".agentic/hook_worker.py": "3bd46d027ceabc616f83ee749daa1d5ce95ee12c357301adcb6d3f0be5f75dce",
@@ -169,8 +169,8 @@
     ".agentic/test_stack_compatibility.py": "893ce07eafaf822b042feeb865559e908ff26e1f528185e1deea58abafacecad",
     ".agentic/native_stack.py": "b0afec6254d683cd4b642b73e9a6f9a8983b0a7c30545b01710f0f9de367b82f",
     ".agentic/test_native_stack.py": "bf0e012fbfd036b4735255d7d99996ae8c827af5aba7591cc47fe84bbfc39847",
-    ".agentic/codex_launch.py": "1b070435e1a04509e6eed1906f6d0026ac6cd8eb2812a2e8d28abf8ed87380f7",
-    ".agentic/test_model_call_savings.py": "9ce061221bf40bbffe1c71326806a6ee5f994efc3cad6d3bb7e35a03ba43d7ad"
+    ".agentic/codex_launch.py": "dcb2f840fd311063e17ba9ee443e7d8a7b363027155c10b61c153b97f5e5796a",
+    ".agentic/test_model_call_savings.py": "c1ee993f1af2669e17c5cd01b7c783b94878803b2b82e0c158c6e986a13ec987"
   },
   "build": "2.7.0"
 }

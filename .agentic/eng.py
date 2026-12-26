@@ -2355,6 +2355,16 @@ def codex_bootstrap_prompt(role: str) -> str:
             ' Do not change files. Return status=received, summary=ready, questions=[], next_steps=[].')
 
 
+def create_codex_lead_session(model: str) -> bool:
+    """Enroll a new Lead conversation without a model call when Codex allows it."""
+    with SESSIONS.locked('codex','reviewer'):
+        if SESSIONS.get('codex','reviewer'):return True
+        created=codex_launch.create_session('You are the persistent Engineering Lead for this project. '+lead_runtime_brief(),
+                                            cwd=ROOT,model=model)
+        if created:SESSIONS.bind('codex',created,role='reviewer')
+        return bool(created)
+
+
 def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
@@ -2399,10 +2409,12 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         codex_interactive_lead_tool_modes(cfg) if agent=='codex' and role=='reviewer'
         else ('inherit','native','native','native'))
     if agent=='codex' and not existing:
-        # Bootstrap outside the interactive role lock: codex_structured locks itself.
-        path=LOCAL/(f'bootstrap-{agent}-{role}.json')
-        prompt=codex_bootstrap_prompt(role)
-        codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
+        if role=='reviewer':create_codex_lead_session(model)
+        if not SESSIONS.get(agent,role):
+            # Bootstrap outside the interactive role lock: codex_structured locks itself.
+            path=LOCAL/(f'bootstrap-{agent}-{role}.json')
+            prompt=codex_bootstrap_prompt(role)
+            codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
         if agent=='codex':
