@@ -1519,6 +1519,13 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
 
 def _executed_backend(result):
     if result.get('status')!='pass':return result
+    tests=result.get('tests')
+    if isinstance(tests,dict) and tests.get('reports'):
+        # Build files can ignore test failures and still exit successfully.
+        if tests['failed']:
+            return {**result,'status':'fail','reason':f"{tests['failed']} JUnit tests failed although the build succeeded"}
+        if tests['total']>tests['skipped']:return result
+        return {**result,'status':'blocked','reason':'No executed non-skipped JUnit tests observed'}
     out=result.get('evidence',{})
     text=out.get('stdout_tail','')+'\n'+out.get('stderr_tail','')
     counts=re.findall(r'Tests run:\s*(\d+)(?:, Failures:\s*\d+, Errors:\s*\d+, Skipped:\s*(\d+))?',text)
