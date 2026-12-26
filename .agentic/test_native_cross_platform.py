@@ -311,15 +311,17 @@ class NativePlatformTests(unittest.TestCase):
                     self.assertEqual({row['pid']:row.get('kind') for row in rows},{
                         children[0].pid:'codex-app-server',children[1].pid:'codex-daemon-updater',
                         children[2].pid:None,children[3].pid:None})
-                    with self.assertRaisesRegex(RuntimeError,'Unmanaged native AI chat'):
-                        session_store.Store(root).assert_no_unmanaged_native()
-                    self.assertTrue(session_store.possible_native_chat(root,'codex',None))
                     store=session_store.Store(root)
+                    # Without a Gaston conversation there is nothing to share.
+                    store.assert_no_unmanaged_native()
+                    self.assertTrue(session_store.possible_native_chat(root,'codex',None))
                     # Recovery must use the same narrow service recognition as
                     # normal startup, even with an abandoned hook marker.
                     import json, uuid
                     sid=str(uuid.uuid4())
                     store.bind('codex',sid,role='reviewer')
+                    with self.assertRaisesRegex(RuntimeError,'cannot tell whether it is its own conversation'):
+                        store.assert_no_unmanaged_native()
                     marker=store.marker('codex','reviewer')
                     marker.parent.mkdir(parents=True,exist_ok=True)
                     marker.write_text(json.dumps({'root':str(root),'session_id':sid,

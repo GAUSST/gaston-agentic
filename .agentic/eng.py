@@ -6,7 +6,9 @@ never enables unrestricted CLI permissions, deploys, merges or contacts producti
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import queue
 import re
 import threading
@@ -23,7 +25,7 @@ import time
 import uuid
 import secrets
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from session_store import Store
+from session_store import Store, PROGRAMS, describe_conflicts
 import playwright_tools
 import verification_planner
 import codex_launch
@@ -33,7 +35,7 @@ from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
 import workspace_checks
 from model_menu import (recommended_model,
                         configured_effort, verify_codex_model_effort, claude_model_id,
-                        advisor_id, normalize_models, valid_model_id, CLAUDE_ADVISORS,
+                        normalize_models, valid_model_id,
                         pick_effort, pick_role_model, ModelCatalogUnavailable)
 import workspace_git
 import token_intelligence as ti
@@ -179,7 +181,10 @@ def require_setup_complete(*, require_models=True):
         if data.get('ready') is not True:
             if data.get('state') == 'in_progress':
                 fail('Setup is incomplete: the previous wizard did not finish. Run dev init to resume saved choices.')
-            fail('Setup is incomplete: readiness checks did not pass. See setup-status.json for recorded blockers and run dev init.')
+            blockers = data.get('blockers')
+            fail('Setup is incomplete: readiness checks did not pass. '
+                 + (f'Still open: {"; ".join(map(str, blockers))}. ' if isinstance(blockers, list) and blockers else '')
+                 + 'See setup-status.json for recorded blockers and run dev init.')
         for role in ('builder', 'reviewer'):
             provider = prefs.get(role)
             if provider not in ('codex', 'claude'):
@@ -215,30 +220,32 @@ def claude_effort_args(provider: str, role: str) -> list[str]:
     return ['--effort', effort] if effort else []
 
 
-def claude_advisor_args(role: str, config: dict | None = None) -> list[str]:
-    """Use native advisor only for the registered Claude Engineering Lead.
+def claude_user_settings_env() -> dict:
+    """The "env" block of the developer's own Claude Code settings."""
+    base = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()/'.claude')
+    try:
+        values = json.loads((base/'settings.json').read_text(encoding='utf-8')).get('env')
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return values if isinstance(values, dict) else {}
 
-    No wizard prompt; saved explicit choices win over the default. 'off' is
-    enforced for the Builder via CLAUDE_CODE_DISABLE_ADVISOR_TOOL in its process.
-    The provider may reject Fable if account consent or access is unavailable.
+
+def advisor_kept_by_developer(env: dict) -> bool:
+    """Whether the developer set Claude Code's own opt-in for its deprecated Advisor.
+
+    Claude Code tells people to put it in their settings file, so look there too.
     """
-    if role != 'reviewer':
-        return []
-    cfg = config if config is not None else load_config()
-    selected = advisor_id(cfg)
-    if selected not in CLAUDE_ADVISORS and not valid_model_id('claude', selected):
-        fail('Invalid Advisor ID. Choose a model in dev models.')
-    return ['--advisor', selected] if selected != 'off' else []
+    name = 'CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR'
+    value = env.get(name) or claude_user_settings_env().get(name, '')
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-def claude_advisor_env(role: str, config: dict | None = None) -> dict:
-    """Scope Advisor and effort settings to THIS enrolled Claude process only.
+def claude_role_env(role: str) -> dict:
+    """Scope effort, cache and Advisor settings to THIS enrolled Claude process only.
 
     The global CLAUDE_CODE_EFFORT_LEVEL environment variable outranks --effort;
     remove it from child process so the explicitly selected role effort wins.
-    An inherited DISABLE_ADVISOR_TOOL is an explicit opt-out and stops launch.
     """
-    cfg = config if config is not None else load_config()
     env = dict(os.environ)
     env.pop('CLAUDE_CODE_EFFORT_LEVEL', None)
     if role == 'reviewer':
@@ -261,14 +268,35 @@ def claude_advisor_env(role: str, config: dict | None = None) -> dict:
         env.pop('GASTON_LEAD_TOKEN', None)
         env.pop('GASTON_READONLY_DATABASE_URL', None)
         env.pop('GASTON_DATABASE_ALLOW_FIXTURE_DATA', None)
-    if role == 'builder' or advisor_id(cfg) == 'off':
+    # Leaving out --advisor is not enough: a resumed conversation keeps consulting
+    # the Advisor it started with, and Gaston resumes the same Lead every time.
+    if role == 'builder' or not advisor_kept_by_developer(env):
         env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1'
-    elif env.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL') == '1':
-        # An explicit user/organization disable must not be silently bypassed.
-        fail('Claude Advisor is disabled by your environment. Unset '
-             'CLAUDE_CODE_DISABLE_ADVISOR_TOOL for the enrolled Lead or choose '
-             'changing Advisor to Off in dev models.')
     return env
+
+
+def announce_advisor_retirement(cfg: dict) -> None:
+    """Tell a developer once that the Advisor saved by an earlier Gaston is gone.
+
+    The saved value becomes 'off' only after someone at a terminal confirmed the
+    message. Earlier releases also read 'off' correctly after a rollback.
+    """
+    saved = cfg.get('advisor', {}).get('claude_reviewer') or 'off'
+    if saved == 'off' or not sys.stdin.isatty():
+        return
+    model = claude_model_id(cfg.get('models', {}).get('claude_reviewer', ''))
+    print(f'''
+The Claude Advisor is no longer part of Gaston.
+  Your Lead could consult {saved} during its work. Anthropic turns this
+  feature off, on January 5, 2027 for most accounts.
+  Your Lead keeps its model and reasoning: {model}, {configured_effort(cfg, 'claude', 'reviewer')}.
+  For a stronger Lead, run dev models.
+  To keep the Advisor while Anthropic still allows it, set
+  CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1, restart dev and use /advisor.
+''', flush=True)
+    input('Press Enter to open your Lead. ')
+    cfg['advisor']['claude_reviewer'] = 'off'
+    write_json(CFG_FILE, cfg)
 
 
 def load_config():
@@ -1127,14 +1155,14 @@ def claude_structured(prompt: str, schema: dict, path: Path, model: str, *, role
         # The Lead can execute independent, allowlisted verification via its
         # private MCP; native tools use Claude permissions and the Lead role contract.
         cmd = ['claude', '-p', *session_args, *(['--model', claude_model_id(model)] if model else []),
-               *claude_effort_args('claude','reviewer'), *claude_advisor_args('reviewer'),
+               *claude_effort_args('claude','reviewer'),
                '--mcp-config', str(lead_verification_mcp_config()),
                *claude_prompt_refresh_args(),
                *claude_lead_permission_args(),
                '--append-system-prompt', lead_runtime_brief(),
                '--json-schema', json.dumps(schema, separators=(',', ':')),
                '--output-format', 'json']
-        result = run_process(cmd, path.with_suffix('.log'), stdin=prompt, ai=True, env=claude_advisor_env('reviewer'))
+        result = run_process(cmd, path.with_suffix('.log'), stdin=prompt, ai=True, env=claude_role_env('reviewer'))
         if result.returncode:
             SESSIONS.mark('claude', 'attention', role='reviewer')
             fail(f'Claude {role} failed; existing session kept. Inspect {path.with_suffix(".log")}')
@@ -1272,7 +1300,7 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
             result=None
             try:
                 from task_runtime import BUILDER_PROVIDER_TIMEOUT_SECONDS
-                result = run_process(cmd, log, stdin=prompt, ai=True, env=claude_advisor_env('builder'),
+                result = run_process(cmd, log, stdin=prompt, ai=True, env=claude_role_env('builder'),
                                      **({'timeout':BUILDER_PROVIDER_TIMEOUT_SECONDS} if role=='build' else {}))
             finally:
                 if rotation is not None:
@@ -1317,21 +1345,11 @@ MODEL_ROLES = ('codex_builder', 'codex_reviewer', 'claude_builder', 'claude_revi
 
 
 def models_command(operation='show', role=None, name=None):
-    """Show or update role-specific models/efforts and the Claude Lead Advisor."""
+    """Show or update role-specific models and efforts."""
     cfg=load_config()
     models=cfg.setdefault('models',{})
     prefs=cfg.get('preferences',{})
     assigned=[(r,prefs.get(r,'codex' if r=='builder' else 'claude')) for r in ('builder','reviewer')]
-    if operation=='advisor':
-        choice=(role or '').lower()
-        if choice not in CLAUDE_ADVISORS and not valid_model_id('claude',choice):
-            fail('Choose an exact Claude Advisor model ID or off')
-        if prefs.get('reviewer')!='claude':
-            fail('Native Claude Advisor is available only when Claude is Engineering Lead')
-        cfg.setdefault('advisor',{})['claude_reviewer']=choice
-        write_json(CFG_FILE,cfg)
-        print(f'Claude Engineering Lead Advisor: {choice}. Builder Advisor remains disabled.')
-        return
     if role=='lead': role='reviewer'
     if operation in ('set','reset'):
         if role in ('builder','reviewer'):
@@ -1360,13 +1378,10 @@ def models_command(operation='show', role=None, name=None):
     for assigned_role,provider in assigned:
         if provider not in ('codex','claude'):continue
         key=f'{provider}_{assigned_role}'
-        extra=(' | Advisor: '+advisor_id(cfg)
-               if provider=='claude' and assigned_role=='reviewer' else '')
-        print(f'  {("Lead" if assigned_role=="reviewer" else "Builder"):<9} {provider.capitalize():<7} {models.get(key) or "NOT CONFIGURED"} | reasoning: {configured_effort(cfg,provider,assigned_role)}{extra}')
+        print(f'  {("Lead" if assigned_role=="reviewer" else "Builder"):<9} {provider.capitalize():<7} {models.get(key) or "NOT CONFIGURED"} | reasoning: {configured_effort(cfg,provider,assigned_role)}')
     if operation!='show' or not sys.stdin.isatty():
         if operation=='show':
             print('Change models by running dev models interactively.')
-            print('Claude Lead Advisor is configurable in the interactive menu.')
         return
     while True:
         choice=input('Choose role (1 = Builder, 2 = Engineering Lead) [default: Keep current]: ').strip()
@@ -1386,18 +1401,6 @@ def models_command(operation='show', role=None, name=None):
         return
     models[key]=selected
     cfg.setdefault('reasoning',{})[key]=effort
-    if provider=='claude' and assigned_role=='reviewer':
-        saved=advisor_id(cfg)
-        if saved!='off' and not valid_model_id('claude',saved): saved=CLAUDE_ADVISORS[0]
-        print('Native Advisor (Engineering Lead only): '+ '  '.join(f'{i}. {m}' for i,m in enumerate(CLAUDE_ADVISORS,1)))
-        choices={str(i):m for i,m in enumerate(CLAUDE_ADVISORS,1)}
-        while True:
-            raw=input(f'Choose Advisor (1–3 or exact ID) [default: {saved}]: ').strip()
-            advisor=choices.get(raw,raw) if raw else saved
-            if advisor=='off' or valid_model_id('claude',advisor):
-                cfg.setdefault('advisor',{})['claude_reviewer']=advisor
-                break
-            print('Invalid Advisor choice; please choose again.')
     if provider=='codex':
         ok,reason=verify_codex_model_effort(selected,effort,catalog=catalog,verified=cfg.get('codex_verified_pairs'))
         if not ok:
@@ -1918,10 +1921,64 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
         import project_move
         project_move.reconcile(ROOT, interactive=not non_interactive,
                                lang=language or current.get('preferences', {}).get('setup_language') or 'en')
+        settle_open_chats()
         SESSIONS.assert_idle_for_setup()
         return run_setup(ROOT,current, interactive=not non_interactive,
                          maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure, write_json=write_json,
                          config_file=CFG_FILE, local=LOCAL, language=language)
+
+
+def finish_interrupted_setup():
+    """Recheck a setup that was completed before and whose later run was interrupted.
+
+    Starting dev init again marks the setup as unfinished until its last step.
+    Every check of the wizard runs again with the saved choices, without
+    questions or installations. A first setup still needs its answers.
+    """
+    from setup_wizard import run_setup
+    from platform_compat import file_lock
+
+    def interrupted():
+        try:
+            status, progress, current = (json.loads(path.read_text(encoding='utf-8')) for path in (
+                LOCAL/'setup-status.json', LOCAL/'setup-progress.json', CFG_FILE))
+            return (status.get('ready') is False and status.get('state') == 'in_progress'
+                    and status.get('project') == str(ROOT) and progress.get('workspace') == str(ROOT)
+                    and progress.get('serena_required') is False
+                    and current['preferences'].get('models_configured') is True)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            return False
+
+    if not interrupted():
+        return
+    settle_open_chats()
+    try:
+        # The wizard holds this lock while it runs, possibly in another terminal.
+        with file_lock(SESSIONS.local/'session-guards'/'workspace-lead.lock', nonblocking=True):
+            pass
+    except BlockingIOError:
+        fail('dev init is still running in another terminal. Finish it there, then run dev.')
+    with SESSIONS.lead_gate():
+        if not interrupted():
+            return
+        SESSIONS.assert_idle_for_setup()
+        print('The last dev init was interrupted. Checking the saved setup; this can take a minute...', flush=True)
+        saved = load_config()
+        files = {path: path.read_bytes() for path in (CFG_FILE, LOCAL/'setup-progress.json', LOCAL/'setup-status.json')}
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_setup(ROOT, load_config(), interactive=False, resuming=True, maestro_setup=maestro_setup,
+                      playwright_setup=playwright_tools.configure, write_json=write_json,
+                      config_file=CFG_FILE, local=LOCAL)
+        report = json.loads((LOCAL/'setup-status.json').read_text(encoding='utf-8'))
+        if report.get('ready') is not True:
+            # Keep the interrupted state, so that dev can check again once this is fixed.
+            for path, content in files.items():
+                path.write_bytes(content)
+            fail('Setup is incomplete. Still open: ' + '; '.join(report.get('blockers') or ['see dev init'])
+                 + '. Fix this and run dev again, or run dev init.')
+        removed = workspace_checks.removed_copy_checks(ROOT, saved, load_config())
+        if removed: print(workspace_checks.removal_notice(removed), flush=True)
+    print('Setup complete. Your saved choices are unchanged.', flush=True)
 
 
 def latest_task_id() -> str | None:
@@ -2083,11 +2140,37 @@ def context_command(operation: str, message: str | None = None):
 
 
 def show_native_process_diagnostics():
-    for conflict in SESSIONS.unmanaged_native(include_services=True):
-        if conflict.get('kind') in ('codex-app-server','codex-daemon-updater'):
-            print(f"  SERVICE: {conflict['kind']} PID {conflict['pid']} (background infrastructure; remote thread activity not verified).")
+    for service in SESSIONS.unmanaged_native(include_services=True):
+        if service.get('kind'):
+            print(f"  SERVICE: {service['kind']} PID {service['pid']} (background infrastructure; remote thread activity not verified).")
+    try:
+        chats = SESSIONS.open_chats()
+    except RuntimeError as exc:
+        print('  WARNING: saved conversations are unreadable: '+str(exc))
+        return
+    for chat in chats:
+        if chat['relation'] == 'other':
+            print(f"  {PROGRAMS[chat['provider']]} PID {chat['pid']}: separate conversation in this folder; it does not stop Gaston from opening.")
         else:
-            print(f"  WARNING: unmanaged {conflict['provider']} PID {conflict['pid']} in this workspace. Close or investigate; never kill automatically.")
+            print('  WARNING: '+describe_conflicts([chat]))
+
+
+def settle_open_chats():
+    """Open next to unrelated sessions; ask only about one that cannot be identified."""
+    chats = SESSIONS.open_chats()
+    separate = [f"{PROGRAMS[row['provider']]} session (PID {row['pid']})" for row in chats if row['relation'] == 'other']
+    if len(separate) == 1:
+        print(f'Another {separate[0]} is open in this folder. Gaston keeps its own conversation, but both can edit the same files.',flush=True)
+    elif separate:
+        print('Other sessions are open in this folder: '+', '.join(separate)+'. Gaston keeps its own conversation, but all of them can edit the same files.',flush=True)
+    for row in SESSIONS.conflicting_chats():
+        if row['relation'] == 'same' or not sys.stdin.isatty():
+            fail(describe_conflicts([row]))
+        from setup_wizard import yesno
+        if not yesno(f"{PROGRAMS[row['provider']]} (PID {row['pid']}) is open in this folder and does not say which conversation it runs. "
+                     'Is it a separate session of yours, not a Gaston one?'):
+            fail('Gaston did not open, and did not stop anything. Close that session, then run dev again.')
+        SESSIONS.accept_chat(row)
 
 
 def show_incomplete_session_diagnostics(reason):
@@ -2379,6 +2462,8 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         role='builder' if prefs.get('builder')==agent else 'reviewer'
     if role not in ('builder','reviewer') or prefs.get(role)!=agent:
         fail(f'{agent}/{role} is not an enrolled role in this project')
+    if role=='reviewer':
+        settle_open_chats()
     try:
         with slow_step('looking for the applications in this project'):
             saved=cfg
@@ -2428,6 +2513,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             path=LOCAL/(f'bootstrap-{agent}-{role}.json')
             prompt=codex_bootstrap_prompt(role)
             codex_structured(prompt,ACK_SCHEMA,path,model,'read-only',role='review' if role=='reviewer' else 'plan')
+    if agent=='claude' and role=='reviewer':announce_advisor_retirement(cfg)
     with SESSIONS.locked(agent,role):
         existing=SESSIONS.get(agent,role)
         if agent=='codex':
@@ -2457,7 +2543,6 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
                 existing=SESSIONS.get('claude',role)
             if model: cmd += ['--model',claude_model_id(model)]
             cmd += claude_effort_args('claude',role)
-            cmd += claude_advisor_args(role, cfg)
             if role=='builder':
                 cmd += [*claude_builder_permission_args(), *claude_builder_mcp_args(), *claude_prompt_refresh_args(),
                         '--append-system-prompt',builder_runtime_brief()]
@@ -2474,7 +2559,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
             if budget.get('status') in ('review','rotate_at_safe_boundary'):
                 print('Lead context: '+str(budget['context_tokens'])+' tokens. At the next checkpoint preserve outstanding decisions/task IDs and compact the native conversation; do not restart active work.',flush=True)
         print(f'Opening {agent}/{"lead" if role=="reviewer" else "builder"}: {existing["id"]}',flush=True)
-        returncode=run_interactive_provider(cmd,cwd=ROOT, env=claude_advisor_env(role,cfg) if agent=='claude' else (codex_builder_env() if role=='builder' else None))
+        returncode=run_interactive_provider(cmd,cwd=ROOT, env=claude_role_env(role) if agent=='claude' else (codex_builder_env() if role=='builder' else None))
         if returncode:
             SESSIONS.mark(agent,'attention',role=role)
             fail(f'{agent}/{role} chat ended with exit code {returncode}')
@@ -2905,6 +2990,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command=='sessions':
         sessions_command('show',None,None,False,None)
         return
+    finish_interrupted_setup()
     require_setup_complete()
     recover_before_lead_start()
     cfg=load_config()
