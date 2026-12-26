@@ -574,7 +574,7 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
     """
     root = Path(root).resolve()
     java, flutter, react_native = set(), set(), set()
-    from stack_inventory import package, is_native, is_flutter
+    from stack_inventory import package, is_native, is_flutter, is_dependency_copy
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         directory = Path(current)
@@ -586,6 +586,9 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
             break
         dirs[:] = sorted(d for d in dirs if d not in SKIP_SCAN_DIRS and
                          not (directory/d).is_symlink()) if depth < max_depth else []
+        if directory != root and is_dependency_copy(directory, dirs, files):
+            dirs[:] = []
+            continue
         names = set(files)
         relative_name = relative.as_posix()
         if relative_name == '.': relative_name = '.'
@@ -1187,7 +1190,10 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
         mark('Flutter project selection', False, 'Choose which Flutter project to manage on the next dev init run')
     # Include web and nested roots before checking the Git baseline.
     import workspace_checks
+    saved=current
     current,_=workspace_checks.refresh(root,current)
+    removed=workspace_checks.removed_copy_checks(root,saved,current)
+    if removed: ui.note(workspace_checks.removal_notice(removed,lang),indent=4)
     from workspace_git import tracked_roots,prepare_tracking
     repos, missing_roots = tracked_roots(root,current['project'])
     if repos:
