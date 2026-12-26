@@ -78,17 +78,16 @@ def is_web(deps,scripts):
 def discover(root, *, max_depth=7, max_dirs=10000):
     root=Path(root).resolve()
     records=[]
-    covered_web=[]
-    native_roots=[]
-    flutter_roots=[]
-    ignored_native=lambda here, owner: here.is_relative_to(owner/'android') or here.is_relative_to(owner/'ios')
+    # Sets keep the cost of a folder independent of how many were found before it.
+    covered_web=set()
+    generated_native=set()
     for index,(current,dirs,files) in enumerate(os.walk(root,topdown=True,followlinks=False)):
         if index>=max_dirs:
             break
         here=Path(current)
         depth=len(here.relative_to(root).parts)
         dirs[:]=sorted(d for d in dirs if d not in SKIP and not (here/d).is_symlink()) if depth<max_depth else []
-        if any(ignored_native(here,p) for p in native_roots+flutter_roots):
+        if here in generated_native:
             dirs[:]=[]
             continue
         names={name for name in files if not (here/name).is_symlink()}
@@ -97,7 +96,7 @@ def discover(root, *, max_depth=7, max_dirs=10000):
             deps,scripts=package(here/'package.json')
             if is_native(deps):
                 labels.add('Expo' if 'expo' in deps else 'React Native')
-                native_roots.append(here)
+                generated_native.update((here/'android',here/'ios'))
             if deps & NODE_SERVERS:
                 labels.add('Node.js backend')
             elif not is_native(deps) and not is_web(deps,scripts):
@@ -106,7 +105,7 @@ def discover(root, *, max_depth=7, max_dirs=10000):
                 labels.add('Web frontend / full stack')
         if 'pubspec.yaml' in names and re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$|^flutter\s*:',read_text(here/'pubspec.yaml')):
             labels.add('Flutter')
-            flutter_roots.append(here)
+            generated_native.update((here/'android',here/'ios'))
         if names & {'pom.xml','build.gradle','build.gradle.kts'}:
             labels.add('Java / JVM')
         if names & {'manage.py','pyproject.toml','requirements.txt','Pipfile','setup.py','setup.cfg'}:
@@ -123,11 +122,11 @@ def discover(root, *, max_depth=7, max_dirs=10000):
             composer=read_text(here/'composer.json')
             labels.add('Laravel' if 'artisan' in names or '"laravel/framework"' in composer
                         else 'Symfony' if '"symfony/framework-bundle"' in composer else 'PHP')
-        if 'index.html' in names and not any(here.is_relative_to(path) for path in covered_web):
+        if 'index.html' in names and here not in covered_web and covered_web.isdisjoint(here.parents):
             if not labels:
                 labels.add('Static website')
         if labels & {'Web frontend / full stack','Static website'}:
-            covered_web.append(here)
+            covered_web.add(here)
         if labels:
             records.append({'path':here.relative_to(root).as_posix(),'technologies':sorted(labels)})
     return records
