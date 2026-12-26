@@ -1,6 +1,17 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.9.1
+
+On Ubuntu 24.04 and later, Gaston now runs its isolated checks with Ubuntu's protection on. Your commands, models and reasoning levels stay the same.
+
+### After you update
+
+- **On Ubuntu 24.04 and later,** run `dev` once in a project. If something is missing, Gaston asks one question, and `sudo` may ask for your password. This also turns the protection back on if you let v2.8.0 or v2.9.0 turn it off.
+- **On other systems,** there is nothing to do.
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). What they say about Ubuntu is replaced by the above.
+
+### Everything that changed
 
 - On Ubuntu 24.04 and later, isolated backend, API and browser checks no longer need Ubuntu's protection turned off. Gaston adds a permission for itself only, after a yes, and the protection stays on for the rest of the machine. Where Ubuntu already includes such a permission, installing the standard `bubblewrap` package is enough, and Gaston asks nothing if it is there.
 - If you let v2.8.0 or v2.9.0 turn that protection off, the next `dev` offers to turn it back on. The checks keep working.
