@@ -108,16 +108,34 @@ def active_path(folder: Path | None = None) -> Path | None:
     return version
 
 
+def _version_files(folder: Path) -> dict[str, bytes]:
+    """Read a stored version, without the bytecode Python adds when it runs."""
+    files = {}
+    for directory, names, entries in os.walk(folder):
+        names[:] = [name for name in names if name != "__pycache__"]
+        for path in (Path(directory) / name for name in (*names, *entries)):
+            if path.is_symlink():
+                raise CentralUpdateError("Linked global engine path is forbidden")
+            if path.is_file():
+                files[path.relative_to(folder).as_posix()] = path.read_bytes()
+    return files
+
+
 def stage_verified_release(folder: Path, tag: str, payload: dict, manifest: dict) -> Path:
-    """Stage an already signature- and checksum-verified candidate in isolation."""
+    """Stage an already signature- and checksum-verified candidate in isolation.
+
+    The version can already be stored after a rollback, or after an update that
+    stopped before activation. It is reused if it matches the signed release
+    exactly, and is never overwritten.
+    """
     if not VERSION.fullmatch(tag) or manifest.get("release") != tag:
         raise CentralUpdateError("Manifest and requested version do not match")
     base = folder.resolve()
     versions = base / "versions"
     versions.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = _safe_child(versions / tag, base)
-    if destination.exists() or destination.is_symlink():
-        raise CentralUpdateError("Version already installed; refusing overwrite")
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        raise CentralUpdateError("Unsafe path in the version store: " + str(destination))
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=versions))
     try:
         files = manifest["files"]
@@ -145,6 +163,12 @@ def stage_verified_release(folder: Path, tag: str, payload: dict, manifest: dict
         if not (staging / "gaston_cli.py").is_file():
             raise CentralUpdateError("Missing native CLI bootstrap")
         (engine / "manifest.json").write_bytes(payload[".agentic/manifest.json"][0])
+        if destination.exists():
+            if _version_files(destination) != _version_files(staging):
+                raise CentralUpdateError(
+                    "Stored " + tag + " files differ from the signed release; refusing to use "
+                    "or overwrite them: " + str(destination))
+            return destination
         # Source is verified. Do not execute candidate code before activation.
         os.replace(staging, destination)
         return destination
