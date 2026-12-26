@@ -62,6 +62,10 @@ def isolated_command(argv, *, preserve_uid=False):
     """Return an argv that creates a private network and PID namespace."""
     if sys.platform != 'linux':
         raise IsolationUnavailable('Private namespaces are only available on Linux')
+    import linux_userns
+    builder = linux_userns.builder() if linux_userns.restricted() else None
+    if builder:
+        return _bubblewrap_command(builder, argv, preserve_uid=preserve_uid)
     unshare = shutil.which('unshare', path=os.defpath + ':/usr/sbin:/sbin')
     ip = shutil.which('ip', path=os.defpath + ':/usr/sbin:/sbin')
     setpriv = shutil.which('setpriv', path=os.defpath + ':/usr/sbin:/sbin')
@@ -77,6 +81,37 @@ def isolated_command(argv, *, preserve_uid=False):
     return [unshare, '--user', *mapping, '--mount', '--net', '--pid',
             '--mount-proc', '--fork', '--kill-child', '--',
             sys.executable, '-I', str(Path(__file__).resolve()), ip, setpriv, *map(str, argv)]
+
+
+def _worker_request(argv):
+    return json.loads(argv[argv.index('--worker')+2]) if '--worker' in argv else {}
+
+
+def _bubblewrap_command(builder, argv, *, preserve_uid):
+    """Let bubblewrap build the same private space, where only it is allowed to.
+
+    What it starts has no capability, so every mount happens here instead of in
+    _enter(). The sizes and masked paths match _mount_private_socket_space().
+    """
+    if not argv:
+        raise ValueError('Expected a nonempty verification command')
+    request = _worker_request(argv)
+    mounts = ['--perms', '1777', '--size', str(1 << 30), '--tmpfs', '/tmp',
+              '--perms', '0755', '--size', str(32 << 20), '--tmpfs', '/run']
+    var_run = Path('/var/run')
+    if var_run.exists() and var_run.resolve() != Path('/run').resolve():
+        mounts += ['--perms', '0755', '--size', str(16 << 20), '--tmpfs', '/var/run']
+    root = Path(request.get('root', str(Path.cwd()))).resolve()
+    if request.get('workspace_stage'):
+        mounts += ['--bind', str(root), str(root)]  # Read from the host, so it needs no staging directory.
+    for path in _sockets_to_mask(root, request.get('host_socket_paths', [])):
+        mounts += ['--dev-bind', '/dev/null', str(path)]
+    identity = [] if preserve_uid else ['--uid', '0', '--gid', '0']
+    # The launcher's permission removes TMPDIR from the environment.
+    return [builder, '--unshare-user', *identity, '--unshare-net', '--unshare-pid', '--die-with-parent',
+            '--dev-bind', '/', '/', '--proc', '/proc', *mounts, '--setenv', 'TMPDIR', '/tmp', '--',
+            sys.executable, '-I', str(Path(__file__).resolve()), '--prepared', *map(str, argv)]
+
 
 def unavailable_reason():
     """Why offline managed verification cannot run on this machine, or None.
@@ -224,6 +259,15 @@ def _workspace_stage(root):
     return tempfile.TemporaryDirectory(prefix='gaston-workspace-', dir=parent)
 
 
+def _sockets_to_mask(root, host_sockets):
+    """Yield reachable host sockets that the private /tmp and /run do not hide."""
+    for value in host_sockets:
+        path = Path(value).resolve()
+        hidden = any(path.is_relative_to(Path(base)) for base in ('/tmp', '/run', '/var/run'))
+        if (not hidden or path.is_relative_to(root)) and _host_socket_accessible(path):
+            yield path
+
+
 def _mount_private_socket_space(root, stage, host_sockets):
     """Hide host socket namespaces while retaining private worker-local AF_UNIX IPC."""
     mount = shutil.which('mount', path=os.defpath + ':/usr/sbin:/sbin')
@@ -264,34 +308,36 @@ def _mount_private_socket_space(root, stage, host_sockets):
         except (OSError, subprocess.SubprocessError) as exc:
             raise IsolationUnavailable('Could not release private workspace staging mount') from exc
         os.chdir(root)
-    for value in host_sockets:
-        path = Path(value).resolve()
-        if path.is_relative_to(Path('/tmp')) and not path.is_relative_to(root):
-            continue
-        if path.is_relative_to(Path('/run')) and not path.is_relative_to(root):
-            continue
-        if path.is_relative_to(Path('/var/run')) and not path.is_relative_to(root):
-            continue
-        if not _host_socket_accessible(path):
-            continue
+    for path in _sockets_to_mask(root, host_sockets):
         run(['--bind', '/dev/null', str(path)])
         if _host_socket_accessible(path):
             raise IsolationUnavailable('A reachable host pathname Unix socket remained visible')
 
 
+def _require_no_privileges():
+    """bubblewrap must have dropped what setpriv drops on the other path."""
+    status = dict(line.split(':', 1) for line in Path('/proc/self/status').read_text(encoding='utf-8').splitlines()
+                  if ':' in line)
+    if int(status['CapPrm'], 16) or int(status['CapBnd'], 16) or status['NoNewPrivs'].strip() != '1':
+        raise IsolationUnavailable('bubblewrap left privileges inside the private space')
+
+
 def _enter(ip, setpriv, argv):
+    """Finish the private space and run argv in it. bubblewrap already did the mounts when ip is None."""
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise IsolationUnavailable('Expected a loopback-only network namespace')
-    subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
-                   stdin=subprocess.DEVNULL, timeout=10)
-    drop = [setpriv, '--bounding-set=-all', '--inh-caps=-all',
-            '--ambient-caps=-all', '--no-new-privs', '--']
-    request = {}
-    if '--worker' in argv:
-        request = json.loads(argv[argv.index('--worker')+2])
-    _mount_private_socket_space(request.get('root', str(Path.cwd())),
-                                request.get('workspace_stage'),
-                                request.get('host_socket_paths', []))
+    request = _worker_request(argv)
+    if ip is None:
+        _require_no_privileges()
+        drop = []
+    else:
+        subprocess.run([ip, 'link', 'set', 'lo', 'up'], check=True,
+                       stdin=subprocess.DEVNULL, timeout=10)
+        drop = [setpriv, '--bounding-set=-all', '--inh-caps=-all',
+                '--ambient-caps=-all', '--no-new-privs', '--']
+        _mount_private_socket_space(request.get('root', str(Path.cwd())),
+                                    request.get('workspace_stage'),
+                                    request.get('host_socket_paths', []))
     directory = request.get('docker_directory')
     if directory:
         helper = subprocess.Popen([*drop, sys.executable, '-I',
@@ -318,7 +364,8 @@ def _enter(ip, setpriv, argv):
             __import__('time').sleep(.05)
         else:raise IsolationUnavailable('Scoped Docker Unix socket proxy did not start')
     _restrict_sockets()
-    os.execv(setpriv, [*drop, *argv])
+    command = [*drop, *argv]
+    os.execvp(command[0], command)
 
 def blocked(reason, *, unknown=False):
     return {'status': 'blocked', 'reason_code': 'NETWORK_ISOLATION_UNAVAILABLE',
@@ -753,6 +800,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == '--worker':
             _worker(sys.argv[2], sys.argv[3])
+        elif sys.argv[1] == '--prepared':
+            _enter(None, None, sys.argv[2:])
         else:
             _enter(sys.argv[1], sys.argv[2], sys.argv[3:])
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
