@@ -223,9 +223,11 @@ def run(root,relative_path,*,startup_timeout=DEFAULT_STARTUP_TIMEOUT,suite_timeo
                    approval_quote=approval_quote)
     if allow_network and allow_docker:
         return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
-    if allow_network:
-        return _run(root, relative_path, browser_check=browser_check, **options)
     import network_isolation
+    if allow_network:
+        result = _run(root, relative_path, browser_check=browser_check, **options)
+        # Without a recorded approval, _run refuses before starting anything.
+        return network_isolation.not_isolated(result) if result.get('network_allowed') else result
     if browser_check is not None:
         return network_isolation.blocked('Managed browser callback requires a shared isolated browser lifecycle')
     return network_isolation.run_worker('api', root, relative_path, options=options,

@@ -28,10 +28,24 @@ from contextvars import ContextVar
 VERIFICATION_CANCEL = ContextVar('isolated_verification_cancel', default=None)
 
 UNSUPPORTED_SYSTEM = 'Native network isolation is not implemented on this OS'
+NOT_ISOLATED_NOTICE = ('This check ran directly on this computer, not isolated. It could reach the Internet '
+                       'and every service running here.')
 
 
 class IsolationUnavailable(RuntimeError):
     pass
+
+
+def isolation_implemented():
+    """Whether Gaston has an isolated worker for this system, usable here or not."""
+    return sys.platform in ('linux', 'darwin')
+
+
+def not_isolated(result):
+    """Label a check the developer approved to run directly on this computer."""
+    return {**result, 'network_allowed': True, 'network_enforced': False,
+            'network_policy': 'approved_online', 'isolation': 'none',
+            'isolation_notice': NOT_ISOLATED_NOTICE}
 
 
 def worker_environment(env):
@@ -353,8 +367,10 @@ def _run_worker_request(operation, root, relative_path, *, options, timeout, all
         return blocked('Unsupported isolation operation')
     # Do not inspect fixture state or contact Docker on a platform
     # without a verified native isolation backend.
-    if sys.platform not in ('linux', 'darwin'):
-        return blocked(UNSUPPORTED_SYSTEM + '; no unrestricted retry')
+    if not isolation_implemented():
+        return {**blocked(UNSUPPORTED_SYSTEM + '; no unrestricted retry'),
+                'instruction': 'A task-linked backend, API or browser check can run here without isolation '
+                               'only after the developer agrees: use request_network_approval for this exact check.'}
     if allow_docker and sys.platform != 'linux':
         # The scoped relay connects a private network namespace to an internal
         # bridge. Docker on other systems runs in a virtual machine without either.

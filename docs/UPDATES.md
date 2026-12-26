@@ -18,7 +18,7 @@ Corrections from a complete review of the toolkit. No command, model or permissi
 - Setup no longer stays incomplete because you skipped the choice of a main Java or Flutter project; Gaston works with every detected application. If that was the only open point, plain `dev` finishes the setup, without another `dev init`.
 - A first Codex start no longer stops with "native chat is active" when a Codex helper process takes a moment to close.
 - macOS: run task-linked backend, API, native test and headless browser checks in isolation. Outside connections and services that were already running are denied by the system sandbox, every process of a check is stopped, and a check is stopped when Gaston sees it connect to a service that another program started meanwhile. A very short connection of that kind can be missed. The native PostgreSQL fixture also finds Homebrew and Postgres.app servers. Scoped Docker and visible browser checks still need Linux.
-- Known limit: on native Windows, task-linked backend, API and browser checks are still reported as blocked; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
+- Windows: task-linked browser checks can run directly on the computer after the developer approves the exact check, as backend and API checks already could. The approval question now says that these runs are not isolated and can reach local services, and their results are marked as not isolated. Without approval they stay blocked; see [Verification by operating system](GUIDE.md#verification-by-operating-system).
 
 ## v2.7.0
 

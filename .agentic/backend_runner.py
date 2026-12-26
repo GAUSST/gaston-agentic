@@ -315,9 +315,9 @@ def run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str 
                    offline=offline, allow_network=allow_network)
     if allow_network and allow_docker:
         return {'status':'blocked','reason':'Network and scoped Docker approvals are mutually exclusive'}
-    if allow_network and not offline:
-        return _run(root, relative_path, **options)
     import network_isolation
+    if allow_network and not offline:
+        return network_isolation.not_isolated(_run(root, relative_path, **options))
     options.update(offline=True, allow_network=False)
     return network_isolation.run_worker('backend', root, relative_path, options=options,
                                         timeout=2 * max(1, min(int(timeout), 1200)) + 60,
