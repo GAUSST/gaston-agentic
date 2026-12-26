@@ -101,7 +101,7 @@ project's own tools. See [what works with your stack](docs/GUIDE.md#technology-c
 - **Native Windows:** these managed checks are not isolated. Each one waits for your
   approval, then runs directly on your computer and can reach the Internet and your
   local services. WSL 2 keeps the isolation of Linux.
-- **Ubuntu 24.04:** supported, but these checks need one administrator setting first.
+- **Ubuntu 24.04:** supported. These checks need one permission first, which Gaston offers to add. Ubuntu’s protection stays on.
   Ubuntu blocks the private network space they run in by default. `dev init` explains
   the tradeoff and changes it only if you say yes. See
   [how to allow it](docs/GUIDE.md#allow-the-checks-on-ubuntu-2404).

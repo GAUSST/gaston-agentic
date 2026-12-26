@@ -70,15 +70,23 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_network_policy.py' -v
         env:
           PYTHONPATH: .agentic
-      - name: Real Ubuntu namespace restriction, approved change and undo
+      - name: Real Ubuntu namespace restriction, approved permission and undo
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: python -m unittest discover -s .agentic -p 'test_linux_userns.py' -v
         env:
           PYTHONPATH: .agentic
           # Changes the machine's setting; this hosted VM is disposable.
           GASTON_REAL_USERNS: '1'
+      - name: Keep Ubuntu's protection on for every real fixture of this job
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && matrix.python-version == '3.11'
+        shell: bash
+        run: |
+          # The step above left Gaston's permission installed. The other Python
+          # versions run with the protection off, as on older Ubuntu versions.
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          test -x /usr/local/libexec/gaston-isolation
       - name: Prepare disposable hosted Linux namespace fixture
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && matrix.python-version != '3.11'
         shell: bash
         run: |
           # Ubuntu 24.04's AppArmor user-namespace restriction can reject uid_map.
@@ -307,6 +315,9 @@ jobs:
         timeout-minutes: 5
         if: runner.os == 'Linux'
         run: python .agentic/selftest.py
+      - name: Confirm Ubuntu's protection stayed on
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && matrix.python-version == '3.11'
+        run: test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
       - name: Restore disposable Linux namespace fixture policy
         if: always() && runner.os == 'Linux' && runner.environment == 'github-hosted'
         shell: bash
