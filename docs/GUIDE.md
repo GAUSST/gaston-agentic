@@ -97,6 +97,12 @@ must remain visible. See [backend and native test configuration](BACKEND_VERIFIC
 for executable contracts and evidence rules. The [compatibility table](#technology-compatibility)
 explains which test adapters are built in.
 
+For capacity questions, tell the Lead your expected users, peak load and response time
+goals. Load tests run only on request, against a local test service, never
+production. Results apply to the measured workload; Gaston states its assumptions and
+does not estimate hosting prices. See
+[performance and capacity engineering](BACKEND_VERIFICATION.md#on-demand-performance-and-capacity-engineering).
+
 ## Technology compatibility
 
 Gaston coordinates native agents across technology stacks. Specialized automated
