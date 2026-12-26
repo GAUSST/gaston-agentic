@@ -24,6 +24,7 @@ Gaston maintains a private baseline for unversioned workspaces.
 Install the engine once outside your application, as described in the
 [quick install](../README.md#quick-install). It uses a per-user environment and does not
 need to be copied into each project. On Unix, ensure `~/.local/bin` is on your PATH.
+On Windows, the installer adds one folder to your user PATH, and it holds only `dev`.
 Run `dev init` interactively inside each workspace. Non-interactive initialization
 creates the adapter only; run interactive setup before starting the agents.
 

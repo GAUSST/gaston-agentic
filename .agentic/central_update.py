@@ -392,7 +392,11 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
 
 def main(args: list[str], *, root: Path | None = None) -> int:
     try:
-        return command(args, root=root)
+        result = command(args, root=root)
+        # Outside a project, no project refresh does this after the update.
+        import command_path
+        command_path.correct_existing()
+        return result
     except (CentralUpdateError, OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print("Gaston global update: " + str(exc), file=sys.stderr)
         return 2

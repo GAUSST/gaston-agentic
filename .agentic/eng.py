@@ -2974,6 +2974,10 @@ def main(argv: list[str] | None = None) -> None:
     """Preserve the approved public command surface; dev update is dispatched by the launcher."""
     from cli_arguments import parser
     args=parser().parse_args(argv)
+    if central_mode():
+        # An update from outside a project, or by an older release, may not have done this yet.
+        import command_path
+        command_path.correct_existing()
     if args.command=='init':
         ready=setup_project(args.non_interactive,args.yes,args.lang)
         if ready is False: raise SystemExit(2)
