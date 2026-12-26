@@ -64,7 +64,7 @@
     ".agentic/test_launcher.py": "b0c76887949816aef738ab325c253907e0adc0e1d6480e6ba03b43d40a64581e",
     ".agentic/test_lead_autonomy.py": "405b3ff69e7038e29fb11a62ea076e27978debfbce4e65bbf41511fb7325d10d",
     ".agentic/test_lead_workspace.py": "85f6fbef3f892b27b1cad769f6f839722e2c74959ac78e4959a156392ab0f083",
-    ".agentic/test_native_cross_platform.py": "348bfca82b2b20166f6131827af3ec931e6c47e50a507b3801b3ec21d764879f",
+    ".agentic/test_native_cross_platform.py": "73582c1efb07819d9f7bfcbb74851b346ac273e9364bed4ad7a91965c682a0b8",
     ".agentic/test_project_continuity.py": "6f3e506dda93bf453b2ca07b88ac81e5d2c17f795c1b06cf3fe5a08e3c495074",
     ".agentic/test_release_integrity.py": "5446ac7541808054716a8bf51f778cc85e210edcc9a79998399a7839b53404dc",
     ".agentic/test_runtime_recovery.py": "5ef607592995cda62f0415155d7f5fcf841eedb3a0e9c3a3085434f30b5c7abc",
