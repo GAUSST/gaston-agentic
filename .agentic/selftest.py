@@ -10,6 +10,7 @@ import subprocess
 from types import SimpleNamespace
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -220,13 +221,19 @@ class ModelMenuTests(unittest.TestCase):
     def test_codex_catalog_command_json_output(self):
         raw={'models':[{'slug':'gpt-6-luna','supported_reasoning_levels':[
             {'effort':'low'},{'effort':'medium'}]}]}
-        fake=subprocess.CompletedProcess(['codex','debug','models'],0,stdout=json.dumps(raw))
-        model_menu.codex_catalog_details.cache_clear()
-        with patch.object(model_menu.shutil,'which',return_value='/usr/bin/codex'), \
-             patch.object(model_menu.subprocess,'run',return_value=fake) as run:
-            self.assertEqual(model_menu.codex_catalog_details(),{'gpt-6-luna':('low','medium')})
-            run.assert_called_once()
-        model_menu.codex_catalog_details.cache_clear()
+        # The catalog is read through the bounded owned runner, not subprocess.run.
+        import platform_compat
+        self.addCleanup(model_menu.codex_catalog_details.cache_clear)
+        for code,expected in ((0,{'gpt-6-luna':('low','medium')}),(1,{})):
+            with self.subTest(exit_code=code):
+                model_menu.codex_catalog_details.cache_clear()
+                result={'exit_code':code,'stdout':json.dumps(raw),'stderr':''}
+                with patch.object(model_menu.shutil,'which',return_value='/usr/bin/codex'), \
+                     patch.object(platform_compat,'prepare_subprocess',side_effect=lambda argv,env=None:(argv,env,False)), \
+                     patch.object(platform_compat,'run_verification_process',return_value=result) as run:
+                    self.assertEqual(model_menu.codex_catalog_details(),expected)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0],['/usr/bin/codex','debug','models'])
 
     def test_codex_launch_args_verified_against_model_metadata(self):
         cfg={'models':{'codex_builder':'gpt-6-luna'},
@@ -381,9 +388,13 @@ class SmartVerificationTests(unittest.TestCase):
         checks=[{'name':'backend_verify','cwd':'.','command':['echo','build']}]
         with tempfile.TemporaryDirectory() as td, patch.object(eng,'ROOT',Path(td)), \
              patch.object(eng.workspace_git,'changed_paths',return_value=[]):
-            plan=eng.verification_plan({'checks':checks},{'scope':['api']})
-            self.assertIn('api_integration',plan['missing'])
-            self.assertIn('backend_verify',plan['selected'])
+            plan=eng.verification_plan({'checks':checks},{'scope':['backend','api']})
+            self.assertEqual(plan['missing'],['api_integration'])
+            self.assertEqual(plan['selected'],['backend_verify'])
+            # A backend gate must not stand in for missing API coverage.
+            api_only=eng.verification_plan({'checks':checks},{'scope':['api']})
+            self.assertEqual(api_only['missing'],['api_integration'])
+            self.assertEqual(api_only['selected'],[])
 
     def test_one_execution_for_duplicate_check_commands(self):
         with tempfile.TemporaryDirectory() as td, patch.object(eng,'ROOT',Path(td)), \
@@ -1056,7 +1067,7 @@ class DynamicProjectDiscoveryTests(unittest.TestCase):
 
 
 class PublicCLIContractTests(unittest.TestCase):
-    def test_only_agreed_five_commands_present(self):
+    def test_only_approved_commands_present(self):
         root=Path(__file__).parent.parent
         help_result=subprocess.run(['sh','dev','--help'],cwd=root,capture_output=True,text=True,timeout=15)
         self.assertEqual(help_result.returncode,0,help_result.stderr)
@@ -1064,7 +1075,11 @@ class PublicCLIContractTests(unittest.TestCase):
         match=re.search(r'\{([^}]+)\}',displayed)
         self.assertIsNotNone(match,displayed)
         self.assertEqual(set(match.group(1).split(',')),{'init','sessions','models','uninstall'})
-        self.assertIn('./dev',displayed)
+        # `update` is dispatched before argparse, so only the summary lists it.
+        listed=re.search(r'Commands: ([^\n]+(?:\n[^\n]+)*)',displayed)
+        self.assertIsNotNone(listed,displayed)
+        self.assertEqual([' '.join(c.split()) for c in listed.group(1).split(',')],
+                         ['dev','dev init','dev sessions','dev models','dev uninstall','dev update'])
 
     def test_non_public_commands_are_rejected_before_setup(self):
         root=Path(__file__).parent.parent
@@ -1131,8 +1146,8 @@ class MinimalTerminalUiTests(unittest.TestCase):
         with patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True):
             with contextlib.redirect_stdout(Tty()):
                 label=ui.prompt_label('Question [default: low]', default='[default')
-                self.assertIn('\\x1b[94mQuestion ', label)
-                self.assertIn('\\x1b[90m[default: low]', label)
+                self.assertIn('\x1b[94mQuestion ', label)
+                self.assertIn('\x1b[90m[default: low]', label)
         with tempfile.TemporaryDirectory() as td, \
              patch.object(setup_wizard,'discover_stacks',return_value={'java':[],'flutter':[]}), \
              patch.object(setup_wizard,'ok_bin',return_value=False):
@@ -1147,13 +1162,13 @@ class MinimalTerminalUiTests(unittest.TestCase):
                     with contextlib.redirect_stdout(output):
                         self.assertTrue(setup_wizard.setup_preview(Path(td),{'preferences':preferences},lang,interactive=False))
                     self.assertIn(expected,output.getvalue())
-                    self.assertNotIn('\\x1b[',output.getvalue())
+                    self.assertNotIn('\x1b[',output.getvalue())
 
     def test_summary_is_concise_and_report_path_hidden(self):
         import inspect
         source = inspect.getsource(setup_wizard.run_setup)
         self.assertIn("'Setup complete.'", source)
-        self.assertIn("'Run ./dev to start.'", source)
+        self.assertIn("'Run dev to start.'", source)
         self.assertNotIn("'  Report: .agentic/local/setup-status.json", source)
         self.assertIn("_atomic_json(local/'setup-status.json', report)", source)
 
@@ -1168,6 +1183,15 @@ class MinimalTerminalUiTests(unittest.TestCase):
         self.assertIn('STEP 5/5  Résumé', output.getvalue())
         self.assertIn('sample-backend', output.getvalue())
         self.assertIn('Non détecté', output.getvalue())
+
+
+def install_private_browser_mcp(root):
+    """Create the project-private Playwright MCP package that Leads launch."""
+    package=Path(root)/playwright_tools.MCP_HARNESS/'node_modules/@playwright/mcp'
+    package.mkdir(parents=True)
+    (package/'package.json').write_text(json.dumps({'bin':{'playwright-mcp':'cli.js'}}),encoding='utf-8')
+    (package/'cli.js').write_text('// fixture',encoding='utf-8')
+    return package/'cli.js'
 
 
 class IndependentVerifierTests(unittest.TestCase):
@@ -1252,17 +1276,23 @@ class IndependentVerifierTests(unittest.TestCase):
         self.assertIsNone(native_hooks.block_native_reviewer_tool({'tool_name':'Bash'}))
 
     def test_managed_browser_mcp_avoids_system_chrome_and_is_headless(self):
+        chromium=str(Path(__file__).resolve())
         with tempfile.TemporaryDirectory() as temp, \
-             patch.object(eng,'LOCAL',Path(temp)), \
+             patch.object(eng,'ROOT',Path(temp)), \
+             patch.object(eng,'LOCAL',Path(temp)/'local'), \
+             patch.object(eng.serena_tools,'config',return_value=None), \
              patch.object(eng.playwright_tools,'test_workspace',return_value=Path(temp)), \
-             patch.object(eng.playwright_tools,'package_installed',return_value=True), \
              patch.object(eng.playwright_tools,'chromium_installed',return_value=True), \
-             patch.object(eng.shutil,'which',return_value='/usr/bin/npx'), \
-             patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=__file__+'\n')):
+             patch.object(eng.shutil,'which',return_value='/usr/bin/node'), \
+             patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=chromium+'\n')):
+            # Opening a Lead must never download a missing MCP package.
+            self.assertNotIn('gaston_browser',json.loads(eng.lead_verification_mcp_config().read_text())['mcpServers'])
+            entry=install_private_browser_mcp(temp).resolve()
             cfg=json.loads(eng.lead_verification_mcp_config().read_text())
         browser=cfg['mcpServers']['gaston_browser']
+        self.assertEqual([browser['command'],browser['args'][0]],['/usr/bin/node',str(entry)])
         self.assertIn('--headless',browser['args'])
-        self.assertIn('--executable-path',browser['args'])
+        self.assertEqual(browser['args'][browser['args'].index('--executable-path')+1],chromium)
         self.assertEqual(browser['env']['GSETTINGS_BACKEND'],'memory')
 
     def test_legacy_review_command_exposes_verification_and_guarded_bash(self):
@@ -1325,12 +1355,12 @@ class LiveDelegationAndTrustTests(unittest.TestCase):
                  patch.object(eng,'SESSIONS',SimpleNamespace(get=lambda *a:{'id':'registered'})), \
                  patch.object(eng,'new_task',return_value='smoke-12345-abcde') as create, \
                  patch.object(eng,'run_dir',return_value=rd), \
-                 patch.object(eng,'save_state'), \
                  patch.object(vm.subprocess,'Popen',return_value=SimpleNamespace(pid=51)) as start:
                 outcome=vm.delegate_to_builder('Add a safe isolated regression test')
             self.assertEqual(outcome['status'],'queued')
             self.assertEqual(outcome['task_id'],'smoke-12345-abcde')
-            self.assertTrue(start.called)
+            self.assertEqual(json.loads((rd/'state.json').read_text())['stage'],'queued_for_builder')
+            start.assert_called_once()
             self.assertEqual(start.call_args.kwargs['stdin'],subprocess.DEVNULL)
             self.assertNotIn('GASTON_LEAD_TOKEN',start.call_args.kwargs['env'])
             self.assertIn('live_builder_worker.py',str(start.call_args.args[0]))
@@ -1368,17 +1398,29 @@ class LiveDelegationAndTrustTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)/'project';home=Path(td)/'home'
             (root/'.codex').mkdir(parents=True)
-            (root/'.codex/hooks.json').write_text('{"hooks":{}}')
+            hooks_file=(root/'.codex/hooks.json').resolve()
+            events={'PreToolUse':'pre_tool_use','SessionStart':'session_start','SessionEnd':'session_end','Stop':'stop'}
+            script=str(root.resolve()/'.agentic/native_hooks.py')
+            declared=json.dumps({'hooks':{event:[{'hooks':[native_hooks.hook_def('codex',event,script)]}] for event in events}})
+            hooks_file.write_text(declared,encoding='utf-8')
             config=home/'.codex/config.toml';config.parent.mkdir(parents=True)
-            self.assertEqual(native_hooks.codex_trust_status(root,home=home)['status'],'needs_provider_review')
-            hook=str(root/'.codex/hooks.json')
-            lines=[]
-            for key in ('pre_tool_use','session_start','session_end','stop'):
-                lines.append(f'[hooks.state."file:{hook}:{key}:0:0"]')
-                lines.append('trusted_hash = "sha256:user-approved"')
-            config.write_text('\n'.join(lines)+'\n')
-            self.assertEqual(native_hooks.codex_trust_status(root,home=home)['status'],'trust_recorded')
-            self.assertEqual(native_hooks.codex_trust_status(root,home=home)['trusted_recorded'],4)
+            def record(digest):
+                config.write_text(''.join(
+                    f'[hooks.state.{json.dumps(f"{hooks_file}:{key}:0:0")}]\ntrusted_hash = "{digest}"\n'
+                    for key in events.values()),encoding='utf-8')
+            def status():
+                return native_hooks.codex_trust_status(root,home=home)
+            with patch.object(native_hooks,'central_mode',return_value=False):
+                self.assertEqual(status()['status'],'needs_provider_review')
+                record('sha256:not-a-digest')
+                self.assertEqual(status()['status'],'needs_provider_review')
+                record('sha256:'+'a'*64)
+                recorded=config.read_bytes()
+                self.assertEqual(status(),{'status':'trust_recorded','trusted_recorded':4,'expected':4})
+                self.assertEqual(config.read_bytes(),recorded)
+                # Provider records alone prove nothing without Gaston's own handlers.
+                hooks_file.write_text('{"hooks":{}}',encoding='utf-8')
+                self.assertEqual(status()['trusted_recorded'],0)
 
     def test_different_roles_of_same_provider_do_not_block(self):
         from session_store import Store
@@ -1423,24 +1465,27 @@ class LiveDelegationAndTrustTests(unittest.TestCase):
         self.assertIn('mcp_servers.gaston_verify.env_vars='+json.dumps(['GASTON_READONLY_DATABASE_URL','GASTON_DATABASE_ALLOW_FIXTURE_DATA']),args)
         self.assertTrue(any(a.startswith('mcp_servers.gaston_verify.tool_timeout_sec=') for a in args))
 
-    def test_hook_review_reuses_registered_codex_session_when_possible(self):
+    def test_hook_review_never_opens_a_registered_engineering_session(self):
         from session_store import Store
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);store=Store(root)
             sid='00000000-0000-4000-8000-000000000001'
             store.bind('codex',sid,role='builder')
             process=SimpleNamespace(returncode=0, poll=lambda: 0, wait=lambda: 0)
-            with patch.object(native_hooks,'session_active',return_value=False), \
+            with patch.object(model_menu,'codex_foreground_command',side_effect=lambda argv,**kw:argv), \
                  patch.object(setup_wizard.subprocess,'Popen',return_value=process) as called:
                 self.assertEqual(setup_wizard.open_codex_hook_review(root),0)
-            self.assertEqual(called.call_args.args[0],['codex','resume',sid])
+            command=' '.join(map(str,called.call_args.args[0]))
+            self.assertNotIn('resume',command)
+            self.assertNotIn(sid,command)
             self.assertEqual(store.get('codex','builder')['id'],sid)
 
     def test_hook_review_waits_for_native_exit_instead_of_killing_on_trust(self):
         with tempfile.TemporaryDirectory() as td:
             process=unittest.mock.Mock()
             process.wait.return_value=0
-            with patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
+            with patch.object(model_menu,'codex_foreground_command',side_effect=lambda argv,**kw:argv), \
+                 patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
                  patch.object(native_hooks,'codex_trust_status',return_value={'status':'trust_recorded'}) as trust:
                 self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),0)
             process.wait.assert_called_once()
@@ -1451,7 +1496,8 @@ class LiveDelegationAndTrustTests(unittest.TestCase):
     def test_hook_review_does_not_invent_approval_after_user_exits(self):
         with tempfile.TemporaryDirectory() as td:
             process=SimpleNamespace(returncode=0, poll=lambda: 0, wait=lambda: 0)
-            with patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
+            with patch.object(model_menu,'codex_foreground_command',side_effect=lambda argv,**kw:argv), \
+                 patch.object(setup_wizard.subprocess,'Popen',return_value=process), \
                  patch.object(native_hooks,'codex_trust_status',side_effect=AssertionError('no approval')):
                 self.assertEqual(setup_wizard.open_codex_hook_review(Path(td)),0)
 
@@ -1527,15 +1573,22 @@ class LeadVisualBrowserAndAutoPermissionsTests(unittest.TestCase):
         source1=inspect.getsource(eng.claude_structured)
         source2=inspect.getsource(eng.chat_command)
         self.assertIn('claude_lead_permission_args()', source1)
-        self.assertIn('claude_lead_permission_args()', source2)
-        self.assertIn("'--permission-mode', 'default'",inspect.getsource(eng.claude_lead_permission_args))
+        self.assertIn('claude_lead_permission_args(interactive=True)', source2)
+        # Interactive work uses the provider's own auto mode; structured review does not.
+        with patch.object(eng,'claude_development_permission_mode',return_value='auto'):
+            self.assertEqual(eng.claude_lead_permission_args()[:2],['--permission-mode','default'])
+            self.assertEqual(eng.claude_lead_permission_args(interactive=True)[:2],['--permission-mode','auto'])
+        for args in (eng.claude_lead_permission_args(),eng.claude_lead_permission_args(interactive=True)):
+            self.assertNotIn('bypassPermissions',args)
+            self.assertNotIn('--dangerously-skip-permissions',args)
 
     def test_visible_browser_only_with_display_and_isolated_profiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); executable=root/'chrome';executable.write_text('fixture')
-            with patch.object(eng,'LOCAL',root), \
+            install_private_browser_mcp(root)
+            with patch.object(eng,'ROOT',root), patch.object(eng,'LOCAL',root/'local'), \
+                 patch.object(eng.serena_tools,'config',return_value=None), \
                  patch.object(eng.playwright_tools,'test_workspace',return_value=root), \
-                 patch.object(eng.playwright_tools,'package_installed',return_value=True), \
                  patch.object(eng.playwright_tools,'chromium_installed',return_value=True), \
                  patch.object(eng.shutil,'which',return_value='/usr/bin/node'), \
                  patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=str(executable)+'\n')), \
@@ -1547,14 +1600,17 @@ class LeadVisualBrowserAndAutoPermissionsTests(unittest.TestCase):
             self.assertIn('--isolated',cfg['gaston_browser_visible']['args'])
             self.assertNotIn('--headless',cfg['gaston_browser_visible']['args'])
             self.assertEqual(cfg['gaston_browser_visible']['env']['GSETTINGS_BACKEND'],'memory')
-            with patch.object(eng,'LOCAL',root), \
+            # Only Linux reports a missing desktop through its display variables.
+            with patch.object(eng,'ROOT',root), patch.object(eng,'LOCAL',root/'local'), \
+                 patch.object(eng.playwright_tools.sys,'platform','linux'), \
+                 patch.object(eng.serena_tools,'config',return_value=None), \
                  patch.object(eng.playwright_tools,'test_workspace',return_value=root), \
-                 patch.object(eng.playwright_tools,'package_installed',return_value=True), \
                  patch.object(eng.playwright_tools,'chromium_installed',return_value=True), \
                  patch.object(eng.shutil,'which',return_value='/usr/bin/node'), \
                  patch.object(eng.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=str(executable)+'\n')), \
                  patch.dict(os.environ,{'DISPLAY':'','WAYLAND_DISPLAY':''},clear=False):
                 cfg=json.loads(eng.lead_verification_mcp_config().read_text())['mcpServers']
+            self.assertIn('gaston_browser',cfg)
             self.assertNotIn('gaston_browser_visible',cfg)
 
     def test_visible_test_requires_display_and_does_not_create_fixture(self):
@@ -1748,37 +1804,55 @@ class EmulatorOwnershipTests(unittest.TestCase):
         self.assertNotIn('run_shell',vm.CALLS)
 
 
+def write_maven_project(root,name,script,pom='<project/>'):
+    """Create a Maven project whose pinned wrapper distribution is already cached.
+
+    Offline verification refuses an uncached wrapper before running it, so these
+    fixtures must satisfy that check to reach the behavior under test.
+    """
+    project=Path(root)/name;project.mkdir()
+    (project/'pom.xml').write_text(pom)
+    wrapper=project/'mvnw';wrapper.write_text('#!/bin/sh\n'+script);wrapper.chmod(0o755)
+    properties=project/'.mvn/wrapper/maven-wrapper.properties';properties.parent.mkdir(parents=True)
+    properties.write_text('distributionUrl=https://example.invalid/apache-maven-3.10.0-bin.zip')
+    cached=(Path(root)/'.agentic/local/backend-dependencies/maven-user/wrapper/dists'
+            /'apache-maven-3.10.0/dae9a06d/bin/mvn')
+    cached.parent.mkdir(parents=True);cached.write_text('cached fixture')
+    return project
+
+
+# These run the public entry point in its real isolated worker. Other systems
+# have no isolation backend and block, which test_network_isolation.py covers.
+isolated_worker=unittest.skipUnless(sys.platform=='linux','Linux native isolation worker')
+posix_wrapper=unittest.skipIf(os.name=='nt','POSIX Maven wrapper fixture')
+
+
 class BackendVerifierRegressionTests(unittest.TestCase):
+    @isolated_worker
     def test_real_writable_cache_and_selected_test(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);project=root/'service';project.mkdir()
-            (project/'pom.xml').write_text('<project/>')
-            wrapper=project/'mvnw'
-            wrapper.write_text('#!/bin/sh\n'
-                               'echo "HOME=$MAVEN_USER_HOME"\n'
-                               'echo "ARGS=$*"\n'
-                               'exit 0\n')
-            wrapper.chmod(0o755)
-            with patch.object(backend_runner.shutil,'which',return_value=None):
-                result=backend_runner.run(root,'service',test_filter='SlugHelperTest',offline=True)
+            root=Path(tmp)
+            write_maven_project(root,'service','echo "HOME=$MAVEN_USER_HOME"\necho "ARGS=$*"\nexit 0\n')
+            result=backend_runner.run(root,'service',test_filter='SlugHelperTest',offline=True)
             self.assertEqual(result['status'],'pass',result)
             self.assertIn('-Dtest=SlugHelperTest',result['evidence']['stdout_tail'])
             self.assertIn('-Dmaven.repo.local=',result['evidence']['stdout_tail'])
             self.assertTrue((root/'.agentic/local/backend-dependencies/maven-repository').is_dir())
             self.assertNotIn(str(Path.home()/'.m2'),result['evidence']['stdout_tail'])
 
+    # The JDK tests call the in-worker runner directly: a patched JDK inventory
+    # cannot cross into the isolated worker process.
+    @posix_wrapper
     def test_explicit_java_25_selects_installed_jdk_without_global_change(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as td:
-            root=Path(td);project=root/'service';project.mkdir()
-            (project/'pom.xml').write_text('<project><properties><java.version>25</java.version></properties></project>')
-            wrapper=project/'mvnw'
-            wrapper.write_text('#!/bin/sh\nprintf "JAVA_HOME=%s\\n" "$JAVA_HOME"\nexit 0\n')
-            wrapper.chmod(0o755)
+            root=Path(td)
+            write_maven_project(root,'service','printf "JAVA_HOME=%s\\n" "$JAVA_HOME"\nexit 0\n',
+                                pom='<project><properties><java.version>25</java.version></properties></project>')
             jdks=[{'home':'/jdk/21','version':21},{'home':'/jdk/25','version':25}]
             with patch.object(backend_runner,'installed_jdks',return_value=jdks):
-                result=backend_runner.run(root,'service',test_filter='SlugHelperTest')
+                result=backend_runner._run(root,'service',test_filter='SlugHelperTest')
             self.assertEqual(result['status'],'pass',result)
             self.assertEqual(result['required_java'],25)
             self.assertEqual(result['selected_jdk']['version'],25)
@@ -1787,53 +1861,46 @@ class BackendVerifierRegressionTests(unittest.TestCase):
     def test_missing_compatible_jdk_blocks_without_running_maven(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as td:
-            root=Path(td);project=root/'service';project.mkdir()
-            (project/'pom.xml').write_text('<project><properties><maven.compiler.release>25</maven.compiler.release></properties></project>')
-            wrapper=project/'mvnw';wrapper.write_text('#!/bin/sh\nexit 99\n');wrapper.chmod(0o755)
+            root=Path(td)
+            write_maven_project(root,'service','touch "$0.ran"\nexit 99\n',
+                                pom='<project><properties><maven.compiler.release>25</maven.compiler.release></properties></project>')
             with patch.object(backend_runner,'installed_jdks',return_value=[{'home':'/jdk/21','version':21}]):
-                result=backend_runner.run(root,'service')
+                result=backend_runner._run(root,'service')
+            self.assertFalse((root/'service/mvnw.ran').exists())
             self.assertEqual(result['status'],'blocked')
             self.assertEqual(result['required_java'],25)
             self.assertNotIn('exit_code',result)
 
+    @posix_wrapper
     def test_inherited_java_target_retry_with_existing_jdk(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as td:
-            root=Path(td);project=root/'service';project.mkdir()
-            (project/'pom.xml').write_text('<project/>')
-            wrapper=project/'mvnw'
-            wrapper.write_text('#!/bin/sh\nif [ "$JAVA_HOME" != "/jdk/25" ]; then echo "error: release version 25 not supported" >&2; exit 1; fi\necho "Tests run: 2, Failures: 0"\nexit 0\n')
-            wrapper.chmod(0o755)
+            root=Path(td)
+            write_maven_project(root,'service','if [ "$JAVA_HOME" != "/jdk/25" ]; then echo "error: release version 25 not supported" >&2; exit 1; fi\necho "Tests run: 2, Failures: 0"\nexit 0\n')
             jdks=[{'home':'/jdk/21','version':21},{'home':'/jdk/25','version':25}]
             with patch.object(backend_runner,'installed_jdks',return_value=jdks), \
                  patch.dict(os.environ,{'JAVA_HOME':'/jdk/21'}):
-                result=backend_runner.run(root,'service')
+                result=backend_runner._run(root,'service')
             self.assertEqual(result['status'],'pass',result)
             self.assertEqual(result['selected_jdk']['version'],25)
 
+    @isolated_worker
     def test_missing_snapshot_is_blocked_not_test_failure(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);project=root/'backend';project.mkdir()
-            (project/'pom.xml').write_text('<project/>')
-            wrapper=project/'mvnw'
-            wrapper.write_text('#!/bin/sh\n'
-                               'echo "Non-resolvable parent POM: Unknown host repo.spring.io" >&2\n'
-                               'exit 1\n')
-            wrapper.chmod(0o755)
+            root=Path(tmp)
+            write_maven_project(root,'backend','echo "Non-resolvable parent POM: Unknown host repo.spring.io" >&2\nexit 1\n')
             result=backend_runner.run(root,'backend',goal='verify')
             self.assertEqual(result['status'],'blocked',result)
             self.assertIn('Dependency resolution',result['reason'])
             self.assertEqual(result['exit_code'],1)
 
+    @isolated_worker
     def test_maven_real_test_failure_is_not_blocked(self):
         import backend_runner
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);project=root/'backend';project.mkdir()
-            (project/'pom.xml').write_text('<project/>')
-            wrapper=project/'mvnw'
-            wrapper.write_text('#!/bin/sh\necho "Tests run: 1, Failures: 1" >&2\nexit 1\n')
-            wrapper.chmod(0o755)
+            root=Path(tmp)
+            write_maven_project(root,'backend','echo "Tests run: 1, Failures: 1" >&2\nexit 1\n')
             result=backend_runner.run(root,'backend')
             self.assertEqual(result['status'],'fail',result)
 
@@ -1854,13 +1921,12 @@ class BackendVerifierRegressionTests(unittest.TestCase):
             result=vm.run_backend_tests()
         self.assertEqual(result['status'],'blocked')
 
+    @isolated_worker
     def test_restricted_lead_executes_named_backend_test(self):
         import verification_mcp as vm
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);project=root/'service';project.mkdir()
-            (project/'pom.xml').write_text('<project/>')
-            wrapper=project/'mvnw';wrapper.write_text('#!/bin/sh\necho "Tests run: 2, Failures: 0"\nexit 0\n')
-            wrapper.chmod(0o755)
+            root=Path(tmp)
+            write_maven_project(root,'service','echo "Tests run: 2, Failures: 0"\nexit 0\n')
             with patch.object(vm,'ROOT',root):
                 outcome=vm.handle({'method':'tools/call','params':{
                     'name':'run_backend_tests','arguments':{'project':'service','goal':'test',
@@ -2111,7 +2177,7 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
         self.assertNotIn("eng.save_state(rd,'repairing'",code)
         self.assertEqual(code.count('eng.provider_structured('),1)
         prompt=eng.build_prompt({'goal':'Add version endpoint'}, {'steps':[]})
-        self.assertIn('Run appropriate offline self-tests',prompt)
+        self.assertIn('Run appropriate self-tests',prompt)
         self.assertIn('The Engineering Lead owns',prompt)
         self.assertIn('Never stage, commit, stash',prompt)
 
@@ -2139,7 +2205,7 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
                 live_builder_worker.process('test-task')
             self.assertEqual(states,['implementing','awaiting_lead_review'])
             self.assertEqual(len(calls),1)
-            self.assertIn('Run appropriate offline self-tests',calls[0][1])
+            self.assertIn('Run appropriate self-tests',calls[0][1])
 
     def test_lead_can_request_correction_same_task(self):
         import verification_mcp as vm
@@ -2149,12 +2215,18 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
             (folder/'build.json').write_text('{"status":"done"}')
             (folder/'state.json').write_text('{"stage":"awaiting_lead_review"}')
             with patch.object(vm,'ROOT',root),patch.object(vm,'_authorized_delegate',return_value=True), \
-                 patch.object(eng,'save_state'),patch.object(eng,'write_json',side_effect=lambda p,d:p.write_text(json.dumps(d))), \
                  patch.object(vm.subprocess,'Popen',return_value=SimpleNamespace(pid=1234)) as launch:
                 result=vm.request_builder_revision('demo-task','Correct the wrong JSON status field')
+                self.assertEqual(result['status'],'queued',result)
+                overlapping=vm.request_builder_revision('demo-task','Correct the service name string now')
+                self.assertEqual(overlapping['status'],'blocked')
+                self.assertEqual(launch.call_count,1)
+                # Durable evidence that the first correction worker returned to the Lead.
+                (folder/'worker-finished.json').write_text(json.dumps({'finished_at':time.time()+1,'stage':'awaiting_lead_review'}))
+                (folder/'state.json').write_text('{"stage":"awaiting_lead_review"}')
                 again=vm.request_builder_revision('demo-task','Correct the service name string now')
-            self.assertEqual(result['status'],'queued')
             self.assertEqual(result['revision'],1)
+            self.assertEqual(again['status'],'queued',again)
             self.assertEqual(again['revision'],2)
             self.assertEqual(launch.call_count,2)
             self.assertNotIn('GASTON_LEAD_TOKEN',launch.call_args.kwargs['env'])
