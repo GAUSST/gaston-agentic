@@ -153,7 +153,12 @@ def stage_verified_release(folder: Path, tag: str, payload: dict, manifest: dict
             shutil.rmtree(staging)
 
 
-def activate(folder: Path, tag: str, *, expected_manifest_sha256: str):
+def activate(folder: Path, tag: str, *, expected_manifest_sha256: str, base_version: str | None = None):
+    """Point at an installed version and remember the one it replaces.
+
+    A first update has no pointer yet: base_version names the installer's own
+    engine so that rollback can return to it.
+    """
     if not VERSION.fullmatch(tag):
         raise CentralUpdateError("Invalid engine version")
     base = folder.resolve()
@@ -162,7 +167,7 @@ def activate(folder: Path, tag: str, *, expected_manifest_sha256: str):
     if not manifest.is_file() or _hash(manifest.read_bytes()) != expected_manifest_sha256:
         raise CentralUpdateError("Refusing engine activation: manifest verification failed")
     old = _read_pointer(base)
-    previous = old["tag"] if old else None
+    previous = old["tag"] if old else base_version
     _atomic_json(pointer_file(base), {
         "tag":tag, "previous":previous, "manifest_sha256":expected_manifest_sha256,
         "activated_at":time.time()
@@ -346,7 +351,7 @@ def command(args: list[str], *, root: Path | None = None, confirm=input, output=
 
     stage_verified_release(folder, tag, payload, manifest)
     manifest_hash = _hash(payload[".agentic/manifest.json"][0])
-    activate(folder, tag, expected_manifest_sha256=manifest_hash)
+    activate(folder, tag, expected_manifest_sha256=manifest_hash, base_version=current)
     output("Gaston engine installed globally: " + tag)
     _refresh_project_hooks(
         root, folder / "versions" / tag / "gaston_engine" / "native_hooks.py",
