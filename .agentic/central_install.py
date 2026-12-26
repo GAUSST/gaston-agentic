@@ -16,11 +16,12 @@ import sys
 import tempfile
 import venv
 
+import command_path
 from cli_bootstrap import MARKER, ensure_path_profile
 from central_update import home
 
 ROOT = Path(__file__).resolve().parent.parent
-OWNER = 'gaston-agentic-bootstrap-v1'
+OWNER = command_path.OWNER
 
 
 def source_snapshot(source: Path, destination: Path) -> str:
@@ -54,21 +55,11 @@ def register_path(environment: Path) -> None:
     """Register the stable entry point without replacing unrelated commands."""
     scripts = native_bin(environment)
     if os.name == 'nt':
-        import winreg
         existing = shutil.which('dev')
-        if existing and Path(existing).resolve() != (scripts / 'dev.exe').resolve():
+        ours = [environment.parent / 'bin/dev.exe', scripts / 'dev.exe']
+        if existing and Path(existing).resolve() not in [path.resolve() for path in ours]:
             raise RuntimeError('Another dev command is on PATH: ' + existing)
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, 'Environment', 0,
-                                winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
-            try:
-                old, kind = winreg.QueryValueEx(key, 'Path')
-            except FileNotFoundError:
-                old, kind = '', winreg.REG_EXPAND_SZ
-            if str(scripts).casefold() not in [x.casefold() for x in old.split(';')]:
-                winreg.SetValueEx(key, 'Path', 0, kind, str(scripts) + (';' + old if old else ''))
-        # Notify future shells that the user environment has changed.
-        import ctypes
-        ctypes.windll.user32.SendMessageTimeoutW(0xffff, 0x001A, 0, 'Environment', 2, 1000, None)
+        command_path.register(environment.parent)
         return
     folder = Path.home() / '.local/bin'
     folder.mkdir(parents=True, exist_ok=True)
