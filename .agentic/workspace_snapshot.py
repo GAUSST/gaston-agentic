@@ -65,6 +65,7 @@ def _read_bytes(path, *, retain=False):
 
 
 def scan(root, git_roots, unborn):
+    from workspace_git import OUTPUT_FOLDERS
     root=Path(root).resolve();git_roots=set(git_roots);unborn=set(unborn)
     files={};visited=0;size=0;started=time.monotonic()
     def budget():
@@ -97,12 +98,19 @@ def scan(root, git_roots, unborn):
         kept=[]
         for name in sorted(dirs):
             child=here/name
-            if child in git_roots or excluded(child.relative_to(root).as_posix()):continue
+            if child in git_roots:continue
+            if excluded(child.relative_to(root).as_posix()):
+                # Build output is skipped file by file: source may live beside it.
+                if name in OUTPUT_FOLDERS and not child.is_symlink():kept.append(name)
+                continue
             if child.is_symlink():record(child)
             elif child.resolve()!=child:raise ValueError('Unresolved linked directory: '+child.relative_to(root).as_posix())
             else:kept.append(name)
         dirs[:]=kept
-        for name in sorted(names):record(here/name)
+        in_output=bool(OUTPUT_FOLDERS.intersection(here.relative_to(root).parts))
+        for name in sorted(names):
+            if in_output and excluded((here/name).relative_to(root).as_posix()):continue
+            record(here/name)
     return files
 
 

@@ -64,7 +64,12 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     # With explicit obligations and no material paths, keep the original path
     # context so an explicit test request cannot silently disappear.
     material_paths=runtime_paths or paths
-    selected=verification_planner.select_checks(task,refreshed.get('checks',[]),material_paths,projects)
+    # Every affected project owns its own evidence, so ownership needs all stacks.
+    import native_stack
+    native_rows=native_stack.components(root)
+    owners={**projects,'native_backend':[r['path'] for r in native_rows if set(r['technologies']) & native_stack.BACKENDS],
+            'native_mobile':[r['path'] for r in native_rows if set(r['technologies']) & native_stack.MOBILE]}
+    selected=verification_planner.select_checks(task,refreshed.get('checks',[]),material_paths,owners)
     checks=[];missing=set();advisory=set();managed=[];full_backend=[];areas=set(selected['areas'])
     excluded=[]
     unaffected_clients=unaffected_clients or {}
@@ -77,8 +82,6 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     # Every affected Java project has its own backend gate. Changes to main
     # application behavior, migrations, build/runtime config and auth require
     # application HTTP checks, not a MockMvc or a generic smoke fixture.
-    import native_stack
-    native_rows=native_stack.components(root)
     native_roots={r['path'] for r in native_rows}
     all_component_roots=native_roots | {rel for group in projects.values() for rel in group}
     def owns_native(path, rel):
@@ -199,11 +202,17 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     names={c['name'] for c in checks}
     for gate in explicit_checks:
         if gate not in names and not (gate=='mobile_e2e' and any(n.startswith('mobile_e2e__native') for n in names)):missing.add(gate)
+    # Path words alone cannot demand a Maven or native backend run in a workspace
+    # that has neither. Report the untested area instead of an impossible gate.
+    no_backend_runner=(not java and not owners['native_backend'] and not explicit&{'backend','api','database','security'}
+                       and not any(p.lower().endswith(('.java','.kt','.groovy')) for p in material_paths))
     # Separate unconfigured specialist coverage from the enforceable gates.
     # DB/security requirements are exercised by actual task-specific JUnit and
     # live HTTP scenarios; do not claim a separate audit/benchmark ran.
     for gate in selected['missing']:
         if gate in ('postgres_integration','security_checks','performance_benchmark') and gate not in explicit_checks:
+            advisory.add(gate)
+        elif gate in ('api_integration','backend_verify') and no_backend_runner and gate not in explicit_checks:
             advisory.add(gate)
         elif gate=='api_integration' and (managed or native_api):continue
         elif gate=='backend_verify' and native_backend and not affected_java:continue

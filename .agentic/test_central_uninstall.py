@@ -140,6 +140,59 @@ class CentralUninstallTests(unittest.TestCase):
                 self.assertIn('session or worker is active',result.stderr)
                 self.assertTrue(self.memory.is_file())
 
+    def engine(self,code,*args):
+        """Run engine code the way a provider hook or worker does."""
+        env={**self.env,'GASTON_ENGINE_PROJECT':str(self.root),'GASTON_ENGINE_MODE':'central',
+             'PYTHONPATH':str(Path(__file__).resolve().parent)}
+        return subprocess.Popen([sys.executable,'-c',code,*args],cwd=self.root,env=env,text=True,
+                                stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+
+    def test_leftover_worker_lock_does_not_block_and_a_live_worker_does(self):
+        worker=self.engine('import sys\nfrom pathlib import Path\nfrom runtime_recovery import feedback_worker_guard\n'
+                           'with feedback_worker_guard(Path.cwd()) as ok:\n print(ok,flush=True);sys.stdin.read()')
+        self.assertEqual(worker.stdout.readline().strip(),'True')
+        refused=self.dev('\nUNINSTALL\n','uninstall')
+        worker.communicate('');self.assertEqual(refused.returncode,2)
+        self.assertIn('feedback worker is active',refused.stderr)
+        self.assertTrue((self.root/'.gaston/project.json').is_file())
+        self.assertTrue((self.root/'.gaston/local/native-hooks/feedback-worker.lock').is_file())
+        result=self.dev('\nUNINSTALL\n','uninstall')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertFalse((self.root/'.gaston/project.json').exists())
+
+    def test_uninstall_removes_only_gaston_hooks(self):
+        (self.root/'.gaston/config.json').write_text(json.dumps({'preferences':{'builder':'codex','reviewer':'claude'}}))
+        claude=self.root/'.claude/settings.local.json';codex=self.root/'.codex/hooks.json'
+        user={'type':'command','command':'echo mine'}
+        lookalike={'type':'command','command':'python3 /opt/tools/native_hooks.py claude'}
+        claude.parent.mkdir()
+        claude.write_text(json.dumps({'model':'opus','hooks':{'Stop':[{'hooks':[user,lookalike]}]}}))
+        installer=self.engine('from pathlib import Path\nimport native_hooks\n'
+                              'print(native_hooks.install_native_hooks(Path.cwd(),approve=True))')
+        self.assertEqual(installer.communicate()[0].strip(),'True')
+        # Installed packages use a gaston_engine folder; the source checkout does not.
+        source=str(Path(__file__).resolve().parent);installed=str(self.root.parent/'removed'/'gaston_engine')
+        for path in (claude,codex):
+            data=json.loads(path.read_text())
+            for groups in data['hooks'].values():
+                for group in groups:
+                    for hook in group['hooks']:
+                        for old,new in ((source,installed),(source.replace('\\','/'),installed.replace('\\','/'))):
+                            hook['command']=hook['command'].replace(old,new)
+                        hook['command']=hook['command'].replace(self.msys(source),self.msys(installed))
+            path.write_text(json.dumps(data))
+        cancelled=self.dev('\nNO\n','uninstall')
+        self.assertIn('EDIT .claude/settings.local.json',cancelled.stdout)
+        self.assertIn('gaston_engine',claude.read_text())
+        result=self.dev('\nUNINSTALL\n','uninstall')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(claude.read_text()),{'model':'opus','hooks':{'Stop':[{'hooks':[user,lookalike]}]}})
+        self.assertFalse(codex.exists())
+
+    @staticmethod
+    def msys(path):
+        return '/'+path[0].lower()+path[2:].replace('\\','/') if path[1:2]==':' else path
+
     def test_linked_internal_data_blocks_erase(self):
         outside=self.root/'outside'
         outside.mkdir()

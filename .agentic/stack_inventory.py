@@ -56,6 +56,17 @@ def is_native(deps):
     return bool(deps & {'react-native','expo'})
 
 
+def is_flutter(directory):
+    """A Flutter application or package, not any Dart project."""
+    pubspec=read_text(Path(directory)/'pubspec.yaml')[:32768]
+    return bool(re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$',pubspec) or re.search(r'(?m)^flutter\s*:',pubspec))
+
+
+def is_mobile_app(directory):
+    """Whether android/ below this folder is generated and owned by a mobile framework."""
+    return is_flutter(directory) or is_native(package(Path(directory)/'package.json')[0])
+
+
 def is_web(deps,scripts):
     # React alone is also a React Native dependency. Explicit web markers still
     # allow universal Expo or a full-stack JS project to be both.

@@ -167,6 +167,20 @@ proof that every authenticated provider combination, installed SDK or device
 works on every machine. Gaston reports missing or failing evidence rather than
 calling an unexecuted check successful.
 
+### Verification by operating system
+
+Task-linked backend, API and browser checks run in a private network and process
+space that only Linux provides today.
+
+| System | Conversations, planning, delegation | Task-linked backend, API and browser checks |
+|---|---|---|
+| Linux | Available | Available when private user namespaces are allowed. Ubuntu 24.04 restricts them by default. |
+| Windows with WSL 2 | Available inside WSL | As on Linux |
+| macOS, native Windows | Available | Reported as blocked, so a task that requires one of them cannot be finalized there |
+
+`dev init` tests this on your machine and shows the result as
+"Offline managed verification". It never changes system security settings.
+
 ## Setup and configuration
 
 ### Choose the workspace

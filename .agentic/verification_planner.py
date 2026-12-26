@@ -54,6 +54,29 @@ def _project_relevant_path(path: str, kind: str) -> bool:
     return False
 
 
+CLIENT_SOURCES = frozenset({'.ts','.js','.mjs','.cjs','.tsx','.jsx','.vue','.svelte','.astro','.html','.css','.scss','.sass','.less',
+                            '.dart','.graphql','.gql'})
+
+
+def _client_source(path: str, project_roots: dict) -> bool:
+    """Is this source in a web or Flutter project that has no managed backend?
+
+    Folders named routes, graphql, api or db are ordinary client structure.
+    Such a file is verified by its own project's tests, never by a Java API run.
+    """
+    if PurePosixPath(path).suffix.lower() not in CLIENT_SOURCES:
+        return False
+    owners: dict[str, set[str]] = {}
+    for kind, roots in project_roots.items():
+        for repo in roots or []:
+            if repo == '.' or path.startswith(repo.rstrip('/') + '/'):
+                owners.setdefault(repo, set()).add(kind)
+    if not owners:
+        return False
+    nearest = max(owners, key=lambda repo: 0 if repo == '.' else len(repo))
+    return not owners[nearest] & {'java', 'native_backend'}
+
+
 def infer_path_areas(paths: list[str]) -> tuple[set[str], set[str]]:
     """Infer affected areas from implementation paths, not documentation directory names."""
     areas, ripple = set(), set()
@@ -122,7 +145,13 @@ def select_checks(task: dict, steps: list[dict], changed_paths: list[str],
     bad = explicit - VALID_AREAS
     if bad:
         raise ValueError('Unknown verification areas: ' + ', '.join(sorted(bad)))
-    inferred, ripple = infer_path_areas(changed_paths)
+    inferred, ripple = set(), set()
+    for raw in changed_paths:
+        path_areas, path_ripple = infer_path_areas([raw])
+        if _client_source(raw.replace('\\', '/').strip('/'), project_roots or {}):
+            path_areas -= {'api', 'backend', 'database'}
+        inferred |= path_areas
+        ripple |= path_ripple
     # Project-aware detection handles ordinary .ts/.js changes and new nested
     # repositories without relying on filename guesses or a one-time init.
     for raw in changed_paths:

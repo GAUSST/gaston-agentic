@@ -40,6 +40,12 @@ def mutation_guard(root):
             finally:_GUARD_STATE.roots=held
 
 SAFE_ID=re.compile(r'[a-z0-9][a-z0-9-]{0,79}\Z')
+# Names such as credentials_screen.dart describe a feature. Files of these kinds
+# hold code; configuration, data and unknown kinds keep the stricter reading.
+SOURCE_EXT={'.java','.kt','.kts','.scala','.groovy','.clj','.py','.pyi','.rb','.erb','.php','.twig','.go','.rs','.swift',
+            '.m','.mm','.c','.h','.cc','.cpp','.hpp','.cs','.cshtml','.razor','.fs','.vb','.dart','.ex','.exs','.lua','.pl','.r',
+            '.ts','.tsx','.mts','.cts','.js','.jsx','.mjs','.cjs','.vue','.svelte','.astro','.css','.scss','.sass','.less',
+            '.html','.htm','.sql','.graphql','.gql','.proto','.feature','.md','.mdx','.rst','.adoc','.sh','.ps1'}
 PRIVATE={'.gaston-dev-db','.agentic','.gaston','.claude','.agents','.codex','.git','.ssh','.env','node_modules','target','build','dist','.venv','venv'}
 ROOT_PROTECTED={'dev','AGENTS.md','CLAUDE.md','.gitignore','README.md'}
 KEY_EXT={'.pem','.key','.p12','.pfx','.jks','.keystore'}
@@ -187,6 +193,14 @@ def relative_path(root, name):
         raise ValueError('Private or unsafe path: '+name)
     return rel.as_posix()
 
+def _source_in_output_folder(root, relative, scope):
+    """Agree with the review evidence: what it can show may be edited."""
+    from workspace_git import is_excluded_path, tree_entries
+    if not is_excluded_path(relative):return True
+    folder=root/relative
+    return scope and folder.is_dir() and not folder.is_symlink() and any(True for _ in tree_entries(folder,root))
+
+
 def path_for(root, name, *, scope=False):
     root=Path(root).resolve()
     relative=relative_path(root,name)
@@ -195,14 +209,15 @@ def path_for(root, name, *, scope=False):
     from workspace_git import private_environment_path
     if private_environment_path(relative):
         raise ValueError('Private environment file: '+name+'; for authorized ignored local configuration use the existing Lead edit tool with purpose=local_configuration; never inspect or echo credential values')
-    if any(folded(x) in {folded(item) for item in PRIVATE} for x in rel.parts):
+    reserved={folded(item) for item in PRIVATE}.intersection(map(folded,rel.parts))
+    if reserved-{'build','dist','target'} or (reserved and not _source_in_output_folder(root,relative,scope)):
         raise ValueError('Private or unsafe path: '+name)
     # Central application roots do not contain the overlay toolkit files.
     # README, instructions and a project-owned dev script belong to the app.
     protected=set() if central_mode() and not (root/'.agentic/manifest.json').exists() else ROOT_PROTECTED
     if (len(rel.parts)==1 and folded(rel.name) in {folded(x) for x in protected}) or rel.suffix.lower() in KEY_EXT:
         raise ValueError('Protected toolkit or key path: '+name)
-    if re.search(r'(^|[-_.])(secret[s]?|credentials?|private[-_]?key)([-_.]|$)',rel.name,re.I) and rel.suffix.lower() not in {'.java','.kt','.py','.ts','.js','.go','.rs','.md','.sh'}:
+    if re.search(r'(^|[-_.])(secret[s]?|credentials?|private[-_]?key)([-_.]|$)',rel.name,re.I) and rel.suffix.lower() not in SOURCE_EXT:
         raise ValueError('Potential secret path: '+name)
     target=root.joinpath(*rel.parts)
     if target.resolve()!=target or any((root/Path(*p.parts)).is_symlink() for p in (PurePosixPath(*rel.parts[:i]) for i in range(1,len(rel.parts)+1))):

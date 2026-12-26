@@ -370,7 +370,7 @@ def connected_emulators():
 def playwright_folder():
     import playwright_tools
     folder=playwright_tools.test_workspace(ROOT)
-    return folder if (folder/'node_modules/@playwright/test/package.json').is_file() else None
+    return folder if playwright_tools.package_manifest(ROOT) else None
 
 
 def status():
@@ -413,7 +413,10 @@ def run_web_smoke(visible=False):
         temp=Path(temp)
         page=temp/'counter.html'
         page.write_text('<!doctype html><html><body><button id="count" onclick="this.textContent=String(Number(this.textContent)+1)">0</button></body></html>',encoding='utf-8')
-        module=str((folder/'node_modules/@playwright/test').resolve())
+        # playwright_folder() proved it is installed here or at a parent workspace root.
+        package=next(p/'node_modules/@playwright/test' for p in (folder,*folder.parents)
+                     if (p/'node_modules/@playwright/test').is_dir()).resolve()
+        module=str(package)
         spec=temp/'counter.spec.cjs'
         spec.write_text("const { test, expect } = require("+json.dumps(module)+");\n"
                         "test('counter increments twice',async ({page})=>{await page.goto("+json.dumps(page.as_uri())+");"
@@ -424,7 +427,7 @@ def run_web_smoke(visible=False):
                           "module.exports=defineConfig({testDir:__dirname,reporter:'line',"
                           "use:{browserName:'chromium',headless:"+ ("false" if visible else "true") + "},workers:1,retries:0});\n",encoding='utf-8')
         env=os.environ.copy();env['GSETTINGS_BACKEND']='memory';env['CI']='1'
-        result=execute(['node',str((folder/'node_modules/@playwright/test/cli.js').resolve()),
+        result=execute(['node',str(package/'cli.js'),
                         'test','--config',str(config)],cwd=temp,env=env,timeout=120)
         return response('pass' if result['exit_code']==0 else 'blocked',
                         note='Temporary HTML/spec cleaned up; application files untouched',evidence=result)
@@ -1519,6 +1522,13 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
 
 def _executed_backend(result):
     if result.get('status')!='pass':return result
+    tests=result.get('tests')
+    if isinstance(tests,dict) and tests.get('reports'):
+        # Build files can ignore test failures and still exit successfully.
+        if tests['failed']:
+            return {**result,'status':'fail','reason':f"{tests['failed']} JUnit tests failed although the build succeeded"}
+        if tests['total']>tests['skipped']:return result
+        return {**result,'status':'blocked','reason':'No executed non-skipped JUnit tests observed'}
     out=result.get('evidence',{})
     text=out.get('stdout_tail','')+'\n'+out.get('stderr_tail','')
     counts=re.findall(r'Tests run:\s*(\d+)(?:, Failures:\s*\d+, Errors:\s*\d+, Skipped:\s*(\d+))?',text)

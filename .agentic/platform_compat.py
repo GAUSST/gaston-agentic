@@ -235,6 +235,28 @@ def stop_owned(proc: subprocess.Popen, *, isolated_group=False, grace_seconds=3)
 
 
 
+def communicate_owned(proc: subprocess.Popen, timeout, *, linger_seconds=2):
+    """communicate() that ends with the command, not with what it left running.
+
+    A background server started by the command inherits its output pipes and
+    keeps them open. Give late output a moment, then stop the owned group.
+    """
+    deadline = time.monotonic() + timeout
+    exited = None
+    while True:
+        try:
+            return proc.communicate(timeout=max(.01, min(.25, deadline-time.monotonic())))
+        except subprocess.TimeoutExpired:
+            now = time.monotonic()
+            if proc.poll() is None:
+                if now >= deadline: raise
+                continue
+            exited = exited or now
+            if now-exited >= linger_seconds or now >= deadline:
+                stop_owned(proc, isolated_group=True)
+                return proc.communicate(timeout=5)
+
+
 def windows_session_id():
     """A Local job name is only meaningful in the same Windows session."""
     if not WINDOWS:

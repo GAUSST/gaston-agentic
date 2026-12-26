@@ -79,6 +79,18 @@ def package_manager(folder):
     return 'npm'
 
 
+def javascript_dependencies_present(folder):
+    """Dependencies may be installed at the root of an npm, pnpm or Yarn workspace."""
+    folder=Path(folder).resolve()
+    if (folder/'node_modules').is_dir(): return True
+    for parent in folder.parents:
+        try: data=json.loads(stack_inventory.read_text(parent/'package.json'))
+        except (OSError,ValueError): data={}
+        if (parent/'pnpm-workspace.yaml').is_file() or (isinstance(data,dict) and data.get('workspaces')):
+            return (parent/'node_modules').is_dir()
+    return False
+
+
 def prerequisites(folder, labels):
     folder=Path(folder)
     labels=set(labels)
@@ -88,7 +100,7 @@ def prerequisites(folder, labels):
         checks['Node.js']=bool(shutil.which('node'))
         checks['Package manager ('+str(pm)+')']=bool(pm and shutil.which(pm))
         # Do not treat node_modules existence as proof of usable tests.
-        checks['Project JavaScript dependencies present']=(folder/'node_modules').is_dir()
+        checks['Project JavaScript dependencies present']=javascript_dependencies_present(folder)
     if labels & {'Python','Django','FastAPI','Flask'}:
         checks['Python interpreter']=bool(python_executable(folder))
         if any((folder/name).is_file() for name in ('requirements.txt','requirements-dev.txt')):
@@ -105,7 +117,7 @@ def dependency_plan(folder, labels):
     """Only known lockfile-native commands. Never silently select new dependencies."""
     folder=Path(folder); labels=set(labels)
     commands=[]
-    if labels & (MOBILE|{'Node.js backend'}) and not (folder/'node_modules').is_dir():
+    if labels & (MOBILE|{'Node.js backend'}) and not javascript_dependencies_present(folder):
         pm=package_manager(folder)
         if pm and shutil.which(pm):
             if pm=='npm' and (folder/'package-lock.json').is_file(): commands.append(['npm','ci'])

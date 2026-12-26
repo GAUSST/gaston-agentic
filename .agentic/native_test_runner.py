@@ -82,6 +82,10 @@ def _native_maven_command(root, folder, argv, env):
 
     command = list(argv)
     executable = Path(command[0]).name.lower()
+    options_at = 1
+    if executable == 'gradlew':
+        command[0:1] = backend_runner.wrapper_command(folder/'gradlew') or command[:1]
+        return command
     if executable not in ('mvn', 'mvn.cmd', 'mvn.bat', 'mvnw', 'mvnw.cmd') or not (folder/'pom.xml').is_file():
         return command
     cache = project_state(root)/'local/backend-dependencies'
@@ -90,22 +94,24 @@ def _native_maven_command(root, folder, argv, env):
     repository = cache/'maven-repository'
     repository.mkdir(parents=True, exist_ok=True)
     wrapper = folder/('mvnw.cmd' if os.name == 'nt' else 'mvnw')
-    wrapper_ready = wrapper.is_file() and (os.name == 'nt' or os.access(wrapper, os.X_OK))
+    launcher = backend_runner.wrapper_command(wrapper)
+    wrapper_ready = launcher is not None
     bare_maven = command[0].lower() in ('mvn', 'mvn.cmd', 'mvn.bat')
     requested_wrapper = executable in ('mvnw', 'mvnw.cmd')
     if requested_wrapper or (bare_maven and wrapper_ready):
         if not wrapper_ready or not backend_runner._wrapper_distribution_cached(
                 folder/'.mvn/wrapper/maven-wrapper.properties', Path(env['MAVEN_USER_HOME']), 'maven'):
             raise ValueError('Pinned Maven wrapper is unavailable or not cached; prepare dependencies separately with approval')
-        command[0] = str(wrapper)
+        command[0:1] = launcher
+        options_at = len(launcher)
     elif bare_maven:
         binary = shutil.which(command[0])
         if binary:
             command[0] = binary
     if not any(a in ('-o', '--offline') for a in command[1:]):
-        command.insert(1, '-o')
+        command.insert(options_at, '-o')
     if not any(a == 'maven.repo.local' or a.startswith(('maven.repo.local=', '-Dmaven.repo.local', '--define=maven.repo.local')) for a in command[1:]):
-        command.insert(1, '-Dmaven.repo.local='+str(repository))
+        command.insert(options_at, '-Dmaven.repo.local='+str(repository))
     return command
 
 

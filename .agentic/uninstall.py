@@ -66,7 +66,7 @@ def _owned_hook(command: object, root: Path, provider: str) -> bool:
     return len(args) >= 3 and args[-2:] == [script, provider]
 
 
-def _remove_hooks(root: Path, *, apply: bool) -> list[str]:
+def _remove_hooks(root: Path, *, apply: bool, owned=_owned_hook) -> list[str]:
     changes = []
     for provider, relative in (('codex', '.codex/hooks.json'),
                                ('claude', '.claude/settings.local.json')):
@@ -93,7 +93,7 @@ def _remove_hooks(root: Path, *, apply: bool) -> list[str]:
                     continue
                 original=group['hooks']
                 kept=[x for x in original if not (isinstance(x,dict) and
-                        _owned_hook(x.get('command'),root,provider))]
+                        owned(x.get('command'),root,provider))]
                 if len(kept)!=len(original): found=True
                 if kept: retained.append({**group, 'hooks':kept})
             if retained: hooks[event] = retained

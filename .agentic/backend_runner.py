@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import secrets
+import stat
 import xml.etree.ElementTree as ET
 
 ALLOWED_MAVEN_GOALS = ('test','verify','test-compile')
@@ -26,7 +27,12 @@ def _within(root: Path, candidate: Path) -> bool:
 
 
 def discover(root: Path) -> list[dict]:
-    """Discover only build roots, skipping local/generated dependency trees."""
+    """Discover only build roots, skipping local/generated dependency trees.
+
+    The android folder of a Flutter or React Native app is mobile tooling, not a
+    backend: setup already treats it that way.
+    """
+    import stack_inventory
     root = Path(root).resolve()
     result = []
     ignore = {'.git','.agentic','.gaston','.m2','node_modules','target','build','.gradle','.dart_tool', '.venv'}
@@ -34,12 +40,81 @@ def discover(root: Path) -> list[dict]:
         here = Path(current)
         depth = len(here.relative_to(root).parts)
         dirs[:] = sorted(x for x in dirs if x not in ignore and not (here/x).is_symlink()) if depth < 7 else []
+        if 'android' in dirs and stack_inventory.is_mobile_app(here):dirs.remove('android')
         if 'pom.xml' in files:
             result.append({'path':here.relative_to(root).as_posix(),'system':'maven'})
         elif ('build.gradle' in files or 'build.gradle.kts' in files):
             result.append({'path':here.relative_to(root).as_posix(),'system':'gradle'})
     return result
 
+
+
+def wrapper_command(wrapper: Path) -> list[str] | None:
+    """Run the project's pinned build wrapper even if a checkout dropped its mode bit.
+
+    ZIP downloads, Windows clones and copied folders lose it. The wrapper is a
+    portable shell script; the project file itself is never changed.
+    """
+    if not wrapper.is_file():return None
+    if os.name=='nt' or os.access(wrapper,os.X_OK):return [str(wrapper)]
+    shell=shutil.which('sh')
+    return [shell,str(wrapper)] if shell else None
+
+
+def _report_files(directory: Path) -> dict:
+    """Identify JUnit XML files written by Maven and Gradle, including submodules."""
+    skip = {'.git','.agentic','.gaston','.gradle','.m2','.venv','node_modules','src'}
+    found = {}
+    for current, dirs, files in os.walk(directory, followlinks=False):
+        parts = set(Path(current).relative_to(directory).parts)
+        dirs[:] = [name for name in dirs if name not in skip]
+        if not parts & {'test-results','surefire-reports','failsafe-reports'}:continue
+        for name in files:
+            if not (name.startswith('TEST-') and name.endswith('.xml')):continue
+            path = Path(current)/name
+            try:info = path.lstat()
+            except OSError:continue
+            if stat.S_ISREG(info.st_mode):
+                found[path] = (info.st_ino, info.st_mtime_ns, info.st_size)
+    return found
+
+
+def executed_tests(directory: Path, before: dict) -> dict | None:
+    """Count tests from reports written by this run; an older report is not evidence."""
+    from native_test_runner import _counts
+    total = failed = skipped = reports = 0
+    for path, identity in _report_files(directory).items():
+        if before.get(path) == identity:continue
+        try:
+            if identity[2] > 16_000_000:raise ValueError('JUnit report too large')
+            cases, bad, ignored = _counts(path.read_bytes())
+        except (OSError, ValueError):
+            return None  # Unreadable evidence is unknown, never a partial count.
+        reports += 1; total += cases; failed += bad; skipped += ignored
+    return {'reports':reports,'total':total,'failed':failed,'skipped':skipped}
+
+
+def _build_tool_output(text: str, tests: dict | None) -> str | None:
+    """Return the part of a failed run that can explain a missing dependency or cache.
+
+    A failing test may print any message, including "Access is denied". It must
+    not be mistaken for the build tool's own failure. None means tests failed.
+    """
+    maven = re.findall(r'Tests run:\s*\d+,\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)', text)
+    if (tests and tests['failed']) or any(int(a) or int(b) for a, b in maven):return None
+    if not maven and not (tests and tests['reports']):return text
+    # Other modules passed first. Keep only Maven's error lines and Gradle's
+    # failure summary, not what the passing tests printed.
+    lines = [line for line in text.splitlines() if re.match(r'\s*\[(?:ERROR|FATAL)\]', line)]
+    return '\n'.join(lines)+'\n'+'\n'.join(re.findall(r'^\* What went wrong:(.*?)(?=^\* |\Z)', text, re.M | re.S))
+
+
+# Gradle skips an unchanged test task and still exits 0. Acceptance needs an
+# actual run, without recompiling everything as --rerun-tasks would.
+GRADLE_RUN_TESTS = """allprojects {
+    tasks.withType(Test) { outputs.upToDateWhen { false }; outputs.cacheIf { false } }
+}
+"""
 
 
 def required_java_release(project: Path) -> int | None:
@@ -286,11 +361,12 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
     build = targets[rel]
     if build == 'maven':
         wrapper=directory/('mvnw.cmd' if os.name=='nt' else 'mvnw')
-        # Use the project's pinned Maven distribution whenever its POSIX
-        # wrapper is executable. A system Maven can have different artifact
-        # origin metadata and fail offline against the same local repository.
-        wrapper_ready=wrapper.is_file() and (os.name=='nt' or os.access(wrapper,os.X_OK))
+        # Use the project's pinned Maven distribution whenever it has one. A
+        # system Maven can have different artifact origin metadata and fail
+        # offline against the same local repository.
+        launcher=wrapper_command(wrapper);wrapper_ready=launcher is not None
         binary=str(wrapper) if wrapper_ready else shutil.which('mvn')
+        launcher=launcher or [binary]
         if not binary:return {'status':'blocked','reason_code':'RUNNER_UNAVAILABLE','reason':'Executable Maven wrapper or system Maven not found'}
         if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'.mvn/wrapper/maven-wrapper.properties',Path(env['MAVEN_USER_HOME']),'maven'):
             return {'status':'blocked','reason_code':'DEPENDENCY_RESOLUTION_UNAVAILABLE',
@@ -305,15 +381,16 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             return {'status':'blocked','reason_code':'CACHE_UNAVAILABLE',
                     'reason':f'Project-local Maven repository is not writable: {exc}',
                     'project':rel,'build_system':build,'goal':goal}
-        args=[binary,'-B','-ntp',f'-Dmaven.repo.local={repo}']
+        args=[*launcher,'-B','-ntp',f'-Dmaven.repo.local={repo}']
         if offline or not allow_network:args+=['-o']
         if test_filter:args += [f'-Dtest={test_filter}']
         args += [goal]
     else:
         wrapper=directory/('gradlew.bat' if os.name=='nt' else 'gradlew')
-        binary = str(wrapper) if wrapper.is_file() else shutil.which('gradle')
+        launcher=wrapper_command(wrapper);wrapper_ready=launcher is not None
+        binary = str(wrapper) if wrapper_ready else shutil.which('gradle')
+        launcher=launcher or [binary]
         if not binary:return {'status':'blocked','reason':'Gradle binary or wrapper not found'}
-        wrapper_ready=wrapper.is_file()
         if (offline or not allow_network) and wrapper_ready and not _wrapper_distribution_cached(directory/'gradle/wrapper/gradle-wrapper.properties',Path(env['GRADLE_USER_HOME']),'gradle'):
             return {'status':'blocked','reason_code':'DEPENDENCY_RESOLUTION_UNAVAILABLE',
                     'reason':'Pinned Gradle Wrapper distribution cannot be verified as cached; online fallback requires explicit approval',
@@ -321,11 +398,21 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
                     'cache_path':str(cache.relative_to(root)), 'network_allowed':False,
                     'network_policy':'offline','network_usage':'not_used_by_build_tool','network_attempted':False,
                     'network_scope':'Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated'}
-        args=[binary,'--no-daemon','--console=plain']
+        args=[*launcher,'--no-daemon','--console=plain']
+        if goal!='test-compile':
+            init_script=cache/'run-tests.init.gradle'
+            try:
+                if not init_script.is_file() or init_script.read_text(encoding='utf-8')!=GRADLE_RUN_TESTS:
+                    init_script.write_text(GRADLE_RUN_TESTS,encoding='utf-8')
+            except OSError as exc:
+                return {'status':'blocked','reason_code':'CACHE_UNAVAILABLE',
+                        'reason':f'Project-local dependency cache is not writable: {exc}'}
+            args+=['--init-script',str(init_script)]
         if offline or not allow_network:args+=['--offline']
         args += ['testClasses' if goal=='test-compile' else 'test' if goal=='test' else 'check']
         if test_filter:args += ['--tests',test_filter]
     timeout = max(1,min(int(timeout),1200))
+    reports_before=_report_files(directory)
     started=time.monotonic()
     from platform_compat import prepare_subprocess
     try:
@@ -360,6 +447,7 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             return {'status':'blocked','reason':f'Java {actual_required}+ JDK required but not installed; tests did not execute',
                     'required_java':actual_required,'installed_jdks':available,
                     'exit_code':code,'evidence':{'stdout_tail':stdout[-6000:],'stderr_tail':stderr[-4000:]}}
+    tests=None if goal=='test-compile' else executed_tests(directory,reports_before)
     # Keep the complete test evidence outside the model conversation. These
     # local, ignored logs are mode 0600; no application source is modified.
     logs=None
@@ -374,7 +462,7 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
         logs=str(log_file.relative_to(root))
     except OSError:
         logs=None  # Never turn a successful test into a false failure.
-    combined=(stdout+'\n'+stderr).lower()
+    combined=(_build_tool_output(stdout+'\n'+stderr,tests) or '').lower()
     cache_failure=any(x in combined for x in (
         'read-only file system','could not create local repository',
         'failed to create local repository','permission denied while writing',
@@ -408,5 +496,6 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             'network_attempted':dependency_network_attempted(network_usage),
             'network_scope':'Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated',
             'required_java':required,'selected_jdk':selected,'installed_jdks':available,
+            'tests':tests,
             'evidence':{'stdout_tail':stdout[-6000:],'stderr_tail':stderr[-4000:]},
             **({'reason':offline_postgres.DOCKER_REMEDY if reason_code=='LOCAL_DOCKER_UNAVAILABLE_OFFLINE' else 'Dependency cache is not writable; build did not execute' if reason_code=='CACHE_UNAVAILABLE' else 'Dependency resolution unavailable; build did not complete' } if status=='blocked' else {})}
