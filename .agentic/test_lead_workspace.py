@@ -79,6 +79,53 @@ class GitCapabilities(unittest.TestCase):
         self.assertTrue((self.backend/'ignore.txt').exists())
         self.assertIn('ignore.txt',git(self.backend,'ls-files','--others','--exclude-standard'))
 
+    def seed(self,name='A.java',text='class A {}\n'*20):
+        (self.backend/name).write_text(text)
+        git(self.backend,'add',name);git(self.backend,'commit','-qm','seed')
+
+    def test_moved_file_is_committed_with_both_paths(self):
+        for staged in (False,True):
+            with self.subTest(staged=staged):
+                old,new=('A.java','B.java') if not staged else ('C.java','D.java')
+                self.seed(old)
+                if staged:git(self.backend,'mv',old,new)
+                else:(self.backend/old).rename(self.backend/new)
+                result=self.commit([old,new])
+                self.assertEqual(result['status'],'pass',result)
+                self.assertEqual(result['committed_files'],[old,new])
+                self.assertEqual(git(self.backend,'status','--porcelain'),'')
+
+    def test_staged_move_names_the_missing_previous_path(self):
+        self.seed();git(self.backend,'mv','A.java','B.java')
+        before=git(self.backend,'status','--porcelain')
+        result=self.commit(['B.java'])
+        self.assertEqual(result['status'],'blocked')
+        self.assertEqual(result['renamed_from'],['A.java'])
+        self.assertEqual(git(self.backend,'status','--porcelain'),before)
+
+    def test_markdown_line_breaks_do_not_refuse_a_commit(self):
+        (self.backend/'README.md').write_text('Title\n=======\nfirst  \nsecond\n')
+        result=self.commit(['README.md'])
+        self.assertEqual(result['status'],'pass',result)
+        self.assertTrue(result['whitespace_remarks'])
+
+    def test_refused_commit_leaves_the_staging_area_untouched(self):
+        self.seed()
+        (self.backend/'A.java').write_text('<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n')
+        (self.backend/'new.txt').write_text('new')
+        before=git(self.backend,'status','--porcelain')
+        result=self.commit(['A.java','new.txt'])
+        self.assertEqual(result['status'],'blocked')
+        self.assertIn('conflict',result['reason'])
+        self.assertEqual(git(self.backend,'status','--porcelain'),before)
+
+    def test_failed_git_commit_leaves_the_staging_area_untouched(self):
+        self.seed()
+        git(self.backend,'config','commit.gpgsign','true');git(self.backend,'config','gpg.program','false')
+        (self.backend/'new.txt').write_text('new')
+        self.assertEqual(self.commit(['new.txt'])['status'],'blocked')
+        self.assertEqual(git(self.backend,'status','--porcelain'),'?? new.txt')
+
     def test_path_escape_and_directory_commit_denied(self):
         (self.backend/'a').mkdir();(self.backend/'a'/'safe').write_text('a')
         self.assertEqual(self.commit(['../outside'])['status'],'blocked')
