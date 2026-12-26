@@ -270,6 +270,49 @@ than the latest published release. If signing configuration is missing, the
 publisher fails rather than creating an unsigned release. Never replace or
 force-move an existing release tag.
 
+## Release keys
+
+GitHub marks a tag as verified when it is signed by any key registered to any
+account. For the official repository, `dev update` therefore also checks the
+signature itself against `TRUSTED_RELEASE_KEYS` in `.agentic/updater.py`, and
+reads the release name and commit from the signed text. A release signed by any
+other key is refused before its archive is downloaded. Rollback uses versions
+that are already installed and does not depend on the current key. A different
+repository configured with `dev update --set-repo` keeps GitHub's verification
+only, because it signs with its own key.
+
+Engines released before this check accept any key GitHub verifies, so they can
+update to a release that has it. The check protects the updates after that one.
+
+The current key expires on 2028-11-22. GitHub does not verify tags signed after
+that date, so extend its expiry on GitHub or change the key well before then.
+
+To change the key, use two releases:
+
+1. Create an Ed25519 signing key and register its public half with GitHub. Other
+   key types are refused. Keep the current signing secret configured.
+2. Add the new key's fingerprint, creation time and raw public key to
+   `TRUSTED_RELEASE_KEYS`, next to the current one. Publish that release; the
+   current key signs it.
+3. Replace the signing secret, passphrase and fingerprint described in
+   `docs/RELEASE_AUTOMATION.md`. The next release is signed by the new key.
+4. Remove the old key from `TRUSTED_RELEASE_KEYS` in a later release. Keep its
+   public half registered with GitHub so that older tags stay verified.
+
+Both publishing workflows check a new tag against the keys that the latest
+published release trusts, so a release signed too early by a new key fails before
+users see it. Leave time between steps 2 and 3: an installation that skipped the
+release from step 2 does not know the new key and refuses later updates.
+
+An installation that is left behind, or every installation if the old key is lost
+or stolen, has to trust the new key explicitly. Get a current checkout of the
+official repository and run its installer again. It leaves the installed version
+and projects in place and runs the ordinary signed update with the keys from that
+checkout. If a key is stolen, also remove it from GitHub and from the repository
+secrets immediately. The publishing workflows refuse a new key while the latest
+release does not list it, so replacing a lost key also needs a reviewed change to
+that check.
+
 ## Integrity
 
 The updater uses GitHub's exact-commit source snapshot, never the moving main
