@@ -23,7 +23,7 @@ import time
 import uuid
 import secrets
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from session_store import Store
+from session_store import Store, PROGRAMS, describe_conflicts
 import playwright_tools
 import verification_planner
 import codex_launch
@@ -1918,6 +1918,7 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
         import project_move
         project_move.reconcile(ROOT, interactive=not non_interactive,
                                lang=language or current.get('preferences', {}).get('setup_language') or 'en')
+        settle_open_chats()
         SESSIONS.assert_idle_for_setup()
         return run_setup(ROOT,current, interactive=not non_interactive,
                          maestro_setup=maestro_setup, playwright_setup=playwright_tools.configure, write_json=write_json,
@@ -2083,11 +2084,37 @@ def context_command(operation: str, message: str | None = None):
 
 
 def show_native_process_diagnostics():
-    for conflict in SESSIONS.unmanaged_native(include_services=True):
-        if conflict.get('kind') in ('codex-app-server','codex-daemon-updater'):
-            print(f"  SERVICE: {conflict['kind']} PID {conflict['pid']} (background infrastructure; remote thread activity not verified).")
+    for service in SESSIONS.unmanaged_native(include_services=True):
+        if service.get('kind'):
+            print(f"  SERVICE: {service['kind']} PID {service['pid']} (background infrastructure; remote thread activity not verified).")
+    try:
+        chats = SESSIONS.open_chats()
+    except RuntimeError as exc:
+        print('  WARNING: saved conversations are unreadable: '+str(exc))
+        return
+    for chat in chats:
+        if chat['relation'] == 'other':
+            print(f"  {PROGRAMS[chat['provider']]} PID {chat['pid']}: separate conversation in this folder; it does not stop Gaston from opening.")
         else:
-            print(f"  WARNING: unmanaged {conflict['provider']} PID {conflict['pid']} in this workspace. Close or investigate; never kill automatically.")
+            print('  WARNING: '+describe_conflicts([chat]))
+
+
+def settle_open_chats():
+    """Open next to unrelated sessions; ask only about one that cannot be identified."""
+    chats = SESSIONS.open_chats()
+    separate = [f"{PROGRAMS[row['provider']]} session (PID {row['pid']})" for row in chats if row['relation'] == 'other']
+    if len(separate) == 1:
+        print(f'Another {separate[0]} is open in this folder. Gaston keeps its own conversation, but both can edit the same files.',flush=True)
+    elif separate:
+        print('Other sessions are open in this folder: '+', '.join(separate)+'. Gaston keeps its own conversation, but all of them can edit the same files.',flush=True)
+    for row in SESSIONS.conflicting_chats():
+        if row['relation'] == 'same' or not sys.stdin.isatty():
+            fail(describe_conflicts([row]))
+        from setup_wizard import yesno
+        if not yesno(f"{PROGRAMS[row['provider']]} (PID {row['pid']}) is open in this folder and does not say which conversation it runs. "
+                     'Is it a separate session of yours, not a Gaston one?'):
+            fail('Gaston did not open, and did not stop anything. Close that session, then run dev again.')
+        SESSIONS.accept_chat(row)
 
 
 def show_incomplete_session_diagnostics(reason):
@@ -2379,6 +2406,8 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
         role='builder' if prefs.get('builder')==agent else 'reviewer'
     if role not in ('builder','reviewer') or prefs.get(role)!=agent:
         fail(f'{agent}/{role} is not an enrolled role in this project')
+    if role=='reviewer':
+        settle_open_chats()
     try:
         with slow_step('looking for the applications in this project'):
             saved=cfg

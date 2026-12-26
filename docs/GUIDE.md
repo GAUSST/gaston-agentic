@@ -74,7 +74,9 @@ remain the developer's responsibility. Gaston does not opt into extra charges.
 The wizard reuses registered role sessions; it does not require you to copy
 session IDs from another application. Only registered sessions take part in
 Gaston automation. Native hook trust is approved through the provider UI.
-Avoid simultaneously opening the same managed session outside Gaston.
+Ordinary Claude Code and Codex sessions can stay open in the same folder, but
+they can edit the same files as Gaston. Do not open Gaston's own conversation
+outside Gaston: `dev` refuses to open while another process runs it.
 
 ## Work with a project
 

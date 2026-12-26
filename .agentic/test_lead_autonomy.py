@@ -199,7 +199,7 @@ class LauncherContractTests(unittest.TestCase):
                             entry={'id':sid}
                         cfg={'preferences':{'builder':'codex','reviewer':'codex','codex_lead_approval':mode}}
                         mocks=(patch.object(eng,'ROOT',root),patch.object(eng,'LOCAL',root/'.gaston/local'),
-                               patch.object(eng,'SESSIONS',session),patch.object(eng,'load_config',return_value=cfg),
+                               patch.object(eng,'SESSIONS',session),patch.object(eng,'settle_open_chats'),patch.object(eng,'load_config',return_value=cfg),
                                patch.object(eng,'command_exists',return_value=True),patch.object(eng,'ensure_local_context'),
                                patch.object(eng,'central_mode',return_value=False),
                                patch.object(eng.ti,'_checkpoint_read_path',return_value=None),
@@ -241,7 +241,7 @@ class LauncherContractTests(unittest.TestCase):
                 return 0
             cfg={'preferences':{'builder':'codex','reviewer':'claude'},'models':{'claude_reviewer':'sonnet'},
                  'reasoning':{'claude_reviewer':'medium'},'advisor':{'claude_reviewer':'off'}}
-            with patch.object(eng,'ROOT',root),patch.object(eng,'SESSIONS',session),\
+            with patch.object(eng,'ROOT',root),patch.object(eng,'SESSIONS',session),patch.object(eng,'settle_open_chats'),\
                  patch.object(eng,'LOCAL',root/'.agentic/local'),\
                  patch.object(eng,'load_config',return_value=cfg),\
                  patch.object(eng,'command_exists',return_value=True),\
