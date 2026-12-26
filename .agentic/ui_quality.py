@@ -252,6 +252,11 @@ def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False
 def reconcile(root, *, output=print, ask=None, retry_dependencies=False):
     """First launch after an older updater and subsequent update repair."""
     root = Path(root).resolve()
+    import performance_engineering
+    try:
+        performance_engineering.reconcile(root, output=output)
+    except (OSError, ValueError) as exc:
+        output('Gaston performance skill refresh incomplete: '+str(exc))
     state = _read(_safe(root, '.gaston/local/ui-tools.json'))
     approved = bool(state.get('dependency_opt_in'))
     report = sync(root, install_dependencies=approved and (retry_dependencies or ask is not None), output=output)

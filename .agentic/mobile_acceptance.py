@@ -47,6 +47,36 @@ def flow_path(root, app, relative_path):
     return None
 
 
+def android_contract(app):
+    """Explicit project-owned Android build producing a self-contained test APK."""
+    import json
+    from stack_inventory import read_text,package,is_native
+    if not is_native(package(app/'package.json')[0]):
+        raise ValueError('Not a React Native or Expo project')
+    raw=read_text(app/'gaston-android-e2e.json')
+    if not raw:raise ValueError('Missing project-owned gaston-android-e2e.json')
+    data=json.loads(raw)
+    if not isinstance(data,dict) or set(data)!={'version','build_argv','apk'} or data['version']!=1:
+        raise ValueError('Invalid Android build contract')
+    argv=data['build_argv'];relative=data['apk']
+    if not isinstance(argv,list) or not 1<=len(argv)<=60 or any(not isinstance(x,str) or not x or '\x00' in x or len(x)>4096 for x in argv):
+        raise ValueError('Provide a project-native Android build argv')
+    if not isinstance(relative,str) or Path(relative).is_absolute() or '..' in Path(relative).parts or '\\' in relative or not relative.endswith('.apk'):
+        raise ValueError('Provide the workspace-relative APK output')
+    apk=app/relative
+    if not apk.resolve().is_relative_to(app) or apk.resolve()!=apk:
+        raise ValueError('Linked or out-of-project APK')
+    return argv,relative
+
+def _apk_stamp(apk):
+    if not apk.is_file():return None
+    stat=apk.stat()
+    digest=hashlib.sha256()
+    with apk.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
+    return stat.st_size,stat.st_mtime_ns,digest.hexdigest()
+
+
 def run(root, project, relative_path=None, *, execute, sdk_tool, avd_names,
         start_emulator, finish_emulator, maestro_run, screenshot=None,
         clock=time.monotonic, sleep=time.sleep):
@@ -80,19 +110,26 @@ def run(root, project, relative_path=None, *, execute, sdk_tool, avd_names,
 
     def pipeline():
         nonlocal device, used_emulator
-        if (not app.is_relative_to(root) or not (app / 'pubspec.yaml').is_file()
-                or not (app / 'android').is_dir()):
-            return outcome('blocked', 'Select a local Flutter application with an Android target')
+        if not app.is_relative_to(root):
+            return outcome('blocked','Select a local Android application')
+        flutter_app=(app/'pubspec.yaml').is_file() and (app/'android').is_dir()
+        if not flutter_app:
+            try:build_argv,relative_apk=android_contract(app)
+            except (OSError,ValueError,TypeError) as exc:return outcome('blocked',str(exc))
+            details['stack']='react_native'
         if relative_path and (Path(relative_path).is_absolute() or '..' in Path(relative_path).parts):
             return outcome('blocked', 'Maestro flow must be workspace-relative')
         flow = flow_path(root, app, relative_path)
         if not flow:
             return outcome('blocked', 'No existing Maestro YAML flow for this application')
         from platform_compat import resolve_flutter, maestro_binary
-        try:
-            flutter = resolve_flutter(app, workspace=root)
-        except (OSError, ValueError) as exc:
-            return outcome('blocked', str(exc))
+        if flutter_app:
+            try:
+                flutter = resolve_flutter(app, workspace=root)
+            except (OSError, ValueError) as exc:
+                return outcome('blocked', str(exc))
+            build_argv=[flutter,'build','apk','--debug','--no-pub']
+            relative_apk='build/app/outputs/flutter-apk/app-debug.apk'
         if not adb:
             return outcome('blocked', 'Android adb is unavailable')
         if not maestro_binary():
@@ -109,18 +146,20 @@ def run(root, project, relative_path=None, *, execute, sdk_tool, avd_names,
         if listing:
             device = listing[0][0]
 
-        built = command('build', [flutter, 'build', 'apk', '--debug', '--no-pub'], 900)
+        apk=app/relative_apk
+        prior=_apk_stamp(apk) if not flutter_app else None
+        built = command('build', build_argv, 900)
         if built.get('exit_code') != 0:
-            return failed(built, 'Flutter debug APK build did not complete successfully')
-        relative_apk = 'build/app/outputs/flutter-apk/app-debug.apk'
-        apk = app / relative_apk
+            return failed(built, 'Android APK build did not complete successfully')
         # Require the current build to identify the artifact. A failed or
         # custom build must never silently install a previously built APK.
         output = built.get('stdout', '') + '\n' + built.get('stderr', '')
-        if (not re.search(r'\bBuilt\s+(?:\./)?' + re.escape(relative_apk) + r'(?:\s|$)',
+        if flutter_app and (not re.search(r'\bBuilt\s+(?:\./)?' + re.escape(relative_apk) + r'(?:\s|$)',
                           output.replace('\\', '/'))
                 or not apk.is_file() or apk.resolve() != apk):
             return outcome('blocked', 'Build did not identify the standard debug APK; custom flavors/paths require a project-specific runner')
+        if not flutter_app and (not apk.is_file() or apk.resolve()!=apk or _apk_stamp(apk)==prior):
+            return outcome('blocked','Native Android build did not produce a fresh declared APK')
         with apk.open('rb') as stream:
             digest = hashlib.sha256()
             for block in iter(lambda: stream.read(1024 * 1024), b''):

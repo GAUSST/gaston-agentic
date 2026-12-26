@@ -23,13 +23,13 @@ LABEL = 'com.gaston.setup-smoke'
 PACKAGES = {
     'apt': {'git':'git', 'java':'openjdk-17-jdk', 'curl':'curl',
             'psql':'postgresql-client', 'mysql':'default-mysql-client', 'docker':'docker.io', 'maven':'maven',
-            'gradle':'gradle', 'node':'nodejs', 'npm':'npm'},
+            'gradle':'gradle', 'node':'nodejs', 'npm':'npm', 'php':'php-cli', 'composer':'composer'},
     'dnf': {'git':'git', 'java':'java-17-openjdk-devel', 'curl':'curl',
             'psql':'postgresql', 'mysql':'mysql', 'maven':'maven', 'gradle':'gradle',
-            'node':'nodejs', 'npm':'npm'},
+            'node':'nodejs', 'npm':'npm', 'php':'php-cli', 'composer':'composer'},
     'brew': {'git':'git', 'java':'openjdk@17', 'curl':'curl',
              'psql':'libpq', 'mysql':'mysql-client', 'maven':'maven', 'gradle':'gradle',
-             'node':'node@22', 'npm':'node@22'},
+             'node':'node@22', 'npm':'node@22', 'php':'php', 'composer':'composer'},
     'winget': {'git':'Git.Git','java':'EclipseAdoptium.Temurin.17.JDK',
                'docker':'Docker.DockerDesktop','maven':'Apache.Maven','gradle':'Gradle.Gradle',
                'node':'OpenJS.NodeJS.LTS','npm':'OpenJS.NodeJS.LTS'},
@@ -89,6 +89,8 @@ def manual_guidance(names):
         if 'psql' in names: hints.append('Install only Command Line Tools from https://www.postgresql.org/download/windows/ (deselect server, pgAdmin and Stack Builder). Restart the terminal if needed.')
         if 'docker' in names: hints.append('Install/start Docker Desktop for Windows in Linux-container mode.')
         if 'curl' in names: hints.append('Windows 11 includes curl.exe; repair Windows or its PATH if missing.')
+        if 'php' in names: hints.append('Install PHP from https://windows.php.net/download/ and add php.exe to PATH.')
+        if 'composer' in names: hints.append('Install Composer from https://getcomposer.org/download/ and reopen the terminal.')
         return ' '.join(hints)
     if 'docker' not in names:
         return 'Install the MySQL-compatible command-line client (mysql) using your distribution packages; no server is required.' if 'mysql' in names else ''
