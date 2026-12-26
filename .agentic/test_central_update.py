@@ -72,11 +72,58 @@ class CentralUpdaterTests(unittest.TestCase):
             central_update.stage_verified_release(self.root,"v7.8.9",payload,manifest)
         self.assertFalse((self.root/"escape.py").exists())
 
-    def test_refuses_overwrite_installed_version(self):
+    def test_installed_version_is_reused_only_when_it_matches_the_release(self):
         manifest,payload=candidate()
-        central_update.stage_verified_release(self.root,"v7.8.9",payload,manifest)
-        with self.assertRaises(central_update.CentralUpdateError):
-            central_update.stage_verified_release(self.root,"v7.8.9",payload,manifest)
+        def stage():
+            return central_update.stage_verified_release(self.root,"v7.8.9",payload,manifest)
+        target=stage()
+        engine=target/"gaston_engine/eng.py"
+        written=engine.stat().st_mtime_ns
+        cache=target/"gaston_engine/__pycache__"
+        cache.mkdir()
+        (cache/"eng.cpython-311.pyc").write_bytes(b"written by Python when the engine ran")
+        self.assertEqual(stage(),target)
+        self.assertEqual(engine.stat().st_mtime_ns,written)
+        original=engine.read_bytes()
+        def modified(): engine.write_bytes(b"tampered")
+        def missing(): engine.unlink()
+        def unexpected(): (target/"gaston_engine/json.py").write_bytes(b"")
+        for change in (modified,missing,unexpected):
+            with self.subTest(change=change.__name__):
+                change()
+                before=sorted((p,p.read_bytes()) for p in target.rglob("*") if p.is_file())
+                with self.assertRaisesRegex(central_update.CentralUpdateError,"differ from the signed release"):
+                    stage()
+                self.assertEqual(sorted((p,p.read_bytes()) for p in target.rglob("*") if p.is_file()),before)
+                engine.write_bytes(original)
+                (target/"gaston_engine/json.py").unlink(missing_ok=True)
+        self.assertEqual(list((self.root/"versions").iterdir()),[target])
+
+    def test_update_again_after_rollback(self):
+        releases={}
+        def update(tag):
+            manifest,payload=releases.setdefault(tag,candidate(tag))
+            with patch("updater.latest",return_value={"tag":tag}), \
+                 patch("updater.signed_release_commit",return_value="a"*40), \
+                 patch("updater._download",return_value=b"archive"), \
+                 patch("updater._validate_candidate",return_value=(manifest,payload)):
+                self.assertEqual(central_update.command([],confirm=lambda _:""),0)
+        def rollback(tag):
+            self.assertEqual(central_update.command(["--rollback"],confirm=lambda _:"ROLLBACK "+tag),0)
+        def active():
+            return central_update.active_path(self.root).name
+        with patch.dict(os.environ,{"GASTON_GLOBAL_HOME":str(self.root)}), \
+             patch("importlib.metadata.version",return_value="7.7.0"):
+            update("v7.8.0")
+            rollback("v7.7.0")
+            self.assertFalse(central_update.pointer_file(self.root).exists())
+            update("v7.8.0")
+            update("v7.9.0")
+            rollback("v7.8.0")
+            update("v7.9.0")
+            self.assertEqual(active(),"v7.9.0")
+            rollback("v7.8.0")
+            self.assertEqual(active(),"v7.8.0")
 
     def test_init_notice_only_when_published_release_is_newer(self):
         output = []
@@ -96,6 +143,7 @@ class CentralUpdaterTests(unittest.TestCase):
     def test_global_update_authenticates_through_signed_archive_activation(self):
         import updater
         import zipfile
+        from test_updater import ReleaseKey, signed_tag
         from urllib.error import HTTPError
         from unittest.mock import MagicMock
         tag = "v7.8.9"
@@ -106,11 +154,11 @@ class CentralUpdaterTests(unittest.TestCase):
                 bundle.writestr("release/" + rel, data)
         prefix = "https://api.github.com/repos/GAUSST/gaston-agentic/"
         sha, signed_sha = "a"*40, "b"*40
+        key = ReleaseKey("release")
         responses = {
             prefix+"releases/latest": {"tag_name":tag, "published_at":"2026-12-01T00:00:00Z"},
             prefix+"git/ref/tags/"+tag: {"object":{"type":"tag","sha":signed_sha}},
-            prefix+"git/tags/"+signed_sha: {"tag":tag,"verification":{"verified":True,"reason":"valid"},
-                                            "object":{"type":"commit","sha":sha}},
+            prefix+"git/tags/"+signed_sha: signed_tag(key, tag, sha),
             prefix+"zipball/"+sha: archive.getvalue(),
         }
         seen = []
@@ -130,6 +178,7 @@ class CentralUpdaterTests(unittest.TestCase):
         with patch.dict(os.environ, {"GASTON_GLOBAL_HOME":str(self.root)}), \
              patch("importlib.metadata.version", return_value="2.3.7"), \
              patch.object(updater, "_github_token", return_value="fixture_token"), \
+             patch.object(updater, "TRUSTED_RELEASE_KEYS", key.trusted()), \
              patch.object(updater, "build_opener") as build, \
              patch("central_update._refresh_project_hooks"):
             build.return_value.open.side_effect = open_request
@@ -142,6 +191,21 @@ class CentralUpdaterTests(unittest.TestCase):
             self.assertEqual(seen, list(responses))
             self.assertEqual(len(prompts), 2)
             self.assertEqual(central_update.active_path(self.root), self.root / "versions" / tag)
+
+            # A newer release from an untrusted key changes nothing, and rolling
+            # back stays available because it only uses installed versions.
+            newer = "v7.9.0"
+            responses[prefix+"releases/latest"] = {"tag_name":newer, "published_at":"2026-12-02T00:00:00Z"}
+            responses[prefix+"git/ref/tags/"+newer] = {"object":{"type":"tag","sha":signed_sha}}
+            responses[prefix+"git/tags/"+signed_sha] = signed_tag(ReleaseKey("someone else"), newer, sha)
+            seen.clear()
+            with self.assertRaisesRegex(updater.UpdateError, "not a Gaston release key"):
+                central_update.command([], confirm=lambda _: self.fail("unexpected prompt"))
+            self.assertNotIn(prefix+"zipball/"+sha, seen)
+            self.assertEqual(central_update.active_path(self.root), self.root / "versions" / tag)
+            self.assertEqual(central_update.command(
+                ["--rollback"], confirm=lambda _: "ROLLBACK v2.3.7"), 0)
+            self.assertFalse(central_update.pointer_file(self.root).exists())
 
     def test_global_update_default_yes_and_no(self):
         manifest, payload = candidate()
