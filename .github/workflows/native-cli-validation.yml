@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+# A newer commit replaces older branch and pull-request runs, which would only
+# compete for scarce macOS machines. Every main run keeps its own group, because
+# publication depends on its result.
+concurrency:
+  group: gaston-validation-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
+  cancel-in-progress: true
 jobs:
   native-cli:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
@@ -11,7 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin the supported stable macOS image; macos-latest (macOS 26 ARM64) is experiencing runner-acquisition queue delays.
+        # Pin the macOS image so it cannot change under a release. This is Apple silicon,
+        # as macos-latest is, and GitHub sometimes has no machine for it;
+        # retry-unassigned-runners.yml runs those jobs again.
         os: [ubuntu-24.04, macos-15, windows-latest]
         python-version: ['3.10', '3.11', '3.13']
     steps:
@@ -249,6 +257,9 @@ jobs:
         run: python -m unittest discover -s .agentic -p 'test_offline_postgres.py' -v
         env:
           PYTHONPATH: .agentic
+      - name: Unassigned runner retry rules
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - name: Package integrity
         run: python .agentic/release_audit.py
       - name: Full regression suite (Linux)
