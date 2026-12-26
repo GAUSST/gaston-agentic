@@ -1,6 +1,7 @@
 """Start Codex Lead conversations without spending model calls on housekeeping."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import lru_cache
 import json
 import os
@@ -95,20 +96,18 @@ class _AppServer:
             return message['result']
 
 
-def create_session(instructions: str, *, cwd, model='', env=None) -> str | None:
-    """Save a new native conversation holding only the role instructions.
-
-    No turn is started, so no model is called. Return None when this Codex
-    cannot do it; the caller then uses the ordinary first model turn.
-    """
+@contextmanager
+def _app_server(cwd, env=None):
+    """Yield (server, process), or (None, None) when this Codex cannot be asked."""
     from platform_compat import popen_kwargs, prepare_subprocess
     from task_runtime import stop_owned_process
-    from token_intelligence import _native_file
     if not supported(cwd):
-        return None
+        yield None, None
+        return
     command, env, shim = prepare_subprocess(['codex', 'app-server'], env)
     if shim:
-        return None  # A PowerShell-wrapped .cmd does not forward a live stdin.
+        yield None, None  # A PowerShell-wrapped .cmd does not forward a live stdin.
+        return
     process = server = None
     try:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -118,19 +117,55 @@ def create_session(instructions: str, *, cwd, model='', env=None) -> str | None:
         server.call('initialize', {'clientInfo': {'name': 'gaston', 'version': '1'},
                                    'capabilities': {'experimentalApi': True}})
         server.notify('initialized')
-        started = server.call('thread/start', {'cwd': str(cwd), **({'model': model} if model else {})})
-        session_id = (started.get('thread') or {}).get('id')
-        server.call('thread/inject_items', {'threadId': session_id, 'items': [
-            {'type': 'message', 'role': 'developer', 'content': [{'type': 'input_text', 'text': instructions}]}]})
-        # Closing stdin is the normal way to end the server and flush the file.
-        process.stdin.close()
-        process.wait(timeout=10)
-        return session_id if _native_file('codex', session_id) else None
-    except (OSError, ValueError, RuntimeError, AttributeError, queue.Empty, subprocess.SubprocessError):
-        return None
+        yield server, process
     finally:
         if process is not None:
             if process.poll() is None:
                 stop_owned_process(process, isolated_group=os.name != 'nt')
             if server is not None:
                 server.close()
+
+
+_FAILURES = (OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError,
+             queue.Empty, subprocess.SubprocessError)
+
+
+def create_session(instructions: str, *, cwd, model='', env=None) -> str | None:
+    """Save a new native conversation holding only the role instructions.
+
+    No turn is started, so no model is called. Return None when this Codex
+    cannot do it; the caller then uses the ordinary first model turn.
+    """
+    from token_intelligence import _native_file
+    try:
+        with _app_server(cwd, env) as (server, process):
+            if server is None:
+                return None
+            started = server.call('thread/start', {'cwd': str(cwd), **({'model': model} if model else {})})
+            session_id = (started.get('thread') or {}).get('id')
+            server.call('thread/inject_items', {'threadId': session_id, 'items': [
+                {'type': 'message', 'role': 'developer', 'content': [{'type': 'input_text', 'text': instructions}]}]})
+            # Closing stdin is the normal way to end the server and flush the file.
+            process.stdin.close()
+            process.wait(timeout=10)
+            return session_id if _native_file('codex', session_id) else None
+    except _FAILURES:
+        return None
+
+
+def hooks_approved(root, is_gaston_hook) -> bool | None:
+    """Ask Codex itself whether it accepts the project's Gaston hooks as they are now.
+
+    Codex approves the exact command, so an update that changes the engine path
+    needs a new approval. None means this Codex gave no usable answer.
+    """
+    try:
+        with _app_server(root) as (server, _):
+            if server is None:
+                return None
+            listed = server.call('hooks/list', {'cwds': [str(root)]})
+            states = [hook['trustStatus'] for entry in listed['data'] for hook in entry['hooks']
+                      if is_gaston_hook(hook.get('command') or '')]
+            return all(state == 'trusted' for state in states) if states else None
+    except _FAILURES:
+        return None

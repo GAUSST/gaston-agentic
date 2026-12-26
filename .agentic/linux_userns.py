@@ -3,7 +3,8 @@
 Ubuntu 24.04 and later stop ordinary programs from using unprivileged user
 namespaces, because attackers have used them to exploit kernel bugs. Turning
 that protection off affects every program on the machine, so it is always the
-developer's decision: only `dev init` offers it, and only after a yes.
+developer's decision: `dev init`, or the first `dev` after an update, explains it
+and changes it only after a yes.
 
 Detection reads the setting itself, never the distribution name or version.
 """

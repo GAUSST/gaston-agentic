@@ -82,7 +82,7 @@ Fermez les sessions Gaston actives avant la mise à jour.
 dev update
 ```
 
-Mise à jour signée sur confirmation ; contexte conservé. Pour revenir à la version précédente si elle est disponible :
+Mise à jour signée sur confirmation ; contexte conservé. Si une nouveauté demande votre réponse, `dev update` la nomme et le prochain `dev` vous la pose une seule fois ; `dev init` permet d’y revenir. Pour revenir à la version précédente si elle est disponible :
 
 ```sh
 dev update --rollback

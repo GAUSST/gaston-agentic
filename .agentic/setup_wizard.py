@@ -1194,6 +1194,9 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     def save_progress():
         progress['updated_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
         _atomic_json(local/'setup-progress.json', progress)
+    # Steps an existing project can also need after an update; see readiness.py.
+    import readiness
+    shared=readiness.Context(root,current,local,interactive=interactive,lang=lang,ask=yesno)
     def checkpoint(step):
         # Save selected settings immediately, not only after the final summary.
         _atomic_json(config_file, current)
@@ -1484,16 +1487,8 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
              optional=not (backend_approved or awaited('backend')))
 
     if has_backend or has_web:
-        from network_isolation import isolation_implemented, unavailable_reason
-        with waiting(lang,*checking):
-            reason = unavailable_reason()
-        import linux_userns
-        if reason is not None and linux_userns.restricted():
-            outcome = linux_userns.offer(interactive=interactive, ask=yesno, probe=unavailable_reason, lang=lang)
-            with waiting(lang,*checking):
-                reason = unavailable_reason()
-            if reason is not None and outcome == 'not_attempted':
-                reason += '. ' + linux_userns.blocked_hint()  # The offer explains it otherwise.
+        from network_isolation import isolation_implemented
+        reason = readiness.isolated_checks(shared)
         mark('Offline managed verification',reason is None,
              tr(lang, 'This system cannot isolate task-linked backend, API and browser checks. Gaston asks for your approval, then runs them directly on this computer. ',
                       'Ce système ne peut pas isoler les vérifications backend, API et navigateur liées aux tâches. Gaston demande votre accord, puis les lance directement sur cet ordinateur. ')
@@ -1628,7 +1623,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     if central_mode():
         import ui_quality
         try:
-            ui_report = ui_quality.reconcile(root, ask=(
+            ui_report = ui_quality.reconcile(root, ask_again=True, ask=(
                 lambda: yesno(tr(lang, 'Install optional local axe accessibility diagnostics?',
                                  'Installer les diagnostics d’accessibilité axe locaux facultatifs ?'),
                               default=True, interactive=interactive, lang=lang)) if interactive else None)
@@ -1656,46 +1651,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     mark('Registered-session hooks',not hook_issues,
          'Configure project hooks' + (': ' + '; '.join(hook_issues) if hook_issues else ''))
     if 'codex' in required and not hook_issues:
-        trust=codex_trust_status(root)
-        if interactive and codex_review_needed(root,progress,trust):
-            ui.section(tr(lang, 'Codex hook approval', 'Autorisation des hooks Codex'), indent=4)
-            ui.note(tr(lang,
-                'Review the four Gaston project hooks in Codex, including any changes since your previous review. They recognize registered sessions, enforce role permissions, and handle lifecycle events.',
-                'Vérifiez les quatre hooks Gaston dans Codex, notamment les changements depuis votre dernière validation. Ils reconnaissent les sessions, protègent les rôles et gèrent leur cycle de vie.'), indent=6, tone=None)
-            from project_layout import runtime_script,central_mode
-            script=runtime_script('native_hooks.py') if central_mode() else root/'.agentic/native_hooks.py'
-            ui.note(tr(lang,
-                f'Check that the source is this workspace and the commands invoke {script} codex. Approve only if they match.',
-                f'Vérifiez que la source est ce projet et que les commandes appellent {script} codex. N’approuvez que si elles correspondent.'), indent=6)
-            ui.note(tr(lang,
-                'On supported Linux terminals, Gaston requests a normal exit after newly recorded approval. If Codex stays open, exit it normally using /exit. Setup resumes only after Codex exits.',
-                'Sur les terminaux Linux compatibles, Gaston demande une fermeture normale après un nouvel accord enregistré. Si Codex reste ouvert, quittez-le normalement avec /exit. La configuration reprend uniquement à sa fermeture.'), indent=6)
-            if yesno(tr(lang, 'Open Codex to review these hooks?',
-                            'Ouvrir Codex pour vérifier ces hooks ?'),
-                     default=True, interactive=True, lang=lang):
-                # Keep the trust choice within init. Codex records its own
-                # approval; no bypass flag, writing provider trust or fake PASS.
-                from native_hooks import codex_review_fingerprint
-                presented=codex_review_fingerprint(root)
-                progress.pop('codex_reviewed_declarations',None)
-                save_progress()
-                code=None
-                try:
-                    code = open_codex_hook_review(root)
-                    if code:
-                        ui.note(tr(lang, f'Codex exited with status {code}; checking saved approval independently.',
-                                        f'Codex a quitté avec le code {code} ; vérification indépendante de l’accord.'), indent=6)
-                except (OSError,KeyboardInterrupt) as exc:
-                    print(tr(lang, f'    Codex hook review not completed: {exc}',
-                                  f'    Vérification des hooks Codex interrompue : {exc}'))
-                # A launcher exit alone is not proof that the workspace is
-                # idle. Preserve the incomplete checkpoint if native chats
-                # remain, rather than reporting an unusable setup as ready.
-                from session_store import Store
-                Store(root).assert_idle_for_setup()
-                trust=codex_trust_status(root)
-                remember_codex_review(root,progress,trust,exit_code=code,presented_fingerprint=presented)
-                save_progress()
+        trust=readiness.codex_hooks(shared,progress)
         if trust['status']=='trust_recorded' and not codex_review_needed(root,progress,trust):
             ui.result(tr(lang, 'Codex hook trust', 'Validation des hooks Codex'), 'OK',
                       detail=tr(lang,'Prior provider decisions recorded and current declarations reviewed; current consent and runtime activation remain unverified',
@@ -1760,8 +1716,7 @@ def run_setup(root: Path, current: dict, *, interactive: bool, maestro_setup, pl
     ui.note(tr(lang, 'New repositories and tests are discovered automatically during development.',
                     'Les nouveaux dépôts et tests sont détectés automatiquement pendant le développement.'), indent=4)
 
-    import serena_tools
-    semantic_ready=serena_tools.setup_readiness(root,interactive=interactive,ask=yesno,lang=lang,required=progress['serena_required'])
+    semantic_ready=readiness.serena(shared,required=progress['serena_required'])
     mark('Serena semantic code tools',semantic_ready,
          tr(lang,'Required for setup: approve Serena installation or install a compatible Serena CLI, then rerun dev init.',
                  'Requis pour une nouvelle configuration : autorisez l’installation de Serena ou installez une CLI Serena compatible, puis relancez dev init.'),
