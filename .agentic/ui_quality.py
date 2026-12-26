@@ -183,7 +183,9 @@ def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False
         return {'status': 'not_configured', 'skills': {}, 'accessibility': 'not_checked'}
     if web is None:
         from workspace_checks import web_projects
-        web = web_projects(root)
+        from terminal_ui import slow_step
+        with slow_step('looking for web applications in this project'):
+            web = web_projects(root)
     if mobile is None:
         mobile = bool(cfg.get('project', {}).get('flutter_root') is not None)
     if not web and not mobile:

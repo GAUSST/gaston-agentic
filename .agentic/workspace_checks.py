@@ -40,7 +40,10 @@ def installed_package(root: Path, folder: Path, entry: str) -> Path | None:
 def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
     """Find package-based web projects and standalone static HTML sites."""
     root = Path(root).resolve()
-    found: set[str] = set()
+    # Paths, so each folder only looks up its own ancestors. Comparing it with
+    # every project found so far takes minutes once a workspace holds thousands
+    # of generated HTML folders.
+    found: set[Path] = set()
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         here = Path(current)
@@ -53,15 +56,15 @@ def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
         if 'package.json' not in files:
             # Avoid nested public/index.html and fixtures inside known web apps.
             if ('index.html' in files and not (here/'index.html').is_symlink()
-                    and not any(here.is_relative_to(root/rel) for rel in found)):
-                found.add(here.relative_to(root).as_posix())
+                    and here not in found and found.isdisjoint(here.parents)):
+                found.add(here)
             continue
         # React Native is not a browser app unless real web markers also exist.
         deps,scripts=stack_inventory.package(here/'package.json')
         if (any((here/config).is_file() for config in CONFIGS)
                 or stack_inventory.is_web(deps,scripts)):
-            found.add(here.relative_to(root).as_posix())
-    return sorted(found, key=lambda s:(len(Path(s).parts),s))
+            found.add(here)
+    return sorted((path.relative_to(root).as_posix() for path in found), key=lambda s:(len(Path(s).parts),s))
 
 
 def _test_files(here: Path) -> bool:
