@@ -2944,6 +2944,10 @@ def accept_without_check(task_id,gates,reason='',developer_reply=None,remember=F
             if not event:raise ValueError('No genuine developer message in the enrolled session')
             path=_approval_directory('exception-requests')/(_batch_key(provider,sid,event)+'.json')
             orch.put(path,{'provider':provider,'session':sid,'request_event':event,'prompt':prompt,'task_id':task_id,'gates':sorted(gates)})
+            # Windows restricts the folder again before reading the answer. A file
+            # without permissions of its own would then be closed to its owner too.
+            from platform_compat import protect_private_path
+            protect_private_path(path)
             return response('approval_required',approval_prompt=prompt,
                 instruction='Show this question to the developer exactly as written and end your turn. If they agree in any wording, call again with the same arguments and their exact message as developer_reply. Set remember=true only if they asked not to be asked again. Silence, doubt or a refusal is not agreement.')
         found=_answered_request('exception-requests',developer_reply)
