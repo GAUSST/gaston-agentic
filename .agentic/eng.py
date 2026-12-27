@@ -1180,6 +1180,53 @@ def claude_structured(prompt: str, schema: dict, path: Path, model: str, *, role
         return structured
 
 
+def builder_report(text: str, schema: dict) -> dict | None:
+    """Read the report a Builder wrote at the end of its last message, if it is complete."""
+    decoder = json.JSONDecoder()
+    report = None
+    for start in (m.start() for m in re.finditer(r'^[ \t]*\{', text, re.M)):
+        try:
+            data, _ = decoder.raw_decode(text[start:].lstrip())
+        except ValueError:
+            continue
+        if isinstance(data, dict) and _matches_report_schema(data, schema):
+            report = data
+    return report
+
+
+def _matches_report_schema(data: dict, schema: dict) -> bool:
+    """Check the flat report fields; the report schemas use only strings and string lists."""
+    properties = schema.get('properties', {})
+    if any(name not in data for name in schema.get('required', [])):
+        return False
+    if schema.get('additionalProperties') is False and set(data) - set(properties):
+        return False
+    for name, rule in properties.items():
+        if name not in data:
+            continue
+        value = data[name]
+        if rule.get('type') == 'string' and not isinstance(value, str):
+            return False
+        if rule.get('type') == 'array' and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
+            return False
+        if 'enum' in rule and value not in rule['enum']:
+            return False
+    return True
+
+
+def codex_work_report_request(schema: dict) -> str:
+    """Describe the report in words, so that it does not constrain the work itself."""
+    return ('\n\nHOW TO REPORT: Work normally first. Progress messages are plain text. Only when the work is finished, '
+            'or a real blocker stops it, end with one JSON object that follows this schema: '
+            + json.dumps(schema, separators=(',', ':')))
+
+
+CODEX_REPORT_PROMPT = (
+    'Your turn has ended. Do not run commands or edit files now. Report what you actually did in this task, '
+    'in the required format. If you made no changes, say so and state the concrete reason.')
+CODEX_REPORT_TIMEOUT_SECONDS = 600
+
+
 def codex_structured(prompt: str, schema: dict, path: Path, model: str,
                      sandbox: str, *, role: str):
     if not command_exists('codex'):
@@ -1204,13 +1251,20 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             cmd.append('--skip-git-repo-check')
         if model: cmd += ['--model', model]
         output_target=path.with_name(path.stem+'-pending-'+uuid.uuid4().hex+'.json')
-        cmd += ['--output-schema', str(schema_file), '--output-last-message', str(output_target)]
+        # Codex applies --output-schema to every message of the turn, including
+        # the progress messages it writes before it starts working. A Builder
+        # works without it and is asked for the strict report only if needed.
+        working = role == 'build'
+        base_cmd = list(cmd)
+        if not working: cmd += ['--output-schema', str(schema_file)]
+        cmd += ['--output-last-message', str(output_target)]
         if existing: cmd += ['resume', existing['id']]
         cmd += ['-']
         if session_role == 'reviewer':
             prompt = lead_runtime_brief() + '\n\n' + prompt
         else:
             prompt = builder_runtime_brief() + '\n\n' + prompt
+            if working: prompt += codex_work_report_request(schema)
         log=ti.attempt_log(path) if rotation is not None else path.with_suffix('.log')
         # Keep the previous durable implementation result on disk while the
         # provider writes a distinct pending output. An interrupted run cannot
@@ -1227,6 +1281,19 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
                                  **({'timeout':BUILDER_PROVIDER_TIMEOUT_SECONDS} if role=='build' else {}),
                                  env=codex_builder_env() if session_role == 'builder' else None)
             observed = extract_codex_thread(result.stdout)
+            thread = observed or (existing or {}).get('id')
+            if (working and result.returncode == 0 and thread
+                    and not (existing and observed and observed != existing['id'])):
+                final = output_target.read_text(encoding='utf8', errors='replace') if output_target.is_file() else ''
+                report = builder_report(final, schema)
+                if report is not None:
+                    write_json(output_target, report)
+                else:
+                    output_target.unlink(missing_ok=True)
+                    log = path.with_name('report-' + path.stem + '.log')
+                    result = run_process([*base_cmd, '--output-schema', str(schema_file), '--output-last-message',
+                                          str(output_target), 'resume', thread, '-'], log, stdin=CODEX_REPORT_PROMPT,
+                                         ai=True, timeout=CODEX_REPORT_TIMEOUT_SECONDS, env=codex_builder_env())
         finally:
             if not observed and rotation is not None and log.is_file():
                 try:
@@ -1246,6 +1313,8 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
         if result.returncode:
             if SESSIONS.get('codex',session_role): SESSIONS.mark('codex', 'attention',role=session_role)
             if role=='build' and result.returncode==124 and result.stderr=='Timed out':
+                if log.name.startswith('report-'):
+                    fail(f'The Builder finished its turn but did not report in {CODEX_REPORT_TIMEOUT_SECONDS}s; its edits and session are preserved. Resume the same task. Inspect {log}')
                 fail(f'Builder execution deadline reached ({BUILDER_PROVIDER_TIMEOUT_SECONDS}s); partial work and session preserved. Resume the same task if needed. Inspect {log}')
             quota = codex_usage_limit_in_output(result.stdout)
             if quota is not None:
@@ -1562,7 +1631,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'Do not ask the developer to commit or stash as a prerequisite. '
       'Report only actual changed files and remaining implementation risks. '
       'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. For a blocked result, state the exact failed operation, concrete error or missing prerequisite; do not return an unexplained no-op. If already satisfied, cite concrete source and test evidence. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
-      'Reply only with JSON conforming to the provided schema.\n\nTASK:\n'
+      'When the work is finished, end with JSON conforming to the provided schema.\n\nTASK:\n'
       + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2) + __import__('ui_quality').design_brief(ROOT,task.get('write_scope',[]))
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')
     )

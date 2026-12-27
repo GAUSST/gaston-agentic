@@ -224,7 +224,9 @@ def model_choices(provider, role, *, catalog=None):
     if provider != 'codex':
         raise ValueError('Unsupported provider')
     available = codex_catalog() if catalog is None else [m for m in catalog if m not in getattr(catalog, 'hidden', set())]
-    families = ('luna', 'sol', 'astra') if role == 'builder' else ('sol', 'astra', 'luna')
+    # Sol first for both roles: Codex describes Luna as a model for easier tasks,
+    # and it is reported to stop without editing on long Builder instructions.
+    families = ('sol', 'luna', 'astra') if role == 'builder' else ('sol', 'astra', 'luna')
     choices = []
     for family in families:
         matched = [slug for slug in available if isinstance(slug, str)

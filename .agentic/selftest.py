@@ -199,8 +199,8 @@ class ModelMenuTests(unittest.TestCase):
     def test_codex_model_family_catalog_has_no_frozen_versions(self):
         catalog=['gpt-6-luna','gpt-6.1-sol','gpt-6-astra','gpt-5.6-sol']
         self.assertEqual(model_menu.model_choices('codex','builder',catalog=catalog),
-                         [('gpt-6-luna','gpt-6-luna'),
-                          ('gpt-6.1-sol','gpt-6.1-sol'),
+                         [('gpt-6.1-sol','gpt-6.1-sol'),
+                          ('gpt-6-luna','gpt-6-luna'),
                           ('gpt-6-astra','gpt-6-astra')])
         self.assertEqual(model_menu.model_choices('codex','reviewer',catalog=catalog)[0],
                          ('gpt-6.1-sol','gpt-6.1-sol'))
@@ -210,8 +210,8 @@ class ModelMenuTests(unittest.TestCase):
     def test_model_picker_uses_new_exact_ids_without_pinning_versions(self):
         catalog=['gpt-7-luna','gpt-7.2-sol','gpt-7.1-astra']
         self.assertEqual(model_menu.model_choices('codex','builder',catalog=catalog),
-                         [('gpt-7-luna','gpt-7-luna'),
-                          ('gpt-7.2-sol','gpt-7.2-sol'),
+                         [('gpt-7.2-sol','gpt-7.2-sol'),
+                          ('gpt-7-luna','gpt-7-luna'),
                           ('gpt-7.1-astra','gpt-7.1-astra')])
         self.assertFalse(any(label in ('Luna','Sol','Astra')
                              for _,label in model_menu.model_choices('codex','builder',catalog=catalog)))
