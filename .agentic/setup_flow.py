@@ -31,6 +31,7 @@ import native_stack
 import readiness
 import serena_tools
 import setup_wizard as tools
+import stack_inventory
 import terminal_ui as ui
 import workspace_checks
 from central_update import check_in_background
@@ -215,6 +216,8 @@ class Setup:
         markers = ('pom.xml', 'build.gradle', 'build.gradle.kts') if kind == 'Java' else ('pubspec.yaml',)
         if isinstance(saved, str) and saved not in ('', '-'):
             folder = (self.root/saved).resolve()
+            if kind == 'Java' and stack_inventory.is_android_build(folder, self.root):
+                return found[0] if len(found) == 1 else None  # Saved before Android apps were told apart.
             if folder.is_relative_to(self.root) and any((folder/name).is_file() for name in markers):
                 return saved
         return found[0] if len(found) == 1 else None

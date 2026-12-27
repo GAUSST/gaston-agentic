@@ -147,6 +147,9 @@ def wait_worker(folder: Path, *, timeout_seconds: int=BUILDER_WAIT_SECONDS, canc
     timeout_seconds=max(1,min(int(timeout_seconds),BUILDER_WAIT_SECONDS))
     started=time.monotonic(); last_progress=started
     fd=None; watched=None
+    if progress is not None:
+        from builder_activity import Activity
+        activity=Activity(folder)
     try:
         while True:
             state=read_record(folder/'state.json')
@@ -184,7 +187,7 @@ def wait_worker(folder: Path, *, timeout_seconds: int=BUILDER_WAIT_SECONDS, canc
                         'elapsed_wait_seconds':round(time.monotonic()-started,2)}
             now=time.monotonic()
             if progress is not None and now-last_progress>=20:
-                progress(round(now-started,1),stage);last_progress=now
+                progress(round(now-started,1),activity.describe(stage));last_progress=now
             remaining=timeout_seconds-(now-started)
             if remaining<=0:
                 return {'status':'pending','stage':stage,'builder_finished':False,'reason':'Wait deadline reached; Builder not confirmed finished. Do not mistake this for a completion notification.',

@@ -50,9 +50,9 @@ def flow_path(root, app, relative_path):
 def android_contract(app):
     """Explicit project-owned Android build producing a self-contained test APK."""
     import json
-    from stack_inventory import read_text,package,is_native
-    if not is_native(package(app/'package.json')[0]):
-        raise ValueError('Not a React Native or Expo project')
+    from stack_inventory import read_text,package,is_native,is_android_build
+    if not is_native(package(app/'package.json')[0]) and not is_android_build(app,app):
+        raise ValueError('Not a React Native, Expo or Android project')
     raw=read_text(app/'gaston-android-e2e.json')
     if not raw:raise ValueError('Missing project-owned gaston-android-e2e.json')
     data=json.loads(raw)
@@ -116,7 +116,7 @@ def run(root, project, relative_path=None, *, execute, sdk_tool, avd_names,
         if not flutter_app:
             try:build_argv,relative_apk=android_contract(app)
             except (OSError,ValueError,TypeError) as exc:return outcome('blocked',str(exc))
-            details['stack']='react_native'
+            details['stack']='react_native' if (app/'package.json').is_file() else 'android'
         if relative_path and (Path(relative_path).is_absolute() or '..' in Path(relative_path).parts):
             return outcome('blocked', 'Maestro flow must be workspace-relative')
         flow = flow_path(root, app, relative_path)

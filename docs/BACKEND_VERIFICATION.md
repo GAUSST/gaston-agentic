@@ -27,8 +27,15 @@ Maestro remains responsible for **native mobile** E2E. Playwright tests may cove
 
 ## Native project acceptance contracts
 
-Create `gaston-native-tests.json` at each affected React Native/Expo, Node.js,
-Python or PHP project root. Example for a Node application with existing scripts:
+Many projects need no configuration. Gaston uses the test command it can see in
+Go, Rust, .NET, Android (Gradle) and Swift packages, in Ruby projects with RSpec,
+Rake or Rails tests, in Python projects with pytest, in PHP projects with PHPUnit or
+Pest, and in JavaScript packages whose `test` script runs Vitest, Jest or `node --test`.
+
+Create `gaston-native-tests.json` in the project's folder when Gaston finds no
+command, when you want another one, or to add server integration tests. It works for
+any language, and what it declares comes first. Example for a Node application with
+existing scripts:
 
 ```json
 {"version":1,"checks":{
@@ -46,6 +53,41 @@ and PHP can use the project's PHPUnit/Pest runner. The Lead uses the suggested
 `run_native_project_tests` with the exact contract and task ID. Tests run
 offline and must have fresh reports with at least one passing case. The
 project owns framework-specific service startup and cleanup.
+
+`reports` says where the results are:
+
+| Value | Results |
+|---|---|
+| `reports/unit.xml`, `**/results/*.xml` | A file or pattern in the project: JUnit XML, .NET TRX, or the JSON of Jest or RSpec |
+| `results:tests.xml` | A file the command writes to `{results}`, a new private folder. Use `{results}` in `argv`. |
+| `stdout:go`, `stdout:cargo`, `stdout:tap`, `stdout:minitest` | What the command prints: `go test -json`, `cargo test`, TAP, or `minitest -v` |
+
+## Tests before and after the work
+
+Gaston compares each test by name with a run from before the work. It reuses the last
+full run if the project files have not changed since, and otherwise runs the tests before the
+Builder starts, for up to three minutes. A longer suite is not run then, and the
+result says that no comparison was possible.
+
+| Test | What happens |
+|---|---|
+| Passed before, fails now | The work is not accepted until this is fixed. |
+| Failed before, still fails | Named in the result. It does not hold the work back. |
+| Passed before, now skipped or gone | The Lead restores it, or records why it was removed on purpose. |
+| Fails, and there is no earlier run | Counts as a failure. The Lead fixes it or asks you. |
+
+This covers Java tests and the project commands above. Browser, Flutter and Android
+device checks are not compared.
+
+## Accepting work without a check
+
+Some checks cannot be done, for example browser tests for a component library. The
+Lead first tries to set the check up. If that makes no sense, it asks you, names the
+check and says why. Answer in your own words. If you agree, the work can be accepted,
+and the summary keeps naming the check that did not run. Say "always" and Gaston stops
+asking about checks that are not set up in this project. Ask the Lead to bring the
+question back at any time. If you accept a failing test, a different failure later
+needs a new answer.
 
 Android React Native/Expo device acceptance additionally requires
 `gaston-android-e2e.json`, e.g.:
@@ -293,7 +335,7 @@ These are illustrative values; review the actual image, mounted files and loopba
 
 For an existing hosted launcher, the Lead may instead supply the same reviewed object as `docker_fixture_contract` on `run_project_web_tests` or the task-linked `web` check with `allow_docker=true`. No project file is written. Inspect the actual launcher for the image, read-only source/target pairs and port selection; never guess or include credentials. An invocation fixture item can explicitly use `"source_root":"workspace"` to identify a real workspace-relative source outside the gate. An invocation item can also use `"snapshot_at":"container_create"` when the actual launcher produces that source during startup: only the matching read-only mount request triggers a bounded no-follow snapshot into an owned volume. The source need not exist before execution. The first successful snapshot is reused for that run. Persistent descriptors and associated backend descriptors keep their existing project-relative, pre-run snapshot scope. Example: `{"folders":[{"source_root":"workspace","source":"admin/dist","target":"/usr/share/nginx/html","snapshot_at":"container_create"}],"files":[{"source_root":"workspace","source":"deploy/nginx/default.conf.template","target":"/etc/nginx/templates/default.conf.template"}],"hosted_compatibility":{"image":"nginx:stable-alpine","web_port":"auto"}}`. These are illustrative paths, not project-specific defaults. Existing project declarations are reused, and a conflicting invocation is rejected rather than silently replacing one. Snapshot limits, cached images, private relay and cleanup remain unchanged. If a container-create request asks for a host mount without a matching declaration and host networking, Gaston returns both observed blockers together. The verification result includes `docker_fixture_count` (declared count), `docker_fixture_staged_count` (successfully snapshotted count), the actual hosted port when registered, and bounded `docker_contract_denials` with fixed codes and messages, without recording requested host paths, credentials or arguments. These observations are not a static scan or proof that all failed assertions stem from the denied request. An unrun suite is not a test pass or failure. Review the actual launcher and propose project-owned changes before a retry; Gaston does not automatically grant mounts or rewrite project scripts.
 
-`run_native_project_tests` is an optional Lead tool for existing trusted native test commands (for example pytest or Gradle with JUnit XML output). Pass project-relative report paths/patterns; zero exit without fresh executed cases is not a pass. The tool is not preapproved by Gaston, and uses the same Linux offline isolation and optional scoped cached Docker. Task linkage is supported for backend evidence; web unit commands are standalone diagnostics and cannot replace the aggregate local-checks gate. Managed API/browser/mobile gates remain independent. Confirm full-suite coverage before setting `full_suite=true`. The runner does not inherit production credentials or provider tokens, but is not a filesystem sandbox.
+`run_native_project_tests` is an optional Lead tool for existing trusted native test commands (for example pytest or Gradle with JUnit XML output). Pass the [reports](#native-project-acceptance-contracts) as in the descriptor; zero exit without fresh executed cases is not a pass. The tool is not preapproved by Gaston, and uses the same Linux offline isolation and optional scoped cached Docker. Task linkage is supported for backend evidence; web unit commands are standalone diagnostics and cannot replace the aggregate local-checks gate. Managed API/browser/mobile gates remain independent. Confirm full-suite coverage before setting `full_suite=true`. The runner does not inherit production credentials or provider tokens, but is not a filesystem sandbox.
 
 
 ### Exclusive development database environment

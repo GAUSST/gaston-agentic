@@ -1,5 +1,15 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- Work in Go, Rust, .NET, Ruby, Swift packages, native Android, and JavaScript or component libraries can now be accepted. Gaston uses the test command your project already has. For anything else, declare one in `gaston-native-tests.json`. Until now such work could never be completed, even when its tests passed.
+- Native Android projects in Kotlin or Java are no longer treated as Java backends.
+- A folder that only holds Playwright tests is no longer counted as one more web application. Its tests count for the application around it.
+- Gaston compares each test with a run from before the work. A test that already failed is named and no longer blocks the work. A test that passed before and is now skipped or gone does, until it is restored or the reason is recorded. To compare, Gaston may run your tests for up to three minutes before the Builder starts.
+- When a check cannot be done, such as browser tests for a component library, the Lead can ask whether you accept the work without it. Only your own answer counts, and the summary keeps naming that check.
+- The task summary shows the checks that ran, with the number of tests, instead of saying that there is no test evidence.
+- While the Builder works, you see what it is doing and how many files it changed, for example "running npm test, 3 files changed so far".
+
 ## v2.9.2
 
 The Claude model menu is up to date, and the menus say which model you use now. Your commands, saved models and reasoning levels stay the same.
