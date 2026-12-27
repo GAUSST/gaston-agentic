@@ -33,7 +33,7 @@ from context_brief import (PROJECT_INSTRUCTION_GUIDANCE, LEAD_TOOL_GUIDANCE,
                            LEAD_ENGINEERING_GUIDANCE, BUILDER_ENGINEERING_GUIDANCE,
                            INDEPENDENT_ENGINEERING_GUIDANCE, ENGINEERING_DESIGN_GUIDANCE)
 import workspace_checks
-from model_menu import (recommended_model,
+from model_menu import (recommended_model, newer_model,
                         configured_effort, verify_codex_model_effort, claude_model_id,
                         normalize_models, valid_model_id,
                         pick_effort, pick_role_model, ModelCatalogUnavailable)
@@ -1379,6 +1379,9 @@ def models_command(operation='show', role=None, name=None):
         if provider not in ('codex','claude'):continue
         key=f'{provider}_{assigned_role}'
         print(f'  {("Lead" if assigned_role=="reviewer" else "Builder"):<9} {provider.capitalize():<7} {models.get(key) or "NOT CONFIGURED"} | reasoning: {configured_effort(cfg,provider,assigned_role)}')
+        newer=newer_model(provider,models.get(key))
+        if newer:
+            print(f'            Newer model available: {newer}. Yours stays until you change it.')
     if operation!='show' or not sys.stdin.isatty():
         if operation=='show':
             print('Change models by running dev models interactively.')

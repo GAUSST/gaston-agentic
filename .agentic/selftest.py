@@ -190,9 +190,10 @@ class PlaywrightTests(unittest.TestCase):
 
 class ModelMenuTests(unittest.TestCase):
     def test_claude_models_use_explicit_ids_without_account_default(self):
-        self.assertEqual([v for v,_ in model_menu.model_choices('claude','reviewer')],
-                         ['claude-sonnet-5-5','claude-opus-5-5','claude-haiku-5-5'])
-        self.assertEqual(model_menu.recommended_model('claude','reviewer'),'claude-sonnet-5-5')
+        with patch.object(model_menu,'claude_cli_version',return_value=None):
+            self.assertEqual([v for v,_ in model_menu.model_choices('claude','reviewer')],
+                             ['claude-sonnet-5-6','claude-opus-5-6','claude-haiku-5-5','claude-fable-5-2'])
+            self.assertEqual(model_menu.recommended_model('claude','reviewer'),'claude-sonnet-5-6')
         self.assertNotIn('',[v for v,_ in model_menu.model_choices('claude','builder')])
 
     def test_codex_model_family_catalog_has_no_frozen_versions(self):
