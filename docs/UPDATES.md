@@ -13,6 +13,7 @@
 - The Builder is told from the start when the project folder is not itself a Git repository, where the repositories are, and that it can work without Serena.
 - A Codex Builder can write ordinary progress messages while it works. Gaston reads its report from the last message, and asks for it once more only if it is missing or incomplete. Until now, the report format applied to every message.
 - New projects suggest a Sol model for a Codex Builder instead of Luna. A model you already chose stays.
+- The Claude model menu comes from the Claude Code you have installed, as the Codex one already does. A new model appears once you update Claude Code, without waiting for a Gaston release. Your saved models never change by themselves.
 
 ## v2.9.2
 
