@@ -2,12 +2,25 @@
 
 ## Next release
 
-- The Claude menu offers Sonnet 5.6, Opus 5.6, Haiku 5.5 and Fable 5.2. With a Claude Code older than 2.1.354, it offers Sonnet 5.5 and Opus 5.5 instead. Run `claude update` to get the newer ones. New projects start with the newest Sonnet your Claude Code supports.
-- The model menu marks your current model, and lists it even when it is an older one. `dev models` and `dev init` say when a newer model of the same family exists. Your saved models never change by themselves.
 - When the Builder stops without changing anything, Gaston now says so, counts the empty commands it ran, and suggests another model where that may help. Codex users report such stops with Luna models on long instructions.
 - The Builder is told from the start when the project folder is not itself a Git repository, where the repositories are, and that it can work without Serena.
 - A Codex Builder can write ordinary progress messages while it works. Gaston reads its report from the last message, and asks for it once more only if it is missing or incomplete. Until now, the report format applied to every message.
 - New projects suggest a Sol model for a Codex Builder instead of Luna. A model you already chose stays.
+
+## v2.9.2
+
+The Claude model menu is up to date, and the menus say which model you use now. Your commands, saved models and reasoning levels stay the same.
+
+### After you update
+
+There is nothing to do. To move to a newer model, run `dev models`. Opus 5.6 and Sonnet 5.6 need Claude Code 2.1.354 or later: run `claude update` if they are not in the menu.
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). On Ubuntu 24.04 and later, read [v2.9.1](#v291) too.
+
+### Everything that changed
+
+- The Claude menu offers Sonnet 5.6, Opus 5.6, Haiku 5.5 and Fable 5.2. With a Claude Code older than 2.1.354, it offers Sonnet 5.5 and Opus 5.5 instead. Run `claude update` to get the newer ones. New projects start with the newest Sonnet your Claude Code supports.
+- The model menu marks your current model, and lists it even when it is an older one. `dev models` and `dev init` say when a newer model of the same family exists. Your saved models never change by themselves.
 
 ## v2.9.1
 
