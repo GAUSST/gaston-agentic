@@ -9,6 +9,10 @@
 - When a check cannot be done, such as browser tests for a component library, the Lead can ask whether you accept the work without it. Only your own answer counts, and the summary keeps naming that check.
 - The task summary shows the checks that ran, with the number of tests, instead of saying that there is no test evidence.
 - While the Builder works, you see what it is doing and how many files it changed, for example "running npm test, 3 files changed so far".
+- When the Builder stops without changing anything, Gaston now says so, counts the empty commands it ran, and suggests another model where that may help. Codex users report such stops with Luna models on long instructions.
+- The Builder is told from the start when the project folder is not itself a Git repository, where the repositories are, and that it can work without Serena.
+- A Codex Builder can write ordinary progress messages while it works. Gaston reads its report from the last message, and asks for it once more only if it is missing or incomplete. Until now, the report format applied to every message.
+- New projects suggest a Sol model for a Codex Builder instead of Luna. A model you already chose stays.
 
 ## v2.9.2
 
