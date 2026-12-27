@@ -30,7 +30,9 @@ Maestro remains responsible for **native mobile** E2E. Playwright tests may cove
 Many projects need no configuration. Gaston uses the test command it can see in
 Go, Rust, .NET, Android (Gradle) and Swift packages, in Ruby projects with RSpec,
 Rake or Rails tests, in Python projects with pytest, in PHP projects with PHPUnit or
-Pest, and in JavaScript packages whose `test` script runs Vitest, Jest or `node --test`.
+Pest, and in JavaScript packages whose `test` script only runs Vitest, Jest or `node --test`.
+A script that also builds or checks something else needs a declaration, so that nothing
+is left out.
 
 Create `gaston-native-tests.json` in the project's folder when Gaston finds no
 command, when you want another one, or to add server integration tests. It works for

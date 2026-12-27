@@ -105,7 +105,7 @@
     "CLAUDE.md": "7f62d44c7b94d46510ddb6e4dc4fe098e76ef2f6c1f587b5d8352b21ced7f47e",
     "README.md": "5e4dd5f4a807456b2606263d38f92ebc54fc1878c7b047d9d59bbb566bcb34fe",
     "dev": "eec031ce960b52320471253945405320753dc3894b42122e206a599244f125b0",
-    "docs/BACKEND_VERIFICATION.md": "44170fe383dbeca040f62577cefe7ff55d31c7f812e1a1b28e5ff609db127824",
+    "docs/BACKEND_VERIFICATION.md": "cb58473b8ff38dcfa8173f65af45b181ffa6e66adf9095cb48bb4a9f181f5040",
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "16320fbb02c365ee022b46b0265ecb6d6f951070aa547d30de03eb3eae9b35cd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "gaston_cli.py": "b8dabcbe87baee54b2e0bf55b6b8286c2af4e44ce47a78074f29d9bf35de79e2",
@@ -167,7 +167,7 @@
     ".agentic/test_performance_engineering.py": "1d8b1710f38498b1d7b2d6fb816518d2378ca3266617ae15371a3e32f5553418",
     ".agentic/stack_inventory.py": "7e84ec8de7664ee3a95c7c790efb463847eccc4cbc9e7add4fc86a203cbc2330",
     ".agentic/test_stack_compatibility.py": "893ce07eafaf822b042feeb865559e908ff26e1f528185e1deea58abafacecad",
-    ".agentic/native_stack.py": "5d8fcd5800fb35d8a88107065557c2c1b0f33a907c0590e4f2c6c94457f137be",
+    ".agentic/native_stack.py": "dc2919f03a6a4c71d151730f8be6eead313a939f5ae2314fe2c304d58c4a927c",
     ".agentic/test_native_stack.py": "bae260bdacd632168e1e4e9a6a5885998eb161880542c1ee6cbee01367857cb3",
     ".agentic/codex_launch.py": "eec26cbf0554db4dfba7bd5e2cd8d691b1b06464930112733090cd0f08fe0f9c",
     ".agentic/test_model_call_savings.py": "b737a646970663d026095b1bd3423791f0c2aad085500e9d11cffef20796628b",
@@ -193,11 +193,11 @@
     ".agentic/before_after.py": "27cb543969d7979cd89570f0769964816db9cb5d46865536bb633397e5422610",
     ".agentic/builder_activity.py": "85bc5f73dacf681a93b71bc2fa4208cf9c708409ecd1c1b42b81259732e390f5",
     ".agentic/developer_exceptions.py": "2ee094cea0069c5e97332431554bcae534ba5b9d3f7789356f6bbae239e17a55",
-    ".agentic/result_formats.py": "ba80d8f618a8de04ad6c4e9cfcf489f175c0ecbfb940028d957b9339f9acf9ea",
+    ".agentic/result_formats.py": "8ed3ebf24d9b057f8a8c46a25f660003cb7c5919afd667d930a0753565aa052e",
     ".agentic/test_acceptance_decisions.py": "092d0df95289da76d5ecee388b712caec07624b6ddb0a59638cea4870a56a365",
     ".agentic/test_builder_activity.py": "103db22a76840b8c4b7d7b95a53bdab14f3bdd4d3681d1f1c6639c4a28f60b4f",
-    ".agentic/test_result_formats.py": "60a73c94e842fa78d09ede303b0b909ad4d2e8cbb72f1819dcf99bc327794df1",
-    ".agentic/test_stack_checks.py": "8efcbecf6c0280a86ab32a1ef7a710b41c49b4436b3de10c3cadbdb24bb23411"
+    ".agentic/test_result_formats.py": "1a7088a4a32a16e4c78ef10dc1c65d3b5de04505ae52a880ff71d995e2696183",
+    ".agentic/test_stack_checks.py": "7fb8fa6039602bc4a329843e1b27d490c7f860c59cb0514308bba1d50f343ab8"
   },
   "build": "2.9.2"
 }

@@ -60,10 +60,13 @@ def _xml(data):
         tags={_tag(child) for child in case}
         name=' > '.join(part for part in dict.fromkeys((case.get('file'),case.get('classname'),case.get('name'))) if part)
         results.add(name or 'unnamed test','fail' if tags & {'error','failure'} else 'skip' if 'skipped' in tags else 'pass')
-    # Some runners report suite-level setup errors without a testcase.
-    if not results.failed and any(int(suite.get(key,'0') or 0)>0 for suite in root.iter()
-                                  if _tag(suite) in ('testsuite','testsuites') for key in ('failures','errors')):
-        results.broken=1
+    # Some runners report suite-level setup errors without a testcase. Such an
+    # error must stay visible beside tests that fail on their own.
+    for suite in root.iter():
+        if _tag(suite) not in ('testsuite','testsuites'):continue
+        declared=sum(int(suite.get(key,'0') or 0) for key in ('failures','errors'))
+        named=sum(_tag(child) in ('error','failure') for case in suite.iter() if _tag(case)=='testcase' for child in case)
+        if declared>named:results.broken=1
     return results
 
 
@@ -173,7 +176,9 @@ def compare(before,after):
         if now.get('fail',0)>was.get('fail',0):changes['new_failures'].append(name)
         elif now.get('fail'):changes['already_failing'].append(name)
         elif was.get('fail') and now.get('pass'):changes['fixed'].append(name)
-        if was.get('pass') and not now.get('fail') and (
-                not now.get('pass') or now['pass']<was['pass'] and now.get('skip',0)>was.get('skip',0)):
+        # Parameters and modules can share a name, so count: a pass that is gone
+        # and did not become a failure is a test that no longer runs.
+        lost=was.get('pass',0)-now.get('pass',0)
+        if lost>max(0,now.get('fail',0)-was.get('fail',0)):
             changes['stopped_running'].append(name)
     return changes

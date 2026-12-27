@@ -25,6 +25,12 @@ class ReportTests(unittest.TestCase):
         results = result_formats.read_report(b'<testsuite errors="1"><testcase name="ok"/></testsuite>')
         self.assertEqual((results.failed, results.broken, results.failures), (0, 1, 1))
 
+    def test_setup_error_is_seen_beside_a_failing_test(self):
+        failing = '<testsuite failures="1"><testcase name="ok"/><testcase name="old"><failure/></testcase></testsuite>'
+        self.assertEqual(result_formats.read_report(f'<testsuites failures="1">{failing}</testsuites>'.encode()).broken, 0)
+        both = f'<testsuites>{failing}<testsuite errors="1"/></testsuites>'
+        self.assertEqual(result_formats.read_report(both.encode()).broken, 1)
+
     def test_dotnet(self):
         results = result_formats.read_report(
             b'<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>'
@@ -69,6 +75,10 @@ class ReportTests(unittest.TestCase):
 
     def test_repeated_names_are_counted(self):
         self.assertEqual(result_formats.compare({'a': {'pass': 3}}, {'a': {'pass': 1, 'skip': 2}})['stopped_running'], ['a'])
+        for before, after, stopped in (({'pass': 2}, {'pass': 1}, ['a']), ({'pass': 2, 'fail': 1}, {'pass': 1, 'fail': 1}, ['a']),
+                                       ({'pass': 2}, {'pass': 1, 'fail': 1}, []), ({'pass': 1, 'fail': 1}, {'pass': 1}, [])):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(result_formats.compare({'a': before}, {'a': after})['stopped_running'], stopped)
         self.assertEqual(result_formats.compare({'a': {'fail': 1, 'pass': 1}}, {'a': {'fail': 2}})['new_failures'], ['a'])
 
 
