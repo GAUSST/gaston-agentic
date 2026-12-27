@@ -1,6 +1,18 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.10.0
+
+Work in many more kinds of projects can now be accepted, tests that already failed no longer block new work, and a Builder that stops without changing anything says why. Your commands, saved models and reasoning levels stay the same.
+
+### After you update
+
+- **There is nothing you must do.** Close any open Gaston conversation and start `dev` again to use the new version.
+- **If your Codex Builder uses a Luna model** and stops without changing files, choose a Sol model with `dev models`. An update never changes a model you chose.
+- **For newer Claude models,** run `claude update`. The menu now follows your installed Claude Code.
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). On Ubuntu 24.04 and later, read [v2.9.1](#v291) too.
+
+### Everything that changed
 
 - Work in Go, Rust, .NET, Ruby, Swift packages, native Android, and JavaScript or component libraries can now be accepted. Gaston uses the test command your project already has. For anything else, declare one in `gaston-native-tests.json`. Until now such work could never be completed, even when its tests passed.
 - Native Android projects in Kotlin or Java are no longer treated as Java backends.
