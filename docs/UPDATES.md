@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- The Claude menu offers Sonnet 5.6, Opus 5.6, Haiku 5.5 and Fable 5.2. With a Claude Code older than 2.1.354, it offers Sonnet 5.5 and Opus 5.5 instead. Run `claude update` to get the newer ones. New projects start with the newest Sonnet your Claude Code supports.
+- The model menu marks your current model, and lists it even when it is an older one. `dev models` and `dev init` say when a newer model of the same family exists. Your saved models never change by themselves.
+
 ## v2.9.1
 
 On Ubuntu 24.04 and later, Gaston now runs its isolated checks with Ubuntu's protection on. Your commands, models and reasoning levels stay the same.

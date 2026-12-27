@@ -417,6 +417,9 @@ class Setup:
             key = f'{agent}_{role}'
             value = ui.paint(problem, 'amber') if problem else self.t(
                 '{}, {} effort', '{}, effort {}').format(self.config['models'][key], self.config['reasoning'][key])
+            newer = None if problem else model_menu.newer_model(agent, self.config['models'][key], catalog=self.catalog)
+            if newer:
+                value += self.t(f' (newer: {newer})', f' (plus récent : {newer})')
             rows.append((self.t('Lead model', 'Modèle pilote') if role == 'reviewer' else self.t('Build model', 'Modèle dév.'),
                          value, lambda role=role, agent=agent: self.change_model(role, agent)))
         if self.has_backend:

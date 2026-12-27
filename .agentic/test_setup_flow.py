@@ -282,6 +282,13 @@ class FirstRunTests(SetupCase):
 
 
 class ChangeTests(SetupCase):
+    def test_the_plan_names_a_newer_model_and_keeps_the_saved_one(self):
+        self.catalog = {**CATALOG, 'gpt-6.3-astra': ('high', 'xhigh')}
+        config = json.loads(json.dumps(SAVED))
+        self.setup('q', config=config)
+        self.assertIn('gpt-6-astra, high effort (newer: gpt-6.3-astra)', self.output)
+        self.assertEqual(config['models'], SAVED['models'])
+
     def test_a_line_can_be_changed_before_enter(self):
         self.add_java()
         self.setup('5', '2', '', 'q')

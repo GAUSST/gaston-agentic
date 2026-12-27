@@ -15,9 +15,18 @@ import subprocess
 import tempfile
 import terminal_ui as ui
 
-CLAUDE_MODELS = [(model, model) for model in (
-    'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5')]
-_LEGACY_CLAUDE = dict(zip(('sonnet', 'opus', 'haiku'), (m for m, _ in CLAUDE_MODELS)))
+# Claude Code has no command that lists its models, so Gaston releases carry the
+# published IDs, newest first in each family, with the first Claude Code version
+# that supports them. See https://code.claude.com/docs/en/model-config
+CLAUDE_FAMILIES = (
+    (('claude-sonnet-5-6', (2, 1, 354)), ('claude-sonnet-5-5', None)),
+    (('claude-opus-5-6', (2, 1, 354)), ('claude-opus-5-5', None)),
+    (('claude-haiku-5-5', None),),
+    (('claude-fable-5-2', (2, 1, 321)),),
+)
+# Aliases saved by old releases stay on the models they have always meant here.
+# Following the newest release would switch a developer's model silently.
+_LEGACY_CLAUDE = {'sonnet': 'claude-sonnet-5-5', 'opus': 'claude-opus-5-5', 'haiku': 'claude-haiku-5-5'}
 
 
 def claude_model_id(model):
@@ -46,7 +55,6 @@ REASONING_LEVELS = {
 # Gaston's permitted Codex scale; catalog entries and direct checks use the same filter.
 CODEX_EFFORT_ORDER = REASONING_LEVELS['codex']
 CODEX_EXCLUDED_EFFORTS = ('none', 'minimal', 'ultra')
-CODEX_FAMILIES = ('luna', 'sol', 'astra')
 _MODEL_ID = re.compile(r'gpt-[\w.\-]+\Z')
 
 
@@ -105,7 +113,7 @@ _CODEX_DIRECT_TIMEOUT = 180
 _CODEX_OUTPUT_LIMIT = 2 * 1024 * 1024
 
 
-def _run_codex_probe(argv, *, cwd, timeout):
+def _run_codex_probe(argv, *, cwd, timeout, program='codex'):
     """Use the same native launcher and bounded owned runner as verification.
 
     On Windows npm's Codex entry point is often a .cmd shim. Running the bare
@@ -113,7 +121,7 @@ def _run_codex_probe(argv, *, cwd, timeout):
     """
     from platform_compat import prepare_subprocess, run_verification_process
     try:
-        executable = shutil.which('codex')
+        executable = shutil.which(program)
         if not executable:
             return {'exit_code': None, 'reason': 'cli_unavailable'}
         command, env, _ = prepare_subprocess([executable, *argv])
@@ -163,13 +171,56 @@ def codex_catalog():
     return sorted(set(details) - getattr(details, 'hidden', set()))
 
 
+@lru_cache(maxsize=1)
+def claude_cli_version():
+    """Return the installed Claude Code version as a tuple, or None if unknown."""
+    try:
+        with tempfile.TemporaryDirectory(prefix='gaston-claude-version-') as tmp:
+            result = _run_codex_probe(['--version'], cwd=tmp, timeout=15, program='claude')
+    except OSError:
+        return None
+    match = re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)', result.get('stdout') or '')
+    return tuple(map(int, match.groups())) if result.get('exit_code') == 0 and match else None
+
+
+def claude_choices():
+    """Newest model of each family that the installed Claude Code supports."""
+    version = claude_cli_version()
+    supported = ([model for model, needs in family if not (needs and version and version < needs)]
+                 for family in CLAUDE_FAMILIES)
+    return [(models[0], models[0]) for models in supported if models]
+
+
+def _version_order(model):
+    # Release dates, as in claude-sonnet-4-5-20250929, are not version numbers.
+    return tuple(int(n) for n in re.findall(r'\d+', model) if len(n) < 4), model
+
+
+def newer_model(provider, model, *, catalog=None):
+    """Name the newest model of the same family if it is newer than this one, else None.
+
+    This is only for telling the developer. Nothing may switch a saved model.
+    """
+    family = re.search(r'(?<![a-z])(sonnet|opus|haiku|fable|sol|astra|luna|terra)(?![a-z])', model or '')
+    if not family:
+        return None
+    if provider == 'claude':
+        available = [choice for choice, _ in claude_choices()]
+    else:
+        details = codex_catalog_details() if catalog is None else catalog
+        available = [m for m, levels in details.items() if levels and m not in getattr(details, 'hidden', set())]
+    related = [m for m in available if re.search(r'(?<![a-z])' + family[1] + r'(?![a-z])', m)]
+    newest = max(related, key=_version_order, default=None)
+    return newest if newest and _version_order(newest)[0] > _version_order(model)[0] else None
+
+
 def model_choices(provider, role, *, catalog=None):
-    """Up to three discoverable model IDs; custom ID remains a separate option.
+    """The newest model ID of each family; custom ID remains a separate option.
 
     Labels are *exact CLI model IDs*, never ambiguous family nicknames.
     """
     if provider == 'claude':
-        return list(CLAUDE_MODELS)
+        return claude_choices()
     if provider != 'codex':
         raise ValueError('Unsupported provider')
     available = codex_catalog() if catalog is None else [m for m in catalog if m not in getattr(catalog, 'hidden', set())]
@@ -180,9 +231,7 @@ def model_choices(provider, role, *, catalog=None):
                    and _MODEL_ID.fullmatch(slug)
                    and re.search(r'(?<![a-z])' + family + r'(?![a-z])', slug)]
         if matched:
-            def version_order(value):
-                return (tuple(int(n) for n in re.findall(r'\d+', value)), value)
-            selected = max(matched, key=version_order)
+            selected = max(matched, key=_version_order)
             choices.append((selected, selected))
     return choices
 
@@ -268,15 +317,28 @@ def pick_model(provider, role, previous='', *, catalog=None, lang='en', options=
             options = [(m,m) for m in sorted(usable)[:3]]
     elif options is None:
         options = model_choices(provider,role)
-    default = previous if not model_selection_error(provider,previous,catalog=catalog,verified=verified) else None
-    default = default or (options[0][0] if options else None)
-    if previous and model_selection_error(provider,previous,catalog=catalog,verified=verified):
-        print('    '+model_selection_error(provider,previous,catalog=catalog,verified=verified))
+    problem = model_selection_error(provider,previous,catalog=catalog,verified=verified)
+    current = None if problem else previous
+    default = current or (options[0][0] if options else None)
+    if previous and problem:
+        print('    '+problem)
+    recommended = options[0][0] if options else None
+    if current and current not in [m for m,_ in options]:
+        options = [*options, (current,current)]
     for i,(model,label) in enumerate(options,1):
-        print(f'      {i}. {label}'+(t(' (recommended)',' (recommandé)') if i==1 else ''))
+        notes = [t('recommended','recommandé')] if model==recommended else []
+        if model==current:
+            notes.append(t('current','actuel'))
+        if provider=='claude' and '-fable-' in model:
+            notes.append(t('may use paid usage credits','peut consommer des crédits payants'))
+        print(f'      {i}. {label}'+(f' ({", ".join(notes)})' if notes else ''))
     manual = str(len(options)+1)
     numbers = {str(i): m for i,(m,_) in enumerate(options,1)}
     print(t(f'      {manual}. Custom model ID',f'      {manual}. Identifiant de modèle personnalisé'))
+    newer = newer_model(provider,current,catalog=catalog) if current else None
+    if newer:
+        print('    '+t(f'{newer} is newer than your current {current}. Press Enter to keep {current}.',
+                       f'{newer} est plus récent que votre modèle actuel, {current}. Appuyez sur Entrée pour garder {current}.'))
     suffix=t(f'[default: {default}]',f'[défaut : {default}]') if default else t('[required]','[requis]')
     question=t(f'    Choose model (1–{manual} or exact ID) {suffix}: ',f'    Choisissez le modèle (1–{manual} ou identifiant exact) {suffix} : ')
     while True:

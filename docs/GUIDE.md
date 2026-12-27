@@ -80,6 +80,12 @@ merely because another Gaston project uses it.
   and revisions; substantial implementation is delegated by default.
 
 Use `dev models` to modify the selected role models and reasoning effort later.
+Codex choices come from your installed Codex CLI. Claude choices come with each
+Gaston release, because Claude Code has no command that lists them, and match
+your Claude Code version. The menu marks your current model, and `dev models`
+and `dev init` say when a newer model of the same family exists. Gaston never
+switches your model by itself. Depending on your plan, Fable models can use paid
+usage credits, and a Builder runs without a prompt that asks first.
 Gaston uses exact model IDs, not a hardcoded Codex family name. Codex catalog
 metadata determines supported choices when available; an undocumented model
 and effort combination can require one isolated compatibility turn, which uses
