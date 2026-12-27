@@ -11,9 +11,12 @@ GUIDANCE = (
     'dependencies and native test scripts before choosing tooling. React Native/Expo is mobile, '
     'not automatically Flutter or a browser app; JavaScript is not automatically frontend; '
     'Python and PHP projects are not automatically Java backends. Use existing native runners '
-    'with fresh JUnit XML via run_native_project_tests. For React Native, Node.js, Python and PHP, '
+    'with fresh test results via run_native_project_tests. The verification plan uses the test command that a Go, Rust, .NET, '
+    'Android, Python, PHP, Ruby or JavaScript project already shows. Where it finds none, or the wrong one, '
     'define project-owned gaston-native-tests.json with native_unit and, for server behavior, native_integration checks '
-    '(exact argv, report paths, timeout). For React Native/Expo Android device acceptance define gaston-android-e2e.json '
+    '(exact argv, reports, timeout). '
+    'reports are JUnit, TRX, Jest or RSpec files, or stdout:go, stdout:cargo or stdout:tap for tools that only print results. '
+    'For React Native/Expo and native Android device acceptance define gaston-android-e2e.json '
     'with build_argv and a self-contained APK plus real Maestro flows. For stacks without '
     'a managed acceptance adapter, define exact required project-native checks and report any '
     'unavailable acceptance evidence rather than substituting unrelated Java, Flutter or browser '
@@ -23,6 +26,11 @@ GUIDANCE = (
 NODE_SERVERS = {'express','fastify','koa','@nestjs/core','@hapi/hapi','hono','restify'}
 WEB_LIBRARIES = {'react-dom','react-native-web','next','vite','@angular/core','vue','svelte',
                  '@sveltejs/kit','astro','nuxt','@remix-run/react','@playwright/test','playwright'}
+# Frameworks that serve pages without an index.html in the package itself.
+PAGE_FRAMEWORKS = {'next','nuxt','astro','@sveltejs/kit','@remix-run/react','@angular/core'}
+BROWSER_TEST_TOOLS = {'@playwright/test','playwright'}
+PLAYWRIGHT_CONFIGS = ('playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs',
+                      'playwright.config.cjs', 'playwright.config.mts', 'playwright.config.cts')
 SKIP = {'.git','.gaston','.agentic','.agents','.claude','.serena','.venv','venv','node_modules',
         'vendor','build','dist','target','.gradle','.dart_tool','.next','.expo','__pycache__',
         'Pods','coverage','.cache','.m2','.tox','.pytest_cache','examples','example','tests','test'}
@@ -109,13 +117,16 @@ def read_text(path):
         return ''
 
 
-def package(path):
+def read_manifest(path):
     try:
-        data = json.loads(read_text(path))
+        data=json.loads(read_text(path))
     except ValueError:
-        data = {}
-    if not isinstance(data,dict):
-        data = {}
+        return {}
+    return data if isinstance(data,dict) else {}
+
+
+def package(path):
+    data = read_manifest(path)
     deps = set()
     for key in ('dependencies','devDependencies','peerDependencies'):
         if isinstance(data.get(key),dict):
@@ -134,6 +145,10 @@ def is_flutter(directory):
     return bool(re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$',pubspec) or re.search(r'(?m)^flutter\s*:',pubspec))
 
 
+# Flutter creates and builds these; web/ is only the page that loads the app.
+FLUTTER_PLATFORMS = ('android','ios','linux','macos','web','windows')
+
+
 def is_mobile_app(directory):
     """Whether android/ below this folder is generated and owned by a mobile framework."""
     return is_flutter(directory) or is_native(package(Path(directory)/'package.json')[0])
@@ -147,17 +162,105 @@ def is_web(deps,scripts):
                 or 'web' in scripts and is_native(deps))
 
 
+def is_component_library(data, entries):
+    """Components that other applications import: there is no page to open in a browser."""
+    peers=data.get('peerDependencies')
+    return (isinstance(peers,dict) and not set(peers).isdisjoint({'react','vue','svelte','@angular/core'})
+            and not package_names(data) & (PAGE_FRAMEWORKS | BROWSER_TEST_TOOLS)
+            and entries.isdisjoint({'index.html','public','app','pages',*PLAYWRIGHT_CONFIGS}))
+
+
+def package_names(data):
+    return {name for key in ('dependencies','devDependencies') if isinstance(data.get(key),dict) for name in data[key]}
+
+
+GRADLE_FILES = ('build.gradle','build.gradle.kts','settings.gradle','settings.gradle.kts')
+ANDROID_BUILD = re.compile(r'com\.android\.(?:application|library|test|dynamic-feature|tools\.build)'
+                           r'|plugins\.(?:com\.)?android|^\s*android\s*\{',re.I|re.M)
+SERVER_BUILD = re.compile(r'org\.springframework\.boot|spring-?boot|ktor-?server|io\.ktor\.plugin|plugins\.ktor'
+                          r'|quarkus|micronaut|helidon|dropwizard|vertx',re.I)
+
+
+def _gradle_text(folder):
+    return '\n'.join(read_text(folder/name) for name in GRADLE_FILES)
+
+
+def is_android_build(folder, root):
+    """Whether a Gradle folder belongs to an Android app rather than a Java backend.
+
+    Android projects have several modules, and some hold only shared Kotlin
+    code. A module follows the build around it unless it is a server itself.
+    """
+    here,root=Path(folder),Path(root)
+    while here.is_relative_to(root):
+        text=_gradle_text(here)
+        if not any((here/name).is_file() for name in GRADLE_FILES):
+            return False
+        if SERVER_BUILD.search(text) and not ANDROID_BUILD.search(text):
+            return False
+        if ANDROID_BUILD.search(text):
+            return True
+        if any((here/name).is_file() for name in ('settings.gradle','settings.gradle.kts')):
+            # The root build file can be nearly empty; its modules say what it builds.
+            try:
+                modules=[_gradle_text(child) for child in sorted(here.iterdir()) if child.is_dir() and not child.is_symlink()]
+            except OSError:
+                return False
+            return any(map(ANDROID_BUILD.search,modules)) and not (here/'src').is_dir()
+        here=here.parent
+    return False
+
+
+# Languages without a managed runner of their own. Their tests run through the
+# command the project declares in gaston-native-tests.json.
+TEST_CONTRACT='gaston-native-tests.json'
+LANGUAGE_FILES = {'Go':{'go.mod'},'Rust':{'Cargo.toml'},'Elixir':{'mix.exs'},'C / C++':{'CMakeLists.txt','meson.build'},
+                  'Swift / Apple':{'Package.swift'},'Ruby':{'Gemfile'}}
+LANGUAGE_SUFFIXES = {'.NET':('.sln','.slnx','.csproj','.fsproj','.vbproj'),'Ruby':('.gemspec',),
+                     'Swift / Apple':('.xcodeproj','.xcworkspace')}
+# Each of these builds the packages below it, so they are not separate projects.
+NESTED_WITH_PARENT = frozenset({'Rust','Elixir','C / C++','Swift / Apple','Ruby','.NET','Android'})
+
+
+def languages(entries):
+    return ({label for label,names in LANGUAGE_FILES.items() if names & entries} |
+            {label for label,suffixes in LANGUAGE_SUFFIXES.items() if any(name.endswith(suffixes) for name in entries)})
+
+
+def is_browser_suite(deps, scripts, entries):
+    """A package that tests web pages but holds none.
+
+    Ask this only below a web application: the package then belongs to that
+    application. On its own, the same package is a project the developer keeps
+    for its tests.
+    """
+    if not (deps & BROWSER_TEST_TOOLS or 'test:e2e' in scripts or not entries.isdisjoint(PLAYWRIGHT_CONFIGS)):
+        return False
+    if deps & PAGE_FRAMEWORKS or is_native(deps) or 'index.html' in entries:
+        return False
+    # Vue and React projects can keep their page in public/ or src/.
+    return not (deps & (WEB_LIBRARIES-BROWSER_TEST_TOOLS | {'react'}) and entries & {'src','public','app','pages'})
+
+
+def hosts_pages(deps, scripts, entries):
+    """Whether a package is a web application itself, not only a browser test suite."""
+    return 'index.html' in entries or is_web(deps-BROWSER_TEST_TOOLS,{k:v for k,v in scripts.items() if k!='test:e2e'})
+
+
 def discover(root, *, max_depth=7, max_dirs=10000):
     root=Path(root).resolve()
     records=[]
     # Sets keep the cost of a folder independent of how many were found before it.
     covered_web=set()
+    web_applications=set()
     generated_native=set()
+    parents={}
     for index,(current,dirs,files) in enumerate(os.walk(root,topdown=True,followlinks=False)):
         if index>=max_dirs:
             break
         here=Path(current)
         depth=len(here.relative_to(root).parts)
+        entries={name for name in (*dirs,*files) if not (here/name).is_symlink()}
         dirs[:]=sorted(d for d in dirs if d not in SKIP and not (here/d).is_symlink()) if depth<max_depth else []
         if here in generated_native or here!=root and is_dependency_copy(here,dirs,files):
             dirs[:]=[]
@@ -166,20 +269,25 @@ def discover(root, *, max_depth=7, max_dirs=10000):
         labels=set()
         if 'package.json' in names:
             deps,scripts=package(here/'package.json')
+            web=(is_web(deps,scripts) and not is_component_library(read_manifest(here/'package.json'),entries))
+            if web and is_browser_suite(deps,scripts,entries) and not web_applications.isdisjoint(here.parents):
+                web=False
+            elif web and hosts_pages(deps,scripts,entries):
+                web_applications.add(here)
             if is_native(deps):
                 labels.add('Expo' if 'expo' in deps else 'React Native')
                 generated_native.update((here/'android',here/'ios'))
             if deps & NODE_SERVERS:
                 labels.add('Node.js backend')
-            elif not is_native(deps) and not is_web(deps,scripts):
+            elif not is_native(deps) and not web and not (is_web(deps,scripts) and is_browser_suite(deps,scripts,entries)):
                 labels.add('JavaScript / TypeScript package')
-            if is_web(deps,scripts):
+            if web:
                 labels.add('Web frontend / full stack')
         if 'pubspec.yaml' in names and re.search(r'(?m)^\s*sdk\s*:\s*flutter\s*(?:#.*)?$|^flutter\s*:',read_text(here/'pubspec.yaml')):
             labels.add('Flutter')
-            generated_native.update((here/'android',here/'ios'))
+            generated_native.update(here/name for name in FLUTTER_PLATFORMS)
         if names & {'pom.xml','build.gradle','build.gradle.kts'}:
-            labels.add('Java / JVM')
+            labels.add('Android' if 'pom.xml' not in names and is_android_build(here,root) else 'Java / JVM')
         if names & {'manage.py','pyproject.toml','requirements.txt','Pipfile','setup.py','setup.cfg'}:
             manifest='\n'.join(read_text(here/name) for name in ('pyproject.toml','requirements.txt','Pipfile'))
             if 'manage.py' in names or re.search(r'(?i)\bdjango\b',manifest):
@@ -197,6 +305,19 @@ def discover(root, *, max_depth=7, max_dirs=10000):
         if 'index.html' in names and here not in covered_web and covered_web.isdisjoint(here.parents):
             if not labels:
                 labels.add('Static website')
+        found=languages(entries)
+        if labels and not entries & {'config.ru','Rakefile'}:
+            found.discard('Ruby')  # A Gemfile beside an app usually only installs its release tools.
+        labels|=found
+        if 'pubspec.yaml' in names and 'Flutter' not in labels and not any('Flutter' in parents.get(p,()) for p in here.parents):
+            labels.add('Dart')
+        labels-={label for label in labels & NESTED_WITH_PARENT if any(label in parents.get(p,()) for p in here.parents)}
+        if TEST_CONTRACT in names and not labels:
+            labels.add('Project tests')
+        if labels:
+            parents[here]=labels
+            if 'Static website' in labels:
+                web_applications.add(here)
         if labels & {'Web frontend / full stack','Static website'}:
             covered_web.add(here)
         if labels:

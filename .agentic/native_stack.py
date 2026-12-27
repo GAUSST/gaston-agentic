@@ -1,4 +1,4 @@
-"""Project-native checks for Node, React Native, Python and PHP.
+"""Project-native checks for every language without a managed runner of its own.
 
 Test commands are project-owned. Discovery never executes them or installs tools.
 A declared integration suite is separate from unit and device acceptance.
@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 
@@ -16,13 +18,105 @@ import stack_inventory
 
 BACKENDS={'Node.js backend','Django','FastAPI','Flask','PHP','Laravel','Symfony','Python'}
 MOBILE={'React Native','Expo'}
+# Files whose change can alter how the project behaves, for languages where
+# Gaston only runs the command that the project declares.
+LANGUAGES={'JavaScript / TypeScript package':{'.js','.mjs','.cjs','.jsx','.ts','.mts','.cts','.tsx','.vue','.svelte'},
+           'Go':{'.go','.mod','.sum'},'Rust':{'.rs','.toml'},'Ruby':{'.rb','.gemspec','.rake','.erb'},
+           '.NET':{'.cs','.fs','.vb','.csproj','.fsproj','.vbproj','.sln','.slnx','.razor','.cshtml','.props','.targets'},
+           'Swift / Apple':{'.swift','.m','.mm','.h','.storyboard','.xib','.pbxproj'},'Dart':{'.dart'},
+           'Elixir':{'.ex','.exs','.eex','.heex'},'C / C++':{'.c','.cc','.cpp','.cxx','.h','.hh','.hpp','.cmake'},
+           'Android':{'.kt','.kts','.java','.xml','.gradle','.toml','.pro'}}
+DEVICE={*MOBILE,'Android','Swift / Apple'}
 KINDS={'native_unit','native_integration'}
-DESCRIPTOR='gaston-native-tests.json'
+DESCRIPTOR=stack_inventory.TEST_CONTRACT
 
 
 def components(root):
     return [row for row in stack_inventory.discover(root)
             if set(row['technologies']) & (BACKENDS|MOBILE)]
+
+
+def tested_components(root):
+    """Every project that is tested by its own command, in any language."""
+    rows=[]
+    for row in stack_inventory.discover(root):
+        labels=set(row['technologies'])
+        if labels & (BACKENDS|MOBILE|set(LANGUAGES)):rows.append(row)
+        # Java and Flutter have managed runners; anything else can declare a command.
+        elif not labels & {'Java / JVM','Flutter'} and (Path(root)/row['path']/DESCRIPTOR).is_file():rows.append(row)
+    return rows
+
+
+def managed(labels):
+    """Stacks whose server or device behavior Gaston already knows how to ask for."""
+    return bool(set(labels) & (BACKENDS|MOBILE))
+
+
+def relevant(labels, path):
+    suffixes=set().union(*(LANGUAGES[label] for label in labels if label in LANGUAGES))
+    return Path(path).suffix.lower() in suffixes
+
+
+def suggest(root, project, labels):
+    """The command this project already uses for its tests, with results Gaston can read.
+
+    Only what the project's own files show. None means the developer or the
+    Lead has to name the command.
+    """
+    folder=Path(root)/project;labels=set(labels)
+    def has(*names):return any((folder/name).exists() for name in names)
+    def check(argv,*reports):return {'argv':argv,'reports':list(reports)}
+    if 'Go' in labels:return check(['go','test','-count=1','-json','./...'],'stdout:go')
+    if 'Rust' in labels:
+        workspace=['--workspace'] if '[workspace]' in stack_inventory.read_text(folder/'Cargo.toml') else []
+        return check(['cargo','test','--offline','--no-fail-fast',*workspace],'stdout:cargo')
+    if '.NET' in labels:return check(['dotnet','test','--logger','trx','--results-directory','{results}'],'results:**/*.trx')
+    if 'Android' in labels:
+        runner='./gradlew' if has('gradlew') else 'gradle'
+        return check([runner,'--offline','--no-build-cache','cleanTestDebugUnitTest','testDebugUnitTest','--continue'],
+                     '**/build/test-results/testDebugUnitTest/*.xml')
+    if 'Swift / Apple' in labels:
+        return check(['swift','test','--parallel','--xunit-output','{results}/tests.xml'],'results:*.xml') if has('Package.swift') else None
+    if labels & {'Python','Django','FastAPI','Flask'}:
+        text=' '.join(stack_inventory.read_text(folder/name) for name in ('pyproject.toml','requirements.txt','requirements-dev.txt','Pipfile','setup.cfg','tox.ini'))
+        if 'pytest' in text or has('pytest.ini','conftest.py','tests/conftest.py'):
+            local=next((name for name in ('.venv/Scripts/python.exe','.venv/bin/python','venv/Scripts/python.exe','venv/bin/python') if has(name)),None)
+            return check([local or ('python' if os.name=='nt' else 'python3'),'-m','pytest','--junitxml={results}/tests.xml'],'results:tests.xml')
+        return None
+    if labels & {'PHP','Laravel','Symfony'}:
+        for tool in ('pest','phpunit'):
+            if has('vendor/bin/'+tool):return check(['vendor/bin/'+tool,'--log-junit','{results}/tests.xml'],'results:tests.xml')
+        return None
+    if 'Ruby' in labels:
+        if has('.rspec','spec'):return check(['bundle','exec','rspec','--format','json','--out','{results}/tests.json'],'results:tests.json')
+        if has('bin/rails'):return check(['bin/rails','test','-v'],'stdout:minitest')
+        return check(['bundle','exec','rake','test','TESTOPTS=-v'],'stdout:minitest') if has('Rakefile') and has('test') else None
+    words=_single_test_command(stack_inventory.package(folder/'package.json')[1]) if has('package.json') else []
+    local=['npm','exec','--offline','--']
+    runner,given=(words[0],words[1:]) if words else (None,[])
+    if any(x.split('=')[0] in ('--reporter','--outputFile','--json','--test-reporter','--test-reporter-destination','--watch','--watchAll') for x in given):
+        return None  # These decide where the results go, or never finish.
+    if runner=='vitest':
+        return check([*local,'vitest','run','--reporter=junit','--outputFile={results}/tests.xml',*given[given[:1]==['run']:]],'results:tests.xml')
+    if runner=='jest':
+        return check([*local,'jest','--ci','--json','--outputFile={results}/tests.json',*given],'results:tests.json')
+    if runner=='node' and given[:1]==['--test']:
+        return check(['node','--test','--test-reporter=tap',*given[1:]],'stdout:tap')
+    return None
+
+
+def _single_test_command(scripts):
+    """The words of the test script, or nothing when it does more than run one tool.
+
+    Preparation and extra checks belong to the project's tests. A command that
+    leaves them out would call itself complete, so the project declares its own.
+    """
+    script=scripts.get('test','')
+    if not isinstance(script,str) or 'pretest' in scripts or 'posttest' in scripts:return []
+    unquoted=re.sub(r'"[^"$`\\\\]*"|\'[^\']*\'','',script)
+    if re.search(r'[&|;<>()$`*?\[\]{}~\\\\"\'\n%]',unquoted):return []
+    words=shlex.split(script)
+    return words[1:] if words[:1]==['npx'] else words
 
 
 def descriptor(root, project):
@@ -55,6 +149,23 @@ def gates(root, project):
     except (OSError,ValueError,TypeError):
         # Planner represents missing/invalid required configuration as a coverage gap.
         return {}
+
+
+def contracts(root, project, labels=None):
+    """What to run for this project: its own declaration, or the command its files show.
+
+    A declaration that cannot be read counts as nothing. Guessing around it
+    would test something other than what the project asked for.
+    """
+    try:
+        declared=descriptor(root,project)
+    except (OSError,ValueError,TypeError):
+        return {}
+    if 'native_unit' in declared:return declared
+    if labels is None:
+        labels=next((row['technologies'] for row in tested_components(root) if row['path']==project),())
+    command=suggest(root,project,labels) if labels else None
+    return {**declared,**({'native_unit':{**command,'timeout_seconds':600}} if command else {})}
 
 
 def python_executable(folder):

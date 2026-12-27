@@ -419,13 +419,14 @@ def persist_verification_log(log_dir, stdout, stderr):
         return None
 
 
-def run_verification_process(argv, *, cwd, env=None, timeout=60, output_limit=9000, cancel_event=None, job_name=None, log_dir=None):
+def run_verification_process(argv, *, cwd, env=None, timeout=60, output_limit=9000, cancel_event=None, job_name=None, log_dir=None, input_text=None):
     """Bound execution and cleanup without waiting for inherited output-pipe EOF.
 
     Disk-backed private output handles survive a descendant retaining stdout
     without making the MCP thread wait for EOF. Standard input is never the
-    MCP protocol. Windows uses an assigned Job Object; POSIX uses an isolated
-    process group. The real command exit code is collected before cleanup.
+    MCP protocol: it is empty, or the short ``input_text``. Windows uses an
+    assigned Job Object; POSIX uses an isolated process group. The real command
+    exit code is collected before cleanup.
     """
     import json
     import locale
@@ -438,7 +439,8 @@ def run_verification_process(argv, *, cwd, env=None, timeout=60, output_limit=90
     proc = job = None
     assigned = False
     encoding = locale.getpreferredencoding(False)
-    with tempfile.TemporaryFile(mode='w+b') as out, tempfile.TemporaryFile(mode='w+b') as err:
+    with tempfile.TemporaryFile(mode='w+b') as out, tempfile.TemporaryFile(mode='w+b') as err, \
+         tempfile.TemporaryFile(mode='w+b') as given:
         try:
             if cancel_event is not None and cancel_event.is_set():
                 result['reason'] = 'cancelled'
@@ -450,9 +452,11 @@ def run_verification_process(argv, *, cwd, env=None, timeout=60, output_limit=90
                     # unassigned intermediary. The gate cannot launch before
                     # the parent explicitly releases it after job assignment.
                     gate = ("import json, subprocess, sys\n"
-                            "if sys.stdin.buffer.read(1) != b'1': sys.exit(125)\n"
+                            "released = sys.stdin.buffer.read()\n"
+                            "if released[:1] != b'1': sys.exit(125)\n"
+                            "source = {'input': released[1:]} if released[1:] else {'stdin': subprocess.DEVNULL}\n"
                             "try:\n"
-                            "    sys.exit(subprocess.call(json.loads(sys.argv[1]), stdin=subprocess.DEVNULL))\n"
+                            "    sys.exit(subprocess.run(json.loads(sys.argv[1]), **source).returncode)\n"
                             "except OSError as exc:\n"
                             "    print(str(exc), file=sys.stderr); sys.exit(127)\n")
                     proc = subprocess.Popen(
@@ -460,10 +464,13 @@ def run_verification_process(argv, *, cwd, env=None, timeout=60, output_limit=90
                         stdin=subprocess.PIPE, **kwargs)
                     job.assign(proc)
                     assigned = True
-                    proc.stdin.write(b'1')
+                    proc.stdin.write(b'1' + (input_text or '').encode('utf-8'))
                     proc.stdin.close()
                 else:
-                    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, **kwargs)
+                    # A file, unlike a pipe, cannot block if the tool never reads it.
+                    given.write((input_text or '').encode('utf-8'))
+                    given.seek(0)
+                    proc = subprocess.Popen(argv, stdin=given if input_text else subprocess.DEVNULL, **kwargs)
                 while True:
                     if cancel_event is not None and cancel_event.is_set():
                         result['reason'] = 'cancelled'

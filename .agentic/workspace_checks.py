@@ -27,8 +27,7 @@ GENERATED_FORMS = {
     'web_e2e': [(['npm','exec','--offline','--','playwright','test'],1200,'web'),
                 (['npm','exec','--','playwright','test'],1200,'web')],
 }
-CONFIGS = ('playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs',
-           'playwright.config.cjs', 'playwright.config.mts', 'playwright.config.cts')
+CONFIGS = stack_inventory.PLAYWRIGHT_CONFIGS
 TEST_PATTERN = re.compile(r'\.(?:spec|test)\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)$')
 
 
@@ -48,13 +47,19 @@ def installed_package(root: Path, folder: Path, entry: str) -> Path | None:
     return None
 
 
-def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
-    """Find package-based web projects and standalone static HTML sites."""
+def web_layout(root: Path, *, max_depth=7, max_dirs=10000) -> tuple[list[str], dict[str, str]]:
+    """Find the web applications, and the test packages inside them with their application.
+
+    Applications are package-based projects and standalone static sites. A test
+    package with no application around it is listed as a project of its own.
+    """
     root = Path(root).resolve()
     # Paths, so each folder only looks up its own ancestors. Comparing it with
     # every project found so far takes minutes once a workspace holds thousands
     # of generated HTML folders.
     found: set[Path] = set()
+    applications: set[Path] = set()
+    suites: dict[Path, Path] = {}
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         here = Path(current)
@@ -62,29 +67,64 @@ def web_projects(root: Path, *, max_depth=7, max_dirs=10000) -> list[str]:
         count += 1
         if count > max_dirs:
             break
+        entries = {*dirs, *files}
         dirs[:] = sorted(d for d in dirs if d not in SKIP_SCAN_DIRS and
                          not (here/d).is_symlink()) if depth < max_depth else []
         if here != root and stack_inventory.is_dependency_copy(here, dirs, files):
             dirs[:] = []
             continue
+        if 'web' in dirs and stack_inventory.is_flutter(here):
+            dirs.remove('web')
         if 'package.json' not in files:
             # Avoid nested public/index.html and fixtures inside known web apps.
             if ('index.html' in files and not (here/'index.html').is_symlink()
                     and here not in found and found.isdisjoint(here.parents)):
                 found.add(here)
+                applications.add(here)
             continue
         # React Native is not a browser app unless real web markers also exist.
         deps,scripts=stack_inventory.package(here/'package.json')
-        if (any((here/config).is_file() for config in CONFIGS)
-                or stack_inventory.is_web(deps,scripts)):
-            found.add(here)
-    return sorted((path.relative_to(root).as_posix() for path in found), key=lambda s:(len(Path(s).parts),s))
+        if not (any((here/config).is_file() for config in CONFIGS)
+                or stack_inventory.is_web(deps,scripts)
+                and not stack_inventory.is_component_library(stack_inventory.read_manifest(here/'package.json'),entries)):
+            continue
+        if stack_inventory.is_browser_suite(deps,scripts,entries):
+            owner=next((parent for parent in here.parents if parent in applications),None)
+            if owner is not None:
+                suites[here]=owner
+                continue
+        elif stack_inventory.hosts_pages(deps,scripts,entries):
+            applications.add(here)
+            # The walk skips these folders, which also hold unrelated fixtures.
+            for tests in (here/'test',here/'tests'):
+                if (tests/'package.json').is_file() and not tests.is_symlink():
+                    deps,scripts=stack_inventory.package(tests/'package.json')
+                    if stack_inventory.is_browser_suite(deps,scripts,set(os.listdir(tests))):
+                        suites[tests]=here
+        found.add(here)
+    def name(path): return path.relative_to(root).as_posix()
+    return (sorted(map(name,found), key=lambda s:(len(Path(s).parts),s)),
+            {name(suite):name(owner) for suite,owner in sorted(suites.items())})
 
 
-def _test_files(here: Path) -> bool:
-    """Require a real test filename, not just a blank config or directory."""
-    for name in ('tests','e2e','playwright'):
-        folder=here/name
+def web_projects(root: Path, **limits) -> list[str]:
+    """The web applications of this workspace."""
+    return web_layout(root,**limits)[0]
+
+
+def browser_test_folders(root: Path) -> list[str]:
+    """Every folder whose Playwright tests can run: applications and their test packages."""
+    applications,suites=web_layout(root)
+    return applications+list(suites)
+
+
+def _test_files(here: Path, *, whole_package: bool = False) -> bool:
+    """Require a real test filename, not just a blank config or directory.
+
+    A test package may keep its tests anywhere. In an application, files outside
+    these folders can be unit tests of another runner.
+    """
+    for folder in ((here,) if whole_package else ())+(here/'tests',here/'e2e',here/'playwright'):
         if folder.is_dir():
             for current, dirs, files in os.walk(folder,followlinks=False):
                 dirs[:] = [d for d in dirs if d not in SKIP_SCAN_DIRS and
@@ -92,6 +132,12 @@ def _test_files(here: Path) -> bool:
                 if any(TEST_PATTERN.search(f) for f in files):
                     return True
     return False
+
+
+def has_browser_tests(root: Path, folder: str, suites=None) -> bool:
+    here=Path(root)/folder
+    suites=web_layout(root)[1] if suites is None else suites
+    return any((here/name).is_file() for name in CONFIGS) and _test_files(here,whole_package=folder in suites)
 
 
 def _legacy_generated(check: dict) -> bool:
@@ -122,7 +168,7 @@ def discover(root: Path, cfg: dict) -> tuple[list[dict], dict]:
     """Generate deterministic gates for every discovered application repository."""
     root=Path(root).resolve()
     stacks=discover_stacks(root)
-    web=web_projects(root)
+    web,suites=web_layout(root)
     e2e=cfg.get('preferences',{}).get('mobile_e2e','maestro')
     generated=[]
     for idx, rel in enumerate(stacks['java']):
@@ -143,11 +189,10 @@ def discover(root: Path, cfg: dict) -> tuple[list[dict], dict]:
                       'patrol':['patrol','test'],
                       'integration_test':['flutter','test','integration_test']}
             generated.append(_gate(_unique_name('mobile_e2e',idx,rel),rel,commands[e2e],1800,area='mobile'))
-    for rel in web:
-        here=root/rel
+    for rel in [*web,*suites]:
         # Don't register a browser gate if no tests exist; the Lead must flag
         # coverage as missing, and the Lead should author meaningful tests.
-        if not any((here/name).is_file() for name in CONFIGS) or not _test_files(here):
+        if not has_browser_tests(root,rel,suites):
             continue
         # --offline blocks npm from downloading or installing at verification time.
         generated.append(_gate('web_e2e' if not any(g['name']=='web_e2e' for g in generated)
@@ -158,6 +203,7 @@ def discover(root: Path, cfg: dict) -> tuple[list[dict], dict]:
     if not web and not any(g['name']=='web_e2e' for g in generated) and _test_files(harness):
         generated.append(_gate('web_e2e', project_state_name() + '/local/playwright-tests',
                               ['npm','exec','--offline','--','playwright','test'],1200,area='web'))
+    # A list of applications only. Test packages belong to one and are kept apart.
     project={'java':stacks['java'], 'flutter':stacks['flutter'], 'web':web}
     return generated, project
 

@@ -461,7 +461,7 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
     """
     root = Path(root).resolve()
     java, flutter, react_native = set(), set(), set()
-    from stack_inventory import package, is_native, is_flutter, is_dependency_copy
+    from stack_inventory import package, is_native, is_flutter, is_dependency_copy, is_android_build
     count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         directory = Path(current)
@@ -481,7 +481,7 @@ def discover_stacks(root, *, max_depth=7, max_directories=10000):
         if relative_name == '.': relative_name = '.'
         if 'package.json' in names and is_native(package(directory/'package.json')[0]):
             react_native.add(relative_name)
-        if any(f in names for f in ('pom.xml', 'build.gradle', 'build.gradle.kts')):
+        if 'pom.xml' in names or (names & {'build.gradle', 'build.gradle.kts'} and not is_android_build(directory, root)):
             java.add(relative_name)
         if 'pubspec.yaml' in names:
             if is_flutter(directory):

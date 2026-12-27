@@ -190,17 +190,18 @@ class PlaywrightTests(unittest.TestCase):
 
 class ModelMenuTests(unittest.TestCase):
     def test_claude_models_use_explicit_ids_without_account_default(self):
-        with patch.object(model_menu,'claude_cli_version',return_value=None):
+        with patch.object(model_menu,'claude_cli_version',return_value=None), \
+             patch.object(model_menu,'claude_installed_models',return_value=()):
             self.assertEqual([v for v,_ in model_menu.model_choices('claude','reviewer')],
                              ['claude-sonnet-5-6','claude-opus-5-6','claude-haiku-5-5','claude-fable-5-2'])
             self.assertEqual(model_menu.recommended_model('claude','reviewer'),'claude-sonnet-5-6')
-        self.assertNotIn('',[v for v,_ in model_menu.model_choices('claude','builder')])
+            self.assertNotIn('',[v for v,_ in model_menu.model_choices('claude','builder')])
 
     def test_codex_model_family_catalog_has_no_frozen_versions(self):
         catalog=['gpt-6-luna','gpt-6.1-sol','gpt-6-astra','gpt-5.6-sol']
         self.assertEqual(model_menu.model_choices('codex','builder',catalog=catalog),
-                         [('gpt-6-luna','gpt-6-luna'),
-                          ('gpt-6.1-sol','gpt-6.1-sol'),
+                         [('gpt-6.1-sol','gpt-6.1-sol'),
+                          ('gpt-6-luna','gpt-6-luna'),
                           ('gpt-6-astra','gpt-6-astra')])
         self.assertEqual(model_menu.model_choices('codex','reviewer',catalog=catalog)[0],
                          ('gpt-6.1-sol','gpt-6.1-sol'))
@@ -210,8 +211,8 @@ class ModelMenuTests(unittest.TestCase):
     def test_model_picker_uses_new_exact_ids_without_pinning_versions(self):
         catalog=['gpt-7-luna','gpt-7.2-sol','gpt-7.1-astra']
         self.assertEqual(model_menu.model_choices('codex','builder',catalog=catalog),
-                         [('gpt-7-luna','gpt-7-luna'),
-                          ('gpt-7.2-sol','gpt-7.2-sol'),
+                         [('gpt-7.2-sol','gpt-7.2-sol'),
+                          ('gpt-7-luna','gpt-7-luna'),
                           ('gpt-7.1-astra','gpt-7.1-astra')])
         self.assertFalse(any(label in ('Luna','Sol','Astra')
                              for _,label in model_menu.model_choices('codex','builder',catalog=catalog)))

@@ -1,6 +1,6 @@
 """Model selection and per-model CLI reasoning capability checks.
 
-Claude choices use explicit published IDs. Codex's local, experimental ``codex debug models``
+Claude choices are the exact IDs that the installed Claude Code reports. Codex's local, experimental ``codex debug models``
 metadata is the normal source of supported per-model efforts. Hidden catalog
 entries remain available for exact ID input. If metadata is missing, a single
 explicitly selected pair can be checked with an ephemeral Codex turn. Neither
@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import terminal_ui as ui
 
-# Claude Code has no command that lists its models, so Gaston releases carry the
+# Used only when the installed Claude Code does not say which models it offers:
 # published IDs, newest first in each family, with the first Claude Code version
 # that supports them. See https://code.claude.com/docs/en/model-config
 CLAUDE_FAMILIES = (
@@ -113,7 +113,7 @@ _CODEX_DIRECT_TIMEOUT = 180
 _CODEX_OUTPUT_LIMIT = 2 * 1024 * 1024
 
 
-def _run_codex_probe(argv, *, cwd, timeout, program='codex'):
+def _run_codex_probe(argv, *, cwd, timeout, program='codex', input_text=None):
     """Use the same native launcher and bounded owned runner as verification.
 
     On Windows npm's Codex entry point is often a .cmd shim. Running the bare
@@ -126,7 +126,7 @@ def _run_codex_probe(argv, *, cwd, timeout, program='codex'):
             return {'exit_code': None, 'reason': 'cli_unavailable'}
         command, env, _ = prepare_subprocess([executable, *argv])
         result = run_verification_process(command, cwd=cwd, env=env, timeout=timeout,
-                                          output_limit=_CODEX_OUTPUT_LIMIT)
+                                          output_limit=_CODEX_OUTPUT_LIMIT, input_text=input_text)
         if any(len(result.get(stream, '')) >= _CODEX_OUTPUT_LIMIT for stream in ('stdout', 'stderr')):
             return {'exit_code': None, 'reason': 'output_limit'}
         return result
@@ -183,8 +183,60 @@ def claude_cli_version():
     return tuple(map(int, match.groups())) if result.get('exit_code') == 0 and match else None
 
 
+# The question the Claude Agent SDK asks at startup. Claude Code answers it without
+# a prompt, a sign-in or a model call. Leaving out the user's settings keeps their
+# hooks from running and their MCP servers from starting.
+_CLAUDE_MODELS_ARGV = ('-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+                       '--no-session-persistence', '--setting-sources=', '--strict-mcp-config')
+_CLAUDE_MODELS_REQUEST = '{"type":"control_request","request_id":"gaston","request":{"subtype":"initialize"}}\n'
+
+
+def _claude_family(model):
+    """The name in an ID such as claude-opus-5-6 or the older claude-3-opus-20240229."""
+    match = re.search(r'-([a-z]+)(?=-|$)', model)
+    return match[1] if match else None
+
+
+def parse_claude_models(output):
+    """Return the exact model IDs in Claude Code's answer, or () if it has none."""
+    for line in output.splitlines():
+        try:
+            answer = json.loads(line)['response']['response']['models']
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(answer, list):
+            continue
+        # "[1m]" selects a longer context of the same model. Names of other
+        # providers, such as Bedrock's, are not IDs that Gaston can save.
+        found = (str(entry.get('resolvedModel') or '').removesuffix('[1m]') for entry in answer if isinstance(entry, dict))
+        return tuple(dict.fromkeys(model for model in found if valid_model_id('claude', model)))
+    return ()
+
+
+@lru_cache(maxsize=1)
+def claude_installed_models():
+    """Ask the installed Claude Code which models it offers. () means it did not say."""
+    try:
+        with tempfile.TemporaryDirectory(prefix='gaston-claude-models-') as tmp:
+            result = _run_codex_probe(_CLAUDE_MODELS_ARGV, cwd=tmp, timeout=30, program='claude',
+                                      input_text=_CLAUDE_MODELS_REQUEST)
+    except OSError:
+        return ()
+    return parse_claude_models(result.get('stdout') or '') if result.get('exit_code') == 0 else ()
+
+
 def claude_choices():
     """Newest model of each family that the installed Claude Code supports."""
+    newest = {}
+    for model in claude_installed_models():
+        family = _claude_family(model)
+        if family and (family not in newest or _version_order(model) > _version_order(newest[family])):
+            newest[family] = model
+    if newest:
+        # Known families keep their place, so the recommended one stays the same.
+        order = [_claude_family(models[0][0]) for models in CLAUDE_FAMILIES]
+        ranked = sorted(newest, key=lambda family: order.index(family) if family in order else len(order))
+        return [(newest[family], newest[family]) for family in ranked]
     version = claude_cli_version()
     supported = ([model for model, needs in family if not (needs and version and version < needs)]
                  for family in CLAUDE_FAMILIES)
@@ -201,14 +253,15 @@ def newer_model(provider, model, *, catalog=None):
 
     This is only for telling the developer. Nothing may switch a saved model.
     """
-    family = re.search(r'(?<![a-z])(sonnet|opus|haiku|fable|sol|astra|luna|terra)(?![a-z])', model or '')
+    if provider == 'claude':
+        family = _claude_family(model or '')
+        newest = next((choice for choice, _ in claude_choices() if family and _claude_family(choice) == family), None)
+        return newest if newest and _version_order(newest)[0] > _version_order(model)[0] else None
+    family = re.search(r'(?<![a-z])(sol|astra|luna|terra)(?![a-z])', model or '')
     if not family:
         return None
-    if provider == 'claude':
-        available = [choice for choice, _ in claude_choices()]
-    else:
-        details = codex_catalog_details() if catalog is None else catalog
-        available = [m for m, levels in details.items() if levels and m not in getattr(details, 'hidden', set())]
+    details = codex_catalog_details() if catalog is None else catalog
+    available = [m for m, levels in details.items() if levels and m not in getattr(details, 'hidden', set())]
     related = [m for m in available if re.search(r'(?<![a-z])' + family[1] + r'(?![a-z])', m)]
     newest = max(related, key=_version_order, default=None)
     return newest if newest and _version_order(newest)[0] > _version_order(model)[0] else None
@@ -224,7 +277,9 @@ def model_choices(provider, role, *, catalog=None):
     if provider != 'codex':
         raise ValueError('Unsupported provider')
     available = codex_catalog() if catalog is None else [m for m in catalog if m not in getattr(catalog, 'hidden', set())]
-    families = ('luna', 'sol', 'astra') if role == 'builder' else ('sol', 'astra', 'luna')
+    # Sol first for both roles: Codex describes Luna as a model for easier tasks,
+    # and it is reported to stop without editing on long Builder instructions.
+    families = ('sol', 'luna', 'astra') if role == 'builder' else ('sol', 'astra', 'luna')
     choices = []
     for family in families:
         matched = [slug for slug in available if isinstance(slug, str)
