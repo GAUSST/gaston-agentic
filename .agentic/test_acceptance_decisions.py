@@ -211,11 +211,16 @@ class DeveloperDecisionTests(AcceptanceCase):
     def test_accepted_work_still_names_the_missing_check(self):
         self.assertEqual(self.assess()['status'], 'incomplete')
         out = self.agree()
-        self.assertEqual((out['status'], out['accepted_without']), ('ready', ['Browser tests for this project']), out)
+        self.assertEqual((out['status'], out.get('accepted_without')), ('ready', ['Browser tests for this project']), out)
         summary = self.assess()
         self.assertEqual((summary['status'], summary['coverage']), ('pass', 'accepted_with_exceptions'))
         self.assertEqual(summary['accepted_without']['web_e2e:.']['state'], 'not set up')
         self.assertIn('- Browser tests for this project: not set up. You accepted the work without it', eng.acceptance_lines(self.folder, self.plan))
+
+    def test_the_question_stays_readable_on_windows(self):
+        with patch('platform_compat.protect_private_path') as protect:
+            self.ask()
+        self.assertEqual([call.args[0].suffix for call in protect.call_args_list], ['', '.json'])
 
     def test_nobody_else_can_answer(self):
         question = self.ask()['approval_prompt']
@@ -230,7 +235,8 @@ class DeveloperDecisionTests(AcceptanceCase):
 
     def test_an_answer_covers_only_what_was_asked(self):
         self.plan['missing_gates'].append('native_unit:. (gaston-native-tests.json)')
-        self.assertEqual(self.agree()['status'], 'ready')
+        out = self.agree()
+        self.assertEqual(out['status'], 'ready', out)
         self.assertEqual(self.ask('native_unit:. (gaston-native-tests.json)', 'yes, fine without')['status'], 'blocked')
         self.assertEqual(self.assess()['missing_configured_gates'], ['native_unit:. (gaston-native-tests.json)'])
 
@@ -253,7 +259,8 @@ class DeveloperDecisionTests(AcceptanceCase):
         self.plan = {'selected_checks': [{'name': GATE, 'cwd': '.', 'native_contract': CONTRACT}], 'missing_gates': []}
         self.run_checks(outcomes(a='pass', b='fail'))
         self.assertIn('(b)', self.ask(GATE)['approval_prompt'])
-        self.assertEqual(self.agree(GATE)['status'], 'ready')
+        out = self.agree(GATE)
+        self.assertEqual(out['status'], 'ready', out)
         self.assertEqual(self.assess()['status'], 'pass')
         self.assertEqual(self.run_checks(outcomes(a='fail', b='fail'))['status'], 'fail')
 
