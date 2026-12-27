@@ -18,6 +18,41 @@ import orchestration as orch
 import task_runtime
 
 
+# A shell started with an empty command string, as Codex and PowerShell log it.
+EMPTY_COMMAND=re.compile(r"""(?:-l?c|-command)\s+(?:''|"")\s*$""",re.I)
+
+
+def workspace_facts(root, project):
+    """Tell the Builder what it would otherwise mistake for a blocker."""
+    facts=['Serena is optional. If its tools are missing or fail, search and read files with your other tools and go on.']
+    repos=eng.workspace_git.repositories(root,project if isinstance(project,dict) else {})
+    root=Path(root).resolve()
+    if root not in repos and not (root/'.git').exists():
+        nested=[p.relative_to(root).as_posix() for p in repos]
+        facts.append('The workspace root is not a Git repository, and that is expected. '
+                     +('Run Git only inside: '+', '.join(nested[:20])+(' and others' if len(nested)>20 else '')+'.' if nested
+                       else 'Work without Git; Gaston tracks your file changes itself.'))
+    return '\nWORKSPACE FACTS (none of these is a reason to stop): '+' '.join(facts)+'\n'
+
+
+def no_work_message(outcome):
+    """Explain in plain words that the Builder quit, for the Lead to pass on.
+
+    Advice only: the developer chooses the model, Gaston never switches it.
+    """
+    options=outcome.get('requested_options') or {}
+    model=options.get('model') or 'its current model'
+    empty=((outcome.get('native_log_observations') or {}).get('events') or {}).get('command_execution_empty',0)
+    text=f'The Builder ({model}) stopped without reporting any change'
+    if empty:text+=f', after running {empty} empty command'+('s' if empty>1 else '')
+    text+='.'
+    if outcome.get('provider')=='codex' and re.search(r'(?<![a-z])luna(?![a-z])',model):
+        text+=(' Codex users report the same with Luna models on long instructions. '
+               'Choosing a Sol model for the Builder in `dev models` may help.')
+    elif empty:text+=' Choosing another Builder model in `dev models` may help.'
+    return text
+
+
 def changed_paths(root, rd, previous, reported=(), *, after=None):
     """Keep whole task scope across revisions; include application Git edits only."""
     is_private=eng.workspace_git.is_excluded_path
@@ -72,6 +107,9 @@ def codex_log_observations(path):
                     item_kind=item.get('type')
                     if item_kind in ('command_execution','file_change','mcp_tool_call'):
                         counts[item_kind]+=1
+                        command=item.get('command')
+                        if item_kind=='command_execution' and isinstance(command,str) and (not command.strip() or EMPTY_COMMAND.search(command)):
+                            counts['command_execution_empty']+=1
                         code=item.get('exit_code')
                         if item.get('status') in ('failed','declined') or (type(code) is int and code!=0):
                             counts[item_kind+'_failed']+=1
@@ -127,18 +165,42 @@ def implementation_outcome(rd, built, before, after, scope, *, provider, revisio
             'provider_log':log_name,
             'native_log_observations':codex_log_observations(rd/log_name) if provider=='codex' else None,
             'note':'A no-change response may be a genuine already-satisfied request, a model no-op, or a blocker; inspect the provider evidence and actual requirement before deciding. Native Lead edits are not proof of Builder work.'}
+    if classification in ('no_change','no_reported_implementation_with_observed_delta'):
+        record['developer_message']=no_work_message(record)
     orch.put(rd/f'builder-outcome-{revision}-{attempt}.json',record)
     return record
+
+
+def provider_messages(log):
+    """Keep what the provider itself said; the work it did can mention any limit.
+
+    Claude's event stream repeats edited files and command output, and reports
+    its remaining allowance even when nothing is wrong.
+    """
+    kept=[]
+    for line in log.splitlines():
+        try:event=json.loads(line)
+        except ValueError:event=None
+        if isinstance(event,dict):
+            info=event.get('rate_limit_info')
+            if event.get('type') in ('assistant','user','system'):continue
+            if event.get('type')=='rate_limit_event' and (not isinstance(info,dict) or info.get('status')!='rejected'):continue
+        elif re.match(r'\{"type":"(?:assistant|user|system)"',line):continue  # Cut off when the run stopped.
+        kept.append(line)
+    return '\n'.join(kept)
 
 
 def interrupted(task_id, exc):
     rd=eng.run_dir(task_id)
     prior=eng.load_json(rd/'build.json') if (rd/'build.json').is_file() else {}
     log=''
-    logs=sorted(rd.glob('build*.log'),key=lambda p:p.stat().st_mtime)
+    logs=sorted([*rd.glob('build*.log'),*rd.glob('report-build*.log')],key=lambda p:p.stat().st_mtime)
     if logs:
         with logs[-1].open('rb') as fh:
-            fh.seek(max(0,logs[-1].stat().st_size-32000));log=fh.read().decode('utf8','replace')
+            start=max(0,logs[-1].stat().st_size-32000)
+            fh.seek(start);log=fh.read().decode('utf8','replace')
+        if start and '\n' in log.rstrip('\n'):log=log.split('\n',1)[1]  # The first line lost its beginning.
+        log=provider_messages(log)
     session_blocked = 'native chat is active' in str(exc)
     signal_exit=isinstance(exc,SystemExit) and isinstance(exc.code,int) and exc.code>128
     deadline='Builder execution deadline reached (' in str(exc)
@@ -177,6 +239,17 @@ def process(task_id):
     # this is also enforced by eng.build_prompt for the Builder.
     # Record existing changes so the Builder can preserve unrelated work and
     # the Lead can see overlaps. No git add/stash/commit is performed here.
+    # The tests as they are now show later what this work changed. They run
+    # first, so that files they write are not taken for the Builder's.
+    if not (rd/'revision-request.json').is_file() and not (rd/'build.json').is_file():
+        try:
+            import before_after
+            missed=before_after.capture(eng.ROOT,rd,notify=lambda project:orch.put(rd/'activity.json',
+                {'text':'running the tests of '+('this project' if project=='.' else project)+' before the work starts'}))
+            eng.write_json(rd/'tests-before-status.json',{'not_recorded':missed})
+        except (OSError,ValueError,RuntimeError,TypeError,KeyError,SystemExit) as exc:
+            print('Tests before the work not recorded: '+type(exc).__name__,flush=True)
+        finally:(rd/'activity.json').unlink(missing_ok=True)
     prior_files = eng.workspace_git.existing_changes(eng.ROOT, cfg.get('project'))
     # Keep the initial comparison baseline across crashes and revisions, so
     # edits made before a worker died remain attributable to the same task.
@@ -228,6 +301,7 @@ def process(task_id):
         if task.get('specifications'):
             task_prompt += ('\nTASK SPECIFICATIONS: Read each snapshot_path in TASK completely before implementation. '
                             'These task-local copies preserve the exact delegated documents; original_path is provenance.\n')
+    task_prompt+=workspace_facts(eng.ROOT,cfg.get('project'))
     prompt_bytes=len(task_prompt.encode('utf8'))
     attempt=orch.read_record(rd/'worker.json').get('attempt') or 'local'
     orch.put(rd/f"handoff-{revision['number'] if revision else 0}-{attempt}.json",{'prompt_bytes':prompt_bytes,'mode':'delta' if revision else 'initial','created_at':time.time()})
@@ -298,7 +372,7 @@ def process(task_id):
                        clarification_only=bool(built.get('questions') and not built.get('revision_changed_files') and not built.get('changed_files')),
                        revision=revision.get('number') if revision else 0,
                        verification_owner='reviewer',
-                       **({'blocker':'builder_no_change','reason':'Builder returned without reporting attributable implementation. Inspect attempt outcome and native provider log before deciding on a correction or takeover.'} if outcome['classification'] in ('no_change','no_reported_implementation_with_observed_delta') else {}))
+                       **({'blocker':'builder_no_change','reason':outcome['developer_message']+' Inspect the attempt outcome and native provider log before deciding on a correction or takeover.'} if outcome['classification'] in ('no_change','no_reported_implementation_with_observed_delta') else {}))
     # No eng.verify(), no build-worker tests, no automatic repair. The Lead
     # independently runs relevant tests and directs any further edits.
     eng.write_summary(rd)

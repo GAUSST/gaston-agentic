@@ -124,7 +124,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh JUnit XML and actual passing cases. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh results and actual passing cases. reports are project-relative JUnit, TRX, Jest or RSpec files, results:<name> for a file the command writes to {results}, or stdout:go, stdout:cargo, stdout:tap or stdout:minitest. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Preserve the full authorized developer request in goal, including every explicit point and constraint. Decompose into small coherent implementation slices and independent Lead inspections, mapping every requested feature to concrete acceptance criteria. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -205,6 +205,11 @@ _schema('request_docker_approval','Legacy compatibility: isolated Docker checks 
                           'project':_str,'task_id':{'type':['string','null']},'goal':{'type':'string','enum':['test','verify','managed_api','browser']},
                           'test_filter':{'type':['string','null']}},
             'required':['operation','project','goal']}}},['checks'])
+_schema('explain_test_changes','Record why tests that passed before this work no longer run, only when they were removed or renamed on purpose. Name each test exactly as the comparison lists it. Never use it for a test that was skipped, disabled or deleted to get a passing result; restore that test instead.',
+        {'task_id':_str,'tests':_strings,'reason':_str},['task_id','tests','reason'])
+_schema('accept_without_check','Ask the developer whether to accept this work without a check that cannot be completed, such as browser tests for a library with no page. First try to set the check up. Call without developer_reply to get the exact question, show it and end your turn. Then call again with their verbatim reply. Only the developer can agree. ask_again=true restores the check.',
+        {'task_id':_str,'gates':_strings,'reason':{'type':'string','description':'One plain sentence for the developer'},'developer_reply':_str,
+         'remember':{'type':'boolean','description':'True only if the developer asked not to be asked again in this project'},'ask_again':{'type':'boolean'}},['task_id','gates'])
 _schema('request_network_approval','Prepare a human-readable request for explicit Internet permission for specific project checks. Present approval_prompt verbatim to the developer; interpret their actual natural-language response. For a genuinely affirmative response pass its verbatim text in approval_quote and explicit_developer_approval=true. Never treat silence, refusal or unrelated text as consent. Permission is scoped to the listed checks and current developer reply, including justified retries. Approved checks run without isolation. Browser checks (task_web, goal browser) accept this only on native Windows, which has no isolated worker.',
         {'checks':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
             'properties':{'operation':{'type':'string','enum':['backend_test','task_backend','task_api','task_web','prepare_dependencies']},
@@ -445,9 +450,8 @@ def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker
     import workspace_checks
     import web_acceptance
     candidates=[]
-    for rel in workspace_checks.web_projects(ROOT):
-        candidate=(ROOT/rel).resolve()
-        if candidate.is_relative_to(ROOT) and any((candidate/c).is_file() for c in workspace_checks.CONFIGS) and workspace_checks._test_files(candidate):
+    for rel in workspace_checks.browser_test_folders(ROOT):
+        if (ROOT/rel).resolve().is_relative_to(ROOT) and workspace_checks.has_browser_tests(ROOT,rel):
             candidates.append(rel)
     if project is None and len(candidates)==1:project=candidates[0]
     if project not in candidates:
@@ -590,7 +594,7 @@ def _validate_docker_batch(checks):
     if not isinstance(checks,list) or not 1<=len(checks)<=16:
         raise ValueError('Select one to sixteen exact checks')
     java={x['path'] for x in backend_runner.discover(ROOT)}
-    web=set(workspace_checks.web_projects(ROOT))
+    web=set(workspace_checks.browser_test_folders(ROOT))
     labels={'backend_test':('test','verify'),'task_backend':('test',),
             'task_api':('managed_api',),'browser_test':('browser',),'task_web':('browser',)}
     result=[]
@@ -655,7 +659,7 @@ def _network_scopes(checks):
     import backend_runner,network_isolation,workspace_checks
     if not isinstance(checks,list) or not 1<=len(checks)<=32:raise ValueError('Select the intended Internet-enabled checks')
     java={x['path'] for x in backend_runner.discover(ROOT)}
-    web=set(workspace_checks.web_projects(ROOT))
+    web=set(workspace_checks.browser_test_folders(ROOT))
     supported={'backend_test':('test','verify'),'task_backend':('test',),
                'task_api':('managed_api',),'task_web':('browser',),'prepare_dependencies':('test-compile',)}
     scopes=[]
@@ -718,6 +722,26 @@ def request_network_approval(checks):
         return response('blocked',reason=str(exc),network_allowed=False)
 
 
+def _answered_request(directory_name,quote):
+    """The question that the developer's latest genuine message answers, or None.
+
+    The question must have been shown to them, and the quote must be their
+    whole message. What the message means is for the Lead to interpret.
+    """
+    provider,sid=_approval_session()
+    actual,event,previous,shown=_native_approval_context(provider,sid)
+    if not isinstance(quote,str) or not quote.strip() or actual!=quote or not event or not previous:return None
+    # Never interpret an explicit standalone refusal as approval even if
+    # accidentally passed by the caller. All other semantics belong to Lead.
+    if quote.strip().casefold().rstrip('.!') in ('no','non','no thanks','not approved','decline','reject','cancel','stop'):return None
+    directory=_approval_directory(directory_name)
+    key=_batch_key(provider,sid,previous);record=_read_approval(directory/(key+'.json'))
+    if record.get('provider')!=provider or record.get('session')!=sid or record.get('request_event')!=previous:return None
+    normalize=lambda value:' '.join(value.split())
+    if normalize(str(record.get('prompt'))) not in normalize('\n'.join(shown)):return None
+    return {'directory':directory,'key':key,'record':record,'request_event':previous,'approval_event':event,'message':actual}
+
+
 def _consume_network_request(scope,quote):
     """Bind the Lead's semantic consent interpretation to the actual reply.
 
@@ -726,18 +750,10 @@ def _consume_network_request(scope,quote):
     A different developer message invalidates the current reply-based grant.
     """
     try:
-        provider,sid=_approval_session()
-        actual,event,previous,shown=_native_approval_context(provider,sid)
-        if not isinstance(quote,str) or not quote.strip() or actual!=quote or not event or not previous:return False
-        # Never interpret an explicit standalone refusal as approval even if
-        # accidentally passed by the caller. All other semantics belong to Lead.
-        if quote.strip().casefold().rstrip('.!') in ('no','non','no thanks','not approved','decline','reject','cancel','stop'):return False
-        directory=_approval_directory('network-requests')
-        key=_batch_key(provider,sid,previous);record=_read_approval(directory/(key+'.json'))
-        if record.get('provider')!=provider or record.get('session')!=sid or record.get('request_event')!=previous or scope not in record.get('scopes',[]):return False
-        prompt=_network_batch_prompt(record['scopes'])
-        normalize=lambda value:' '.join(value.split())
-        if record.get('prompt')!=prompt or normalize(prompt) not in normalize('\n'.join(shown)):return False
+        found=_answered_request('network-requests',quote)
+        if not found:return False
+        directory,key,record,previous,event,actual=(found[k] for k in ('directory','key','record','request_event','approval_event','message'))
+        if scope not in record.get('scopes',[]) or record.get('prompt')!=_network_batch_prompt(record['scopes']):return False
         scope_key=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
         receipt=directory/(key+'-'+scope_key+'.approved.json')
         payload={'scope':scope,'request_event':previous,'approval_event':event,'developer_message':actual}
@@ -838,9 +854,9 @@ def run_backend_tests(project=None, goal='test', test_filter=None, offline=None,
     effective_offline=bool(offline) if offline is not None else not network_allowed
     if not network_allowed:effective_offline=True
     # Maven/Gradle are always offline unless this call carries explicit approval.
-    result=backend_runner.run(ROOT,project,goal=goal,test_filter=test_filter,
+    result=_remembered('backend',project,complete=goal=='test' and test_filter is None,run=lambda:backend_runner.run(ROOT,project,goal=goal,test_filter=test_filter,
                                offline=effective_offline,allow_network=network_allowed,timeout=timeout_seconds,
-                               **({'allow_docker':True} if allow_docker else {}))
+                               **({'allow_docker':True} if allow_docker else {})))
     usage=result.get('network_usage','unknown')
     return {**result,'network_allowed':network_allowed,
             'network_policy':'approved_online' if network_allowed else 'offline',
@@ -1807,8 +1823,13 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     if result is None:
         current=acceptance_audit.current(folder)
         result=next((e['evidence'] for e in reversed(current) if e.get('result')=='pass'),None)
+    if result is None and report.get('status')=='pass' and report.get('accepted_without'):
+        # Nothing passed, and the developer accepted every check that is missing or fails.
+        result={'status':'pass','kind':'developer_exception','tests_executed':bool(report.get('observed_gates'))}
+        evidence_source='developer_accepted_without_checks'
     if result is None:
-        return response('blocked',reason='No current passing task-linked check; run required acceptance gates first',acceptance=report)
+        return response('blocked',reason=('Some checks still hold this work back; see acceptance.next_steps' if report.get('next_steps') else
+                        'No current passing task-linked check; run required acceptance gates first'),acceptance=report)
     record={'task_id':task_id,'verified_at':time.time(),'project':project,
             'test_filter':test_filter,'review_notes':review_notes.strip(),
             'reviewed_files':reported,'confirmed_deleted_paths':deleted_paths,
@@ -1834,10 +1855,14 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
                                reason='Verified deletion task removed all files from this earlier task')
             superseded=supersedes_task_id
     coverage=task_acceptance_report(task_id)
-    return response('pass',task_id=task_id,task_stage='ready_for_human_release_review',
+    known=sorted({name for row in coverage.get('acceptance',{}).get('test_comparison',{}).values() for name in row.get('already_failing',[])})
+    return response('pass',task_id=task_id,task_stage='ready_for_human_release_review',**({'already_failing_before_this_work':known} if known else {}),
                     verification_source=evidence_source,confirmed_deleted_paths=deleted_paths,
                     superseded_task=superseded,acceptance=coverage.get('acceptance',{}),
-                    note='Independent review and all selected current-revision acceptance gates passed; human release approval remains separate')
+                    note=('The developer accepted this work without some of its checks. Name them when you report the result: '
+                          +', '.join(x['label'] for x in coverage['acceptance']['accepted_without'].values())
+                          if coverage.get('acceptance',{}).get('accepted_without') else
+                          'Independent review and all selected current-revision acceptance gates passed; human release approval remains separate'))
 
 
 def _prepare_performance_tools(args):
@@ -1981,7 +2006,8 @@ def wait_for_builder(task_id, timeout_seconds=BUILDER_WAIT_SECONDS, *, cancel_ev
         if isinstance(outcome,dict):
             waited['implementation_outcome']=outcome
             if outcome.get('classification') in ('no_change','no_reported_implementation_with_observed_delta') and orch.read_record(folder/'state.json').get('blocker')=='builder_no_change':
-                waited.update(status='blocked',next_action='Inspect the actual provider log and requirement. Do not count this as implementation or abandon Builder for other tasks. Correct a diagnosed blocker or verify the requested behavior was already satisfied; no blind retries.')
+                if outcome.get('developer_message'):waited['developer_message']=outcome['developer_message']
+                waited.update(status='blocked',next_action='Tell the developer the developer_message, in their language; the choice of model is theirs. Inspect the actual provider log and requirement. Do not count this as implementation or abandon Builder for other tasks. Correct a diagnosed blocker or verify the requested behavior was already satisfied; no blind retries.')
     wait_guard.finish(folder, lease, attempt, waited, cancelled=cancel_event is not None and cancel_event.is_set())
     trace('settled',status=waited.get('status'),builder_finished=waited.get('builder_finished'),elapsed=waited.get('elapsed_wait_seconds'),attempt=attempt)
     if waited.get('builder_finished') and waited.get('status')=='ready' and not waited.get('questions'):
@@ -2045,7 +2071,7 @@ def task_verification_plan(task_id, unaffected_clients=None, focused_checks=None
                     raise ValueError('Workspace changed during impact review; inspect the current revision')
                 orch.put(folder/'client-impact-review.json',{'clients':clients,'focused_checks':focus,'signature':signature,'recorded_at':time.time()})
         except (OSError,ValueError,RuntimeError) as exc:return response('blocked',reason=str(exc))
-    summary=acceptance_audit.summarize(result,acceptance_audit.current(folder))
+    _,summary=acceptance_audit.assess(folder,result)
     result['pending_calls']=acceptance_audit.pending_calls(task_id,result,summary)
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',result)
     return response(result['status'],**{k:v for k,v in result.items() if k!='status'})
@@ -2143,7 +2169,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if allow_network:
         if kind=='web':
             import workspace_checks
-            discovered=set(workspace_checks.web_projects(ROOT))
+            discovered=set(workspace_checks.browser_test_folders(ROOT))
         else:
             import backend_runner
             discovered={entry['path'] for entry in backend_runner.discover(ROOT)}
@@ -2157,7 +2183,7 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if allow_docker:
         if kind=='web':
             import workspace_checks
-            discovered=set(workspace_checks.web_projects(ROOT))
+            discovered=set(workspace_checks.browser_test_folders(ROOT))
         else:
             import backend_runner
             discovered={entry['path'] for entry in backend_runner.discover(ROOT)}
@@ -2334,8 +2360,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
     if cancel_event is not None and cancel_event.is_set():
         result={**result,'status':'blocked','reason':'Verification cancelled or deadline exceeded; no acceptance claim'}
     entry=acceptance_audit.record(folder,kind,result,parameters=params)
-    return response(result.get('status','blocked'),task_id=task_id,
-                    check_id=entry['id'],kind=kind,evidence=result,parallel_with=reservation['parallel_with'],verification_read_scope=reservation['read_scope'],
+    return _judged_response(folder,entry,task_id=task_id,
+                    check_id=entry['id'],kind=kind,parallel_with=reservation['parallel_with'],verification_read_scope=reservation['read_scope'],
                     note='Evidence recorded. Use task_acceptance_report for cross-component gaps; only Lead may decide acceptance.')
 
 
@@ -2390,8 +2416,7 @@ def task_acceptance_report(task_id):
     plan=verification_brief.produce(ROOT,task,build,cfg,review_only_documents=acceptance_audit.declared_review_documents(folder),
                                     unaffected_clients=impact.get('clients',{}),focused_checks=impact.get('focused_checks',{}))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',plan)
-    results=acceptance_audit.current(folder)
-    summary=acceptance_audit.summarize(plan,results)
+    results,summary=acceptance_audit.assess(folder,plan)
     summary['pending_calls']=acceptance_audit.pending_calls(task_id,plan,summary)
     expired=acceptance_audit.expired_checks(folder,results)
     if expired:summary['expired_checks']=expired
@@ -2403,6 +2428,7 @@ def task_acceptance_report(task_id):
         summary.update(status='incomplete',coverage='partial')
     if build.get('scope_review_required'):summary.update(status='incomplete',coverage='partial',scope_review_required=build['scope_review_required'])
     if not _checkpoint_current(folder):summary.update(status='incomplete',coverage='partial',checkpoint_superseded_or_unfinished=True)
+    with redirect_stdout(sys.stderr):eng.write_summary(folder)
     return response('ready',task_id=task_id,acceptance=summary,recorded_checks=len(results),
                     lead_backend_verification=task_runtime.read_record(folder/'lead-backend-verification.json').get('outcome',{}).get('status'),toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,historical_verification_policy=task_runtime.read_record(folder/'state.json').get('acceptance_policy'))
 
@@ -2512,6 +2538,13 @@ def _orchestration_action(action, args):
     return response('blocked',reason='Unknown orchestration action')
 
 
+def _tests_before(folder):
+    import before_after
+    try:
+        with redirect_stdout(sys.stderr):return before_after.capture(ROOT,folder,run=False)
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError):return []
+
+
 def start_lead_implementation(args):
     import eng
     pid=args.get('plan_id');iid=args.get('item_id')
@@ -2528,7 +2561,10 @@ def start_lead_implementation(args):
         orch.put(folder/'build.json',{'status':'in_progress','changed_files':[],'questions':[],'implementation_owner':'lead'})
         orch.snapshot_native_lead_scope(ROOT,folder)
         eng.save_state(folder,'lead_implementing',verification_owner='reviewer');orch.bind(ROOT,plan,item,tid)
-    return response('ready',task_id=tid,plan_id=pid,next_step='Use native editors or lead_edit_files in the scoped project; then complete_lead_implementation captures actual changes and run independent verification')
+    # Lead work starts at once, so only a run that already exists is used here.
+    unknown=_tests_before(folder)
+    return response('ready',task_id=tid,plan_id=pid,**({'tests_before_not_recorded':unknown,
+        'tests_before_note':'Run these complete suites before editing if existing failures could be confused with yours; the result is remembered.'} if unknown else {}),next_step='Use native editors or lead_edit_files in the scoped project; then complete_lead_implementation captures actual changes and run independent verification')
 
 
 def take_over_builder_task(args):
@@ -2844,6 +2880,87 @@ def record_approved_roadmap(args):
             developer_confirmed=args.get('developer_confirmed'), expected_sha256=args.get('expected_sha256'))
 
 
+def _remembered(kind,project,*,complete,run):
+    """Keep the outcome of a complete run with the exact files it tested."""
+    import before_after
+    source=before_after._source(ROOT) if complete else None
+    started=time.monotonic();result=run()
+    if source and result.get('outcomes_file') and before_after._source(ROOT)==source:
+        try:before_after.remember(ROOT,kind,project,{**result,'seconds':round(time.monotonic()-started,1)},source)
+        except (OSError,ValueError):pass  # The check itself stands without it.
+    return result
+
+
+def _judged_response(folder,entry,**fields):
+    import before_after
+    judged=before_after.judge(folder,entry)
+    advice=before_after.advice(judged)
+    return response(judged['result'],**fields,evidence=judged['evidence'],**({'next_step':advice} if advice else {}))
+
+
+def explain_test_changes(args):
+    if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
+    folder=_task_folder(args.get('task_id'))
+    if not folder:return response('blocked',reason='Unknown task')
+    import before_after
+    try:rows=before_after.explain(ROOT,folder,args.get('tests'),args.get('reason'))
+    except (OSError,ValueError,TypeError) as exc:return response('blocked',reason=str(exc))
+    return response('ready',explained_tests=len(rows),note='Report these removed or renamed tests to the developer with the result.')
+
+
+def accept_without_check(task_id,gates,reason='',developer_reply=None,remember=False,ask_again=False):
+    """Let the developer, and nobody else, accept work without one of its checks."""
+    if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
+    folder=_task_folder(task_id)
+    if not folder:return response('blocked',reason='Unknown task')
+    import developer_exceptions as exceptions,acceptance_audit
+    report=task_acceptance_report(task_id)
+    if report.get('status')=='blocked':return report
+    plan=orch.read_record(folder/'verification-plan-lead.json')
+    if not isinstance(gates,list) or not 1<=len(gates)<=16 or any(not isinstance(x,str) for x in gates):
+        return response('blocked',reason='Name the gates exactly as task_acceptance_report lists them')
+    if ask_again:
+        exceptions.forget(folder,plan,gates)
+        return response('ready',note='Gaston asks for these checks again.')
+    evidence=acceptance_audit.current(folder)
+    summary=acceptance_audit.summarize({k:v for k,v in plan.items() if k!='accepted_exceptions'},evidence)
+    states=exceptions.outstanding(summary)
+    unknown=[x for x in gates if x not in states]
+    if unknown:return response('blocked',reason='Not an open check of this task: '+', '.join(unknown),open_checks=states)
+    if not isinstance(reason,str) or not reason.strip() or len(reason)>1000:
+        return response('blocked',reason='Say in one plain sentence why this check cannot be completed now')
+    lines=['Accept this work without '+('this check?' if len(gates)==1 else 'these checks?')]
+    for number,name in enumerate(sorted(gates),1):
+        failing=exceptions.failing_tests(evidence,plan,name) if states[name]=='failed' else None
+        lines.append(f'{number}. {exceptions.describe(plan,name)}: {states[name]}'+(' ('+', '.join(failing[:10])+(f' and {len(failing)-10} more' if len(failing)>10 else '')+')' if failing else ''))
+    lines.append('Why: '+' '.join(reason.split()))
+    lasting=any(states[x]=='not set up' for x in gates)
+    lines.append('Reply in your own words. You may decline.'+(' Say "always" to stop this question for checks that are not set up in this project.' if lasting else ''))
+    prompt='\n'.join(lines)
+    try:
+        if developer_reply is None:
+            provider,sid=_approval_session()
+            _,event,_,_=_native_approval_context(provider,sid)
+            if not event:raise ValueError('No genuine developer message in the enrolled session')
+            path=_approval_directory('exception-requests')/(_batch_key(provider,sid,event)+'.json')
+            orch.put(path,{'provider':provider,'session':sid,'request_event':event,'prompt':prompt,'task_id':task_id,'gates':sorted(gates)})
+            # Windows restricts the folder again before reading the answer. A file
+            # without permissions of its own would then be closed to its owner too.
+            from platform_compat import protect_private_path
+            protect_private_path(path)
+            return response('approval_required',approval_prompt=prompt,
+                instruction='Show this question to the developer exactly as written and end your turn. If they agree in any wording, call again with the same arguments and their exact message as developer_reply. Set remember=true only if they asked not to be asked again. Silence, doubt or a refusal is not agreement.')
+        found=_answered_request('exception-requests',developer_reply)
+        if (not found or found['record'].get('prompt')!=prompt or found['record'].get('task_id')!=task_id
+                or found['record'].get('gates')!=sorted(gates)):
+            return response('blocked',reason='This needs the developer\'s own reply to the current question. Ask again if anything changed.')
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError) as exc:
+        return response('blocked',reason=str(exc))
+    entries=exceptions.record(folder,plan,summary,evidence,gates,reason=reason.strip(),developer_message=developer_reply,always=remember is True and lasting)
+    return response('ready',accepted_without=[x['label'] for x in entries.values()],acceptance=task_acceptance_report(task_id).get('acceptance',{}),
+                    note='Recorded with the developer\'s own words. The checks are not reported as passed.')
+
+
 def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_docker=False,task_id=None,kind='backend',test_filter=None,full_suite=False,*,cancel_event=None):
     """Provider-permitted local commands, real reports and optional task linkage."""
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
@@ -2855,10 +2972,10 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
     native_kind=kind in ('native_unit','native_integration')
     if native_kind:
         import native_stack
-        try:declared=native_stack.descriptor(ROOT,project).get(kind)
+        try:declared=native_stack.contracts(ROOT,project).get(kind)
         except (OSError,ValueError,TypeError) as exc:return response('blocked',reason=str(exc))
-        if not task_id or not full_suite or test_filter is not None or declared!={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds}:
-            return response('blocked',reason='Native acceptance requires exact declared full-suite contract and task ID')
+        if not full_suite or test_filter is not None or declared!={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds}:
+            return response('blocked',reason='Native acceptance requires the exact declared full-suite contract')
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
     if allow_docker:
         denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
@@ -2871,8 +2988,8 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
         if state.get('stage') in ('superseded','abandoned','queued_for_builder','implementing','repairing','verifying','lead_implementing','lead_takeover_required') or not _checkpoint_current(folder):
             return response('blocked',reason='Task is not ready for independent acceptance')
     def execute_native():
-        return network_isolation.run_worker('native_tests',ROOT,project,
-            options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60,allow_docker=allow_docker)
+        return _remembered(kind,project,complete=native_kind,run=lambda:network_isolation.run_worker('native_tests',ROOT,project,
+            options={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds},timeout=timeout_seconds+60,allow_docker=allow_docker))
     if not folder:return _standalone_verification(kind,project,execute_native)
     task=orch.read_record(folder/'task.json')
     try:
@@ -2881,7 +2998,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
             if not before or (cancel_event is not None and cancel_event.is_set()):return response('blocked',reason='Cannot establish current task inputs')
             result=execute_native()
             if native_kind:
-                try:current_contract=native_stack.descriptor(ROOT,project).get(kind)
+                try:current_contract=native_stack.contracts(ROOT,project).get(kind)
                 except (OSError,ValueError,TypeError):current_contract=None
                 if current_contract!=declared:
                     result={**result,'status':'blocked','reason':'Native test contract changed during execution'}
@@ -2896,7 +3013,7 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
                     'verification_read_scope':reservation['read_scope']}
             if reservation['fingerprints'] is not None:params['verification_scope_fingerprints']=reservation['fingerprints']
             entry=acceptance_audit.record(folder,kind,result,parameters=params)
-            return response(result.get('status','blocked'),task_id=task_id,check_id=entry['id'],kind=kind,evidence=result)
+            return _judged_response(folder,entry,task_id=task_id,check_id=entry['id'],kind=kind)
     except coordination.Busy as exc:return response('blocked',reason=str(exc),**exc.fields)
     except (ValueError,OSError) as exc:return response('blocked',reason=str(exc))
 
@@ -2908,9 +3025,8 @@ def _verification_project(kind,project):
         candidates=[row['path'] for row in backend_runner.discover(ROOT)]
     elif kind=='web':
         import workspace_checks
-        candidates=[rel for rel in workspace_checks.web_projects(ROOT)
-                    if any((ROOT/rel/c).is_file() for c in workspace_checks.CONFIGS)
-                    and workspace_checks._test_files(ROOT/rel)]
+        candidates=[rel for rel in workspace_checks.browser_test_folders(ROOT)
+                    if workspace_checks.has_browser_tests(ROOT,rel)]
     else:return project
     return candidates[0] if len(candidates)==1 else None
 
@@ -3046,6 +3162,8 @@ CALLS={
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
        'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps'),args.get('ui_review')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
+       'explain_test_changes':explain_test_changes,
+       'accept_without_check':lambda args:accept_without_check(**args),
        'request_network_approval':lambda args:request_network_approval(args.get('checks')),
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'),local_check=args.get('local_check')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),

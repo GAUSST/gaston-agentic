@@ -1,5 +1,20 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- Work in Go, Rust, .NET, Ruby, Swift packages, native Android, and JavaScript or component libraries can now be accepted. Gaston uses the test command your project already has. For anything else, declare one in `gaston-native-tests.json`. Until now such work could never be completed, even when its tests passed.
+- Native Android projects in Kotlin or Java are no longer treated as Java backends.
+- A folder that only holds Playwright tests is no longer counted as one more web application. Its tests count for the application around it.
+- Gaston compares each test with a run from before the work. A test that already failed is named and no longer blocks the work. A test that passed before and is now skipped or gone does, until it is restored or the reason is recorded. To compare, Gaston may run your tests for up to three minutes before the Builder starts.
+- When a check cannot be done, such as browser tests for a component library, the Lead can ask whether you accept the work without it. Only your own answer counts, and the summary keeps naming that check.
+- The task summary shows the checks that ran, with the number of tests, instead of saying that there is no test evidence.
+- While the Builder works, you see what it is doing and how many files it changed, for example "running npm test, 3 files changed so far".
+- When the Builder stops without changing anything, Gaston now says so, counts the empty commands it ran, and suggests another model where that may help. Codex users report such stops with Luna models on long instructions.
+- The Builder is told from the start when the project folder is not itself a Git repository, where the repositories are, and that it can work without Serena.
+- A Codex Builder can write ordinary progress messages while it works. Gaston reads its report from the last message, and asks for it once more only if it is missing or incomplete. Until now, the report format applied to every message.
+- New projects suggest a Sol model for a Codex Builder instead of Luna. A model you already chose stays.
+- The Claude model menu now comes from your installed Claude Code, as the Codex menu already comes from Codex. New Claude models appear when you update Claude Code, without a new Gaston version. If Claude Code does not answer, Gaston shows the models it knew at its own release. Your saved models never change by themselves.
+
 ## v2.9.2
 
 The Claude model menu is up to date, and the menus say which model you use now. Your commands, saved models and reasoning levels stay the same.

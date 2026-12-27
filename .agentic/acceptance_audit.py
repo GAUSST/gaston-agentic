@@ -166,6 +166,9 @@ def record(folder: Path, kind: str, outcome: dict, *, parameters: dict | None=No
            **({'revision_inputs':inputs} if fingerprint and len(inputs)<=512 else {}),
            **({'reused_from':reused_from} if reused_from else {}),
            **({'runtime_revision_fingerprint':revision_fingerprint(folder,review_only=True)} if kind=='backend' else {})}
+    if outcome.get('outcomes_file'):
+        import before_after
+        before_after.keep_outcomes(folder.parent.parent.parent,folder,outcome)
     path=folder/'acceptance-evidence.json'
     existing=read(folder)
     existing.append(entry)
@@ -247,7 +250,7 @@ def scoped_test_result(check, evidence):
 def summarize(plan: dict, evidence: list[dict]) -> dict:
     planned={c.get('name') for c in plan.get('selected_checks',[]) if isinstance(c,dict)}
     missing=set(plan.get('missing_gates',[]))
-    latest={};scoped_evidence={};unverified_selections={}
+    latest={};compared={};scoped_evidence={};unverified_selections={}
     checked=[c for c in plan.get('selected_checks',[]) if isinstance(c,dict)]
     for e in evidence:
         if not isinstance(e,dict) or e.get('gate') not in GATE_TYPES.values():continue
@@ -276,7 +279,8 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
                     params.get('native_reports')!=contract.get('reports') or
                     params.get('native_timeout')!=contract.get('timeout_seconds') or
                     params.get('test_filter') is not None or receipt.get('network_enforced') is not True
-                    or receipt.get('native_tests') is not True or receipt.get('failures')!=0
+                    or receipt.get('native_tests') is not True
+                    or (receipt.get('failures')!=0 and not (receipt.get('comparison') or {}).get('only_known_failures'))
                     or type(receipt.get('tests')) is not int or type(receipt.get('skipped')) is not int
                     or not 0<=receipt['skipped']<receipt['tests']):
                 continue
@@ -286,26 +290,55 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
         if gate in plan.get('full_backend_gates',[]) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
             continue
         latest[gate]=e.get('result')
+        comparison=(e.get('evidence') or {}).get('comparison')
+        if comparison:compared[gate]=comparison
     for check in checked:
         gate=check.get('name','')
         if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):
             status,unverified=scoped_test_result(check,scoped_evidence.get(gate,[]))
             if scoped_evidence.get(gate):latest[gate]=status
             if unverified:unverified_selections[gate]=unverified
-    unexecuted=sorted(name for name in planned if latest.get(name)!='pass')
-    failed=sorted(name for name,status in latest.items() if status=='fail')
-    blocked=sorted(name for name,status in latest.items() if status=='blocked')
+    # The developer decided about these. They are named in the result, never counted as passed.
+    accepted=plan.get('accepted_exceptions') or {}
+    missing-=set(accepted)
+    unexecuted=sorted(name for name in planned if latest.get(name)!='pass' and name not in accepted)
+    failed=sorted(name for name,status in latest.items() if status=='fail' and name not in accepted)
+    blocked=sorted(name for name,status in latest.items() if status=='blocked' and name not in accepted)
     gaps=sorted(missing)
     document_only=plan.get('document_review_only') is True and not planned and not gaps
-    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or (not planned and not document_only))
+    status=('fail' if failed else 'incomplete' if (gaps or unexecuted or blocked or (not planned and not document_only and not accepted))
             else 'pass')
-    return {'status':status,'coverage':('documentation_only' if document_only else 'complete') if status=='pass' else 'partial',
+    return {'status':status,'coverage':('documentation_only' if document_only else 'accepted_with_exceptions' if accepted else 'complete') if status=='pass' else 'partial',
             'planned_gates':sorted(planned),'observed_gates':latest,
             'unverified_planned_gates':unexecuted,'missing_configured_gates':gaps,
             'failed_gates':failed,'blocked_gates':blocked,'advisory_unconfigured_gates':plan.get('advisory_gaps',[]),'full_backend_gates':plan.get('full_backend_gates',[]),
             'excluded_client_checks':plan.get('excluded_client_checks',[]),
             'focused_checks':plan.get('focused_checks',{}),'unverified_test_selections':unverified_selections,
+            **({'accepted_without':accepted} if accepted else {}),
+            **({'test_comparison':compared} if compared else {}),
             'note':'Only real runner records count as passing checks. Other project components are not implicitly tested.'}
+
+
+def assess(folder,plan):
+    """Summarize the current evidence, including what the developer decided to accept."""
+    import developer_exceptions
+    rows=current(folder)
+    summary=summarize(plan,rows)
+    accepted=developer_exceptions.valid(folder,plan,summary,rows)
+    if accepted:
+        plan['accepted_exceptions']=accepted
+        summary=summarize(plan,rows)
+    steps=next_steps(plan,summary)
+    import before_after
+    latest={}
+    for row in rows:latest[(row.get('gate'),(row.get('parameters') or {}).get('project') or (row.get('evidence') or {}).get('project'))]=row
+    for name in (*summary['failed_gates'],*summary['blocked_gates']):
+        base,_,project=developer_exceptions.identify(plan,name).partition(':')
+        row=latest.get((base,project)) or {}
+        step=before_after.advice(row) or (row.get('evidence') or {}).get('reason')
+        if step:steps.append({'gate':name,'why':step})
+    if steps:summary['next_steps']=steps
+    return rows,summary
 
 
 def unresolved_failures(evidence):
@@ -326,6 +359,20 @@ def unresolved_failures(evidence):
     return list(failures.values())
 
 
+def next_steps(plan,summary):
+    """How each check that is not set up can be completed, or decided on."""
+    import developer_exceptions
+    steps=[]
+    for name in summary.get('missing_configured_gates',[]):
+        base,_,project=developer_exceptions.identify(plan,name).partition(':')
+        prefix='' if project in ('','.') else project+'/'
+        setup={'native_unit':f'Declare the test command in {prefix}gaston-native-tests.json',
+               'native_integration':f'Declare the server integration tests in {prefix}gaston-native-tests.json',
+               'web_e2e':'Add Playwright tests to '+(project or 'the web project')}.get(base,'Set up this check')
+        steps.append({'gate':name,'set_up':setup,'otherwise':'If that is not possible or not worth it here, ask the developer with accept_without_check.'})
+    return steps
+
+
 def pending_calls(task_id,plan,summary):
     """Return executable argument suggestions, never execute or grant permission."""
     kinds={gate:kind for kind,gate in GATE_TYPES.items()}
@@ -334,6 +381,8 @@ def pending_calls(task_id,plan,summary):
     for check in plan.get('selected_checks',[]):
         name=check.get('name','');kind=kinds.get(name.split('__',1)[0])
         if name not in missing or not kind:continue
+        # Running the same files again cannot bring back tests that are gone.
+        if summary.get('test_comparison',{}).get(name,{}).get('unexplained_count'):continue
         selections=summary.get('unverified_test_selections',{}).get(name) or check.get('test_selections') or [{}]
         for selection in selections:
             args={'task_id':task_id,'kind':kind,'project':check.get('cwd','.')}
@@ -412,4 +461,5 @@ def current(folder: Path) -> list[dict]:
                 workspace=workspace_git.fingerprint(root,project,review_documents=declared_review_documents(folder))
             except (OSError,ValueError,TypeError):pass
         if workspace and workspace==e['parameters']['workspace_fingerprint']:rows.append(e)
-    return rows
+    import before_after
+    return [before_after.judge(folder,row) for row in rows]

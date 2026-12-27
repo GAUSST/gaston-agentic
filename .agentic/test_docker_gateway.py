@@ -631,7 +631,7 @@ class GatewayPolicyTests(unittest.TestCase):
                  patch.object(vm,'_authorized_delegate',return_value=True),patch.object(Store,'get',return_value={'id':'12345678-1234-1234-1234-123456789abc'}), \
                  patch.object(ti,'_native_file',return_value=transcript),patch.dict(os.environ,{'GASTON_LEAD_PROVIDER':'codex','GASTON_ENGINE_MODE':'legacy'}), \
                  patch.object(backend_runner,'discover',return_value=[{'path':'backend'}]), \
-                 patch.object(workspace_checks,'web_projects',return_value=['admin']),patch.object(backend_runner,'run',return_value={'status':'pass','network_enforced':True,'network_allowed':False}) as run:
+                 patch.object(workspace_checks,'browser_test_folders',return_value=['admin']),patch.object(backend_runner,'run',return_value={'status':'pass','network_enforced':True,'network_allowed':False}) as run:
                 batch=vm.request_docker_approval(checks)
                 self.assertEqual(batch['status'],'ready',batch)
                 self.assertFalse(batch['network_allowed'])

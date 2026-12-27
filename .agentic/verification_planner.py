@@ -66,15 +66,30 @@ def _client_source(path: str, project_roots: dict) -> bool:
     """
     if PurePosixPath(path).suffix.lower() not in CLIENT_SOURCES:
         return False
+    owners = _nearest_owner(path, project_roots)
+    return bool(owners) and not owners & {'java', 'native_backend'}
+
+
+def _nearest_owner(path: str, project_roots: dict) -> set[str]:
     owners: dict[str, set[str]] = {}
     for kind, roots in project_roots.items():
         for repo in roots or []:
             if repo == '.' or path.startswith(repo.rstrip('/') + '/'):
                 owners.setdefault(repo, set()).add(kind)
-    if not owners:
-        return False
-    nearest = max(owners, key=lambda repo: 0 if repo == '.' else len(repo))
-    return not owners[nearest] & {'java', 'native_backend'}
+    return owners[max(owners, key=lambda repo: 0 if repo == '.' else len(repo))] if owners else set()
+
+
+def _areas_elsewhere(path: str, project_roots: dict) -> set[str]:
+    """Areas a path only seems to touch, because its project shares common names.
+
+    Android sources look like a Java backend and a component library looks like
+    a website. A server written in Go or .NET keeps its API areas: the report
+    then notes that the running application was not checked.
+    """
+    owner = _nearest_owner(path, project_roots)
+    if owner == {'native_mobile'}:
+        return {'api', 'backend', 'database', 'web'}
+    return {'web'} if owner == {'native_other'} else set()
 
 
 def infer_path_areas(paths: list[str]) -> tuple[set[str], set[str]]:
@@ -150,6 +165,7 @@ def select_checks(task: dict, steps: list[dict], changed_paths: list[str],
         path_areas, path_ripple = infer_path_areas([raw])
         if _client_source(raw.replace('\\', '/').strip('/'), project_roots or {}):
             path_areas -= {'api', 'backend', 'database'}
+        path_areas -= _areas_elsewhere(raw.replace('\\', '/').strip('/'), project_roots or {})
         inferred |= path_areas
         ripple |= path_ripple
     # Project-aware detection handles ordinary .ts/.js changes and new nested

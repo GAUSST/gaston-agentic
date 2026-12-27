@@ -30,7 +30,7 @@ def discover(root: Path) -> list[dict]:
     """Discover only build roots, skipping local/generated dependency trees.
 
     The android folder of a Flutter or React Native app is mobile tooling, not a
-    backend: setup already treats it that way.
+    backend, and neither is a native Android app: setup treats them the same way.
     """
     import stack_inventory
     root = Path(root).resolve()
@@ -43,7 +43,8 @@ def discover(root: Path) -> list[dict]:
         if 'android' in dirs and stack_inventory.is_mobile_app(here):dirs.remove('android')
         if 'pom.xml' in files:
             result.append({'path':here.relative_to(root).as_posix(),'system':'maven'})
-        elif ('build.gradle' in files or 'build.gradle.kts' in files):
+        elif (('build.gradle' in files or 'build.gradle.kts' in files)
+              and not stack_inventory.is_android_build(here,root)):
             result.append({'path':here.relative_to(root).as_posix(),'system':'gradle'})
     return result
 
@@ -79,19 +80,19 @@ def _report_files(directory: Path) -> dict:
     return found
 
 
-def executed_tests(directory: Path, before: dict) -> dict | None:
+def executed_tests(directory: Path, before: dict, results=None) -> dict | None:
     """Count tests from reports written by this run; an older report is not evidence."""
-    from native_test_runner import _counts
-    total = failed = skipped = reports = 0
+    import result_formats
+    results = result_formats.Results() if results is None else results; reports = 0
     for path, identity in _report_files(directory).items():
         if before.get(path) == identity:continue
         try:
             if identity[2] > 16_000_000:raise ValueError('JUnit report too large')
-            cases, bad, ignored = _counts(path.read_bytes())
+            results.merge(result_formats.read_report(path.read_bytes()))
         except (OSError, ValueError):
             return None  # Unreadable evidence is unknown, never a partial count.
-        reports += 1; total += cases; failed += bad; skipped += ignored
-    return {'reports':reports,'total':total,'failed':failed,'skipped':skipped}
+        reports += 1
+    return {'reports':reports,'total':results.total,'failed':results.failures,'skipped':results.skipped}
 
 
 def _build_tool_output(text: str, tests: dict | None) -> str | None:
@@ -476,7 +477,11 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             return {'status':'blocked','reason':f'Java {actual_required}+ JDK required but not installed; tests did not execute',
                     'required_java':actual_required,'installed_jdks':available,
                     'exit_code':code,'evidence':{'stdout_tail':stdout[-6000:],'stderr_tail':stderr[-4000:]}}
-    tests=None if goal=='test-compile' else executed_tests(directory,reports_before)
+    import native_test_runner
+    import result_formats
+    results=result_formats.Results()
+    tests=None if goal=='test-compile' else executed_tests(directory,reports_before,results)
+    outcomes_file=native_test_runner.save_outcomes(root,results) if tests else None
     # Keep the complete test evidence outside the model conversation. These
     # local, ignored logs are mode 0600; no application source is modified.
     logs=None
@@ -525,6 +530,6 @@ def _run(root: Path, relative_path: str, *, goal: str = 'test', test_filter: str
             'network_attempted':dependency_network_attempted(network_usage),
             'network_scope':'Maven/Gradle dependency resolution only; project build/test code is not OS-network-isolated',
             'required_java':required,'selected_jdk':selected,'installed_jdks':available,
-            'tests':tests,
+            'tests':tests,'outcomes_file':outcomes_file,'broken_outside_tests':results.broken,
             'evidence':{'stdout_tail':stdout[-6000:],'stderr_tail':stderr[-4000:]},
             **({'reason':offline_postgres.DOCKER_REMEDY if reason_code=='LOCAL_DOCKER_UNAVAILABLE_OFFLINE' else 'Dependency cache is not writable; build did not execute' if reason_code=='CACHE_UNAVAILABLE' else 'Dependency resolution unavailable; build did not complete' } if status=='blocked' else {})}

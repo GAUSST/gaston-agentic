@@ -66,9 +66,10 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     material_paths=runtime_paths or paths
     # Every affected project owns its own evidence, so ownership needs all stacks.
     import native_stack
-    native_rows=native_stack.components(root)
+    native_rows=native_stack.tested_components(root)
     owners={**projects,'native_backend':[r['path'] for r in native_rows if set(r['technologies']) & native_stack.BACKENDS],
-            'native_mobile':[r['path'] for r in native_rows if set(r['technologies']) & native_stack.MOBILE]}
+            'native_mobile':[r['path'] for r in native_rows if set(r['technologies']) & native_stack.DEVICE],
+            'native_other':[r['path'] for r in native_rows if not set(r['technologies']) & (native_stack.BACKENDS|native_stack.DEVICE)]}
     selected=verification_planner.select_checks(task,refreshed.get('checks',[]),material_paths,owners)
     checks=[];missing=set();advisory=set();managed=[];full_backend=[];areas=set(selected['areas'])
     excluded=[]
@@ -82,22 +83,31 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     # Every affected Java project has its own backend gate. Changes to main
     # application behavior, migrations, build/runtime config and auth require
     # application HTTP checks, not a MockMvc or a generic smoke fixture.
-    native_roots={r['path'] for r in native_rows}
+    # A small package inside a web or server project does not take its files away
+    # from that project: both kinds of evidence can matter.
+    native_roots={r['path'] for r in native_rows if native_stack.managed(r['technologies']) or 'Android' in r['technologies']}
+    language_roots={r['path'] for r in native_rows}
     all_component_roots=native_roots | {rel for group in projects.values() for rel in group}
     def owns_native(path, rel):
         return in_project(path,rel) and not any(other!=rel and in_project(other,rel) and in_project(path,other) for other in all_component_roots)
-    native_affected=[r for r in native_rows if any(owns_native(p,r['path']) and not verification_planner._documentation_only(p) for p in material_paths)]
+    def nearest_language(path):return max((r for r in language_roots if in_project(path,r)),key=lambda r:0 if r=='.' else len(r),default=None)
+    def affects(row,path):
+        if verification_planner._documentation_only(path):return False
+        if native_stack.managed(row['technologies']):return owns_native(path,row['path'])
+        return nearest_language(path)==row['path'] and (native_stack.relevant(row['technologies'],path) or row['path'] in declared_commands)
+    declared_commands={r['path'] for r in native_rows if (root/r['path']/native_stack.DESCRIPTOR).is_file()}
+    native_affected=[r for r in native_rows if any(affects(r,p) for p in material_paths)]
     if not paths:
         native_affected=[r for r in native_rows if (explicit & {'backend','api','database','security'} and set(r['technologies']) & native_stack.BACKENDS)
-                         or ('mobile' in explicit and set(r['technologies']) & native_stack.MOBILE)]
+                         or ('mobile' in explicit and set(r['technologies']) & native_stack.DEVICE)]
     native_backend=any(set(r['technologies']) & native_stack.BACKENDS for r in native_affected)
-    native_mobile=any(set(r['technologies']) & native_stack.MOBILE for r in native_affected)
+    native_mobile=any(set(r['technologies']) & native_stack.DEVICE for r in native_affected)
     native_api=False
     for idx,row in enumerate(native_affected):
-        rel=row['path']; labels=set(row['technologies']); contracts=native_stack.gates(root,rel)
+        rel=row['path']; labels=set(row['technologies']); contracts=native_stack.contracts(root,rel,labels)
         suffix='' if idx==0 else '__'+str(idx)
         if labels & native_stack.BACKENDS:areas.add('backend')
-        if labels & native_stack.MOBILE:areas.add('mobile')
+        if labels & native_stack.DEVICE:areas.add('mobile')
         # Unit and integration are independent: never let a unit pass prove API behavior.
         wanted=['native_unit']
         local_areas,_=verification_planner.infer_path_areas([local_path(p,rel) for p in material_paths if owns_native(p,rel)])
@@ -106,11 +116,16 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         for kind in wanted:
             name=kind+suffix
             if kind not in contracts:
-                missing.add(name+':'+rel+' (gaston-native-tests.json)')
+                gap=name+':'+rel+' (gaston-native-tests.json)'
+                # Where another project's checks already cover this file, a
+                # package that never had tests is reported, not demanded.
+                covered=not native_stack.managed(labels) and 'Android' not in labels and any(
+                    in_project(p,other) for p in material_paths if affects(row,p) for other in all_component_roots)
+                (advisory if covered else missing).add(gap)
                 continue
             contract=contracts[kind]
             checks.append({'name':name,'cwd':rel,'command':contract['argv'],'native_contract':contract})
-        if labels & native_stack.MOBILE and (task.get('require_device_e2e') or 'mobile_e2e' in explicit_checks):
+        if labels & (native_stack.MOBILE|{'Android'}) and (task.get('require_device_e2e') or 'mobile_e2e' in explicit_checks):
             # Separate actual device acceptance, not the JS unit suite.
             device_name='mobile_e2e'+('__native'+str(idx))
             try:
@@ -152,6 +167,14 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
     all_roots=all_component_roots
     def owns(path,rel):
         return in_project(path,rel) and not any(other!=rel and in_project(other,rel) and in_project(path,other) for other in all_roots)
+    # Tests kept in their own folder belong to the application around them. They
+    # are its browser evidence when it has none of its own, or when they changed.
+    suites=workspace_checks.web_layout(root)[1] if web_roots else {}
+    own_browser_tests={c['cwd'] for c in refreshed.get('checks',[]) if c.get('name','').startswith('web_e2e') and isinstance(c.get('cwd'),str)}
+    def browser_evidence(cwd):
+        owner=suites.get(cwd)
+        if owner is None:return cwd in direct_web
+        return owner in direct_web and (owner not in own_browser_tests or any(in_project(p,cwd) for p in material_paths))
     affected_web={rel for rel in web_roots if any(owns(p,rel) for p in material_paths)}
     affected_java=any(any(owns(p,rel) for p in material_paths) for rel in java)
     direct_web=affected_web or (set(web_roots) if 'web' in explicit and not paths else set())
@@ -179,7 +202,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
             excluded.append({'name':name,'project':cwd,'reason':reason})
             continue
         if name.startswith('web_e2e') and name not in browser_required:
-            if (slice_only and name not in focused_checks) or (direct_web and cwd not in direct_web and not affected_java):continue
+            if (slice_only and name not in focused_checks) or (direct_web and not browser_evidence(cwd) and not affected_java):continue
         if name.startswith(('web_e2e','mobile_e2e','flutter_tests','flutter_analyze')):
             if (cwd.startswith('.agentic/') or cwd.startswith('.gaston/')):continue # a harness smoke is not an app
             add(name,cwd,step.get('command'))
@@ -191,7 +214,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         if rel not in direct_web:continue
         if slice_only:
             add('web_verify'+('' if i==0 else f'__{i}'),rel,['npm','run','project-local-checks'])
-        elif not any(c['name'].startswith('web_e2e') and c['cwd']==rel for c in checks):
+        elif not any(c['name'].startswith('web_e2e') and (c['cwd']==rel or suites.get(c['cwd'])==rel) for c in checks):
             missing.add('web_e2e:'+rel)
     # Require real client gates even if the project has not authored tests yet.
     for kind,gate in (('flutter','flutter_tests'),):
@@ -223,6 +246,10 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         elif gate=='web_e2e' and direct_web and gate not in explicit_checks:continue # exact project coverage checked above
         elif gate in ('backend_verify','web_e2e','flutter_tests') and any(c['name'].startswith(gate) for c in checks):continue
         else:missing.add(gate)
+    # Every change needs one way to be accepted. Where nothing above applies, a
+    # command declared for the workspace is it, or the developer's decision.
+    if not checks and not missing and any(not verification_planner._documentation_only(p) for p in material_paths):
+        missing.add('native_unit:. (gaston-native-tests.json)')
     applied={}
     for check in checks:
         name=check['name'];scope=focused_checks.get(name)

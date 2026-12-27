@@ -58,7 +58,7 @@ def test_workspace(root: Path) -> Path:
         if any((folder/('playwright.config.'+ext)).is_file()
                for ext in ('js','cjs','mjs','ts','mts','cts')):
             return folder
-    for relative in workspace_checks.web_projects(root):
+    for relative in workspace_checks.browser_test_folders(root):
         folder=(root/relative).resolve()
         if workspace_checks.installed_package(root,folder,'@playwright/test/package.json'):return folder
     return local

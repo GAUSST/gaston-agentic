@@ -98,7 +98,9 @@ Conservez vos décisions et votre architecture dans les documents du projet. Dem
 
 ## Outils de vérification
 
-Backend : Maven/Gradle et tests du projet. Base : PostgreSQL ou MySQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet.
+Backend : Maven/Gradle et tests du projet. Base : PostgreSQL ou MySQL isolé. API : requêtes HTTP réelles. Web : Playwright. Mobile : Maestro et tests du projet. Autres langages (Go, Rust, .NET, Ruby, Kotlin Android…) : la commande de test du projet, trouvée automatiquement quand le projet la montre.
+
+Gaston compare chaque test avec une exécution d’avant le travail : un test qui échouait déjà est signalé sans bloquer, une nouvelle erreur doit être corrigée, et un test qui ne s’exécute plus doit être rétabli ou expliqué. Si une vérification n’est pas possible, le Lead vous demande si vous acceptez le travail sans elle ; le résumé continue de la nommer. Voir [les détails](BACKEND_VERIFICATION.md#tests-before-and-after-the-work).
 
 Les vérifications backend, API et navigateur liées aux tâches s’exécutent isolées, sous Linux (WSL 2 compris) et macOS. Sous macOS, celles qui utilisent Docker exigent Linux, et un service lancé par un autre programme pendant la vérification n’est pas bloqué : Gaston arrête la vérification s’il la voit s’y connecter, mais une connexion très brève peut lui échapper. Sur Windows natif, elles ne sont pas isolées : le Lead demande votre accord avant de les lancer directement sur votre ordinateur. Elles peuvent alors joindre Internet et vos services locaux, par exemple une base de données ; utilisez uniquement des données de test. Le résultat porte toujours la mention « non isolé ». Sans votre accord, elles restent bloquées. Ubuntu 24.04 demande d’abord [une autorisation](GUIDE.md#allow-the-checks-on-ubuntu-2404) réservée à Gaston, qui laisse la protection d’Ubuntu active. `dev init` teste votre machine, affiche le résultat et propose cette autorisation si nécessaire ; rien ne change sans votre accord.
 

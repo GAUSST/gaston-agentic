@@ -79,8 +79,8 @@ The Lead then follows the same cycle for each piece of work:
 Gaston is project-agnostic. Start from an empty directory, an existing application or
 several repositories: websites, mobile apps, APIs, libraries and command-line tools.
 Specialized checks cover common web, Flutter, React Native, Java, Node.js, Python and
-PHP projects, with PostgreSQL or MySQL, to different depths. Other stacks use your
-project's own tools. See [what works with your stack](docs/GUIDE.md#technology-compatibility).
+PHP projects, with PostgreSQL or MySQL, to different depths. Android, Go, Rust, .NET,
+Ruby and other stacks use your project's own tests. See [what works with your stack](docs/GUIDE.md#technology-compatibility).
 
 ## Commands
 
