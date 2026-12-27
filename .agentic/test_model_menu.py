@@ -2,7 +2,9 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,8 +16,19 @@ LEVELS = ('low', 'medium', 'high')
 CATALOG = dict.fromkeys(('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-terra'), LEVELS)
 
 
-def claude_version(version):
-    return patch.object(mm, 'claude_cli_version', return_value=version)
+@contextlib.contextmanager
+def claude_version(version, models=()):
+    """An installed Claude Code. Without models, it does not say what it offers."""
+    with patch.object(mm, 'claude_cli_version', return_value=version), \
+         patch.object(mm, 'claude_installed_models', return_value=tuple(models)):
+        yield
+
+
+def claude_answer(*models):
+    """The answer of Claude Code 2.1.358, cut down to the fields that matter."""
+    return '\n'.join(('{"type":"active_goal","value":null}', 'not JSON', json.dumps(
+        {'type': 'control_response', 'response': {'subtype': 'success', 'request_id': 'gaston', 'response': {
+            'commands': [], 'models': [{'value': 'x', 'resolvedModel': model} for model in models]}}})))
 
 
 def pick(provider, previous, answer='', **options):
@@ -51,6 +64,56 @@ class ClaudeChoices(unittest.TestCase):
     def test_saved_alias_keeps_the_model_it_always_meant(self):
         config = mm.normalize_models({'models': {'claude_reviewer': 'sonnet', 'claude_builder': 'opus'}})
         self.assertEqual(config['models'], {'claude_reviewer': 'claude-sonnet-5-5', 'claude_builder': 'claude-opus-5-5'})
+
+
+class InstalledClaudeModels(unittest.TestCase):
+    """Regression: a new Claude model needed a new Gaston release to appear."""
+
+    def test_menu_follows_the_installed_claude_code(self):
+        # A future Claude Code, with a family that this Gaston has never heard of.
+        future = ('claude-opus-7', 'claude-opus-6-1', 'claude-saga-1', 'claude-fable-6', 'claude-sonnet-6-2')
+        with claude_version((3, 0, 0), future):
+            self.assertEqual([model for model, _ in mm.model_choices('claude', 'reviewer')],
+                             ['claude-sonnet-6-2', 'claude-opus-7', 'claude-fable-6', 'claude-saga-1'])
+            self.assertEqual(mm.recommended_model('claude', 'builder'), 'claude-sonnet-6-2')
+            for model, expected in (('claude-opus-5-6', 'claude-opus-7'), ('claude-opus-7', None),
+                                    ('claude-saga-0-9', 'claude-saga-1'), ('claude-3-opus-20240229', 'claude-opus-7'),
+                                    ('claude-haiku-5-5', None)):
+                self.assertEqual(mm.newer_model('claude', model), expected, model)
+            self.assertEqual(pick('claude', 'claude-opus-5-6')[0], 'claude-opus-5-6', 'a saved model never changes')
+
+    def test_answer_gives_exact_ids_only(self):
+        self.assertEqual(mm.parse_claude_models(claude_answer(
+            'claude-opus-4-8[1m]', 'claude-opus-4-8', 'claude-haiku-4-5-20251001', 'us.anthropic.claude-opus-5-6', None)),
+            ('claude-opus-4-8', 'claude-haiku-4-5-20251001'))
+        for answer in ('', '[]', '{"response": null}', '{"response": {"response": {"models": "none"}}}', claude_answer()):
+            self.assertEqual(mm.parse_claude_models(answer), (), answer)
+
+    def ask(self, script):
+        """Run the real question against a stand-in for the claude command."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / 'claude.py').write_text(script, encoding='utf8')
+            # npm installs a .cmd launcher on Windows.
+            shim = folder / ('claude.cmd' if os.name == 'nt' else 'claude')
+            shim.write_text(f'@"{sys.executable}" "%~dp0claude.py" %*\n' if os.name == 'nt' else
+                            f'#!/bin/sh\nexec "{sys.executable}" "{folder / "claude.py"}" "$@"\n', encoding='utf8')
+            shim.chmod(0o755)
+            mm.claude_installed_models.cache_clear()
+            self.addCleanup(mm.claude_installed_models.cache_clear)
+            with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH']):
+                return mm.claude_installed_models()
+
+    def test_question_reaches_the_command(self):
+        script = ('import json, sys\n'
+                  'request = json.loads(sys.stdin.readline())\n'
+                  'assert request["request"] == {"subtype": "initialize"} and not sys.stdin.read()\n'
+                  'assert "--setting-sources=" in sys.argv and "--strict-mcp-config" in sys.argv\n'
+                  f'print({claude_answer("claude-opus-7")!r})\n')
+        self.assertEqual(self.ask(script), ('claude-opus-7',))
+
+    def test_a_claude_code_that_refuses_the_question_is_not_an_answer(self):
+        self.assertEqual(self.ask(f'print({claude_answer("claude-opus-7")!r})\nraise SystemExit(1)\n'), ())
 
 
 class NewerModel(unittest.TestCase):
