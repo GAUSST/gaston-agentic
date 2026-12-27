@@ -1,5 +1,9 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- The Claude model menu now comes from your installed Claude Code, as the Codex menu already comes from Codex. New Claude models appear when you update Claude Code, without a new Gaston version. If Claude Code does not answer, Gaston shows the models it knew at its own release. Your saved models never change by themselves.
+
 ## v2.9.2
 
 The Claude model menu is up to date, and the menus say which model you use now. Your commands, saved models and reasoning levels stay the same.

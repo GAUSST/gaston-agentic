@@ -35,11 +35,11 @@
     ".agentic/learning_engine.py": "a99626de754c7fdb3c3ecfd8f14edf51f2510372eac67aaeefa1c3fece242dd7",
     ".agentic/live_builder_worker.py": "89e90a2f7f740c0b38d309be124f1133d0941341f3555aea7e993844f9f19cc0",
     ".agentic/managed_backend.py": "e7cbdc635fb6506a425a2c297d1a2285858f2d29224a1d25d4a2887ac5f8d3c8",
-    ".agentic/model_menu.py": "a71fcf3b21c1273b5107de87844ee680cc1f621b7333d279f4ea7305208f141c",
+    ".agentic/model_menu.py": "7b8f678c731233d5559d326e3566ccb043046fe26e79264280ce4b0c36f7e4b6",
     ".agentic/native_hooks.py": "df74cc215838732b0c846db4ceeba803c41d0842196714c9c18107848d506673",
     ".agentic/orchestration.py": "83e2cb37898fb5c97553443cfd5718475111398cb348d3d4344c10be45751196",
     ".agentic/pipeline_worker.py": "81f55abdd01abde237c5d0f29bb20cb4e0ad2ac21ae14b89c1c64c91da1f8337",
-    ".agentic/platform_compat.py": "a4c08a4a71c450417da7de303ec9ce645eab282dd8a10632bc88cbd973258212",
+    ".agentic/platform_compat.py": "8cbdf55e8f10bdc799f888a678795b13090ddc8d12b8ab9ed6853dd53688bd26",
     ".agentic/playwright_tools.py": "dd711cadbcbfc7cd52ba389b95d1a1a9e8dd641cdd05766e07ee93ac8afedce7",
     ".agentic/policies/fintech.md": "d8dcf41c9223e53c27a3a732e61eb1b47f09db91262b8b241ccf988e47eac388",
     ".agentic/project_continuity.py": "a0855601481ce6219c2a3414d9c83fc98a917cb8895e4b8f01b59eedf326e7dc",
@@ -47,7 +47,7 @@
     ".agentic/recovery_consent.py": "d61651cd604c985d19ad758c82b4a537483bbbeece40d2db8acb247f836752d6",
     ".agentic/release_audit.py": "94e89f451cde474947e98df900f736c0b408b44a95efa3a0cfaa88df8e7f4e67",
     ".agentic/runtime_recovery.py": "812f64fe50d9d3c3cce80fce2e4ef76f789b0d276e0068e7ba9bc42e07e654ba",
-    ".agentic/selftest.py": "f191ead7efd2e0b1b2f4d12e8e35f82565e61c26380cbd00703aa36765c41380",
+    ".agentic/selftest.py": "204c43a81d0120cc1ab3fd0f457b5f9a7d42fdfae51d0fcd3275c51e7ea1f1b6",
     ".agentic/serena_tools.py": "b392a05edb96933be432c26132da0640e1674b93dd735eeae0b66214695ce476",
     ".agentic/session_store.py": "8c77e44da767d2913a8f89f0bedf2e725e67f708436fb6e0953e39da6ce6f6bb",
     ".agentic/setup_i18n.py": "46fb758ff25f7a3f24d10c7724bbf6c946d40ba0149840d87cdaf63a36d5079e",
@@ -113,7 +113,7 @@
     ".agentic/updater.py": "722ce20ec6ef119115f9bfab77c6283a7fee7714b2997ca719625dc8c5576de5",
     ".agentic/test_updater.py": "dcf2029bee2a4fd4e979799393b89921327a2ff16e78a2cc86a0d585fe50256c",
     ".github/workflows/release.yml": "cc9a535a957fc37cad1cdcd9778448a56981110aaf3d0f4a3709e9454c6b8ee9",
-    "docs/UPDATES.md": "dfe1b2ddf1d61f9a973843fb897f94f14e3bf639d1182f5156b74d9531e93227",
+    "docs/UPDATES.md": "1a4ffbfb624795c3b183c96218c9ca47815fe7319e651d6016e29be9cfdc51dc",
     ".agentic/test_engineering_quality_contract.py": "943336bdfee7430f7ebe8abb2045de7dcae634c11d9857641dded016129d83ae",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -189,7 +189,7 @@
     ".agentic/test_command_path.py": "0b1367d4daf6e632e9df00cc474ab7eaae6cf9cc32e3e1294b304a02ccc1ab7d",
     ".agentic/setup_flow.py": "9f7f0e1da741a962f12a4f46b941fb00fef8a7fa8125be7bcb6f9ef0326b3176",
     ".agentic/test_setup_flow.py": "9f2aef5bc069b10905ee414c91de630954cb77a08e24a48a313da564b3735569",
-    ".agentic/test_model_menu.py": "021ec292be7fdeb7e519b1251451f4e49398342e94e7d1ee1e0551c97dceccfd"
+    ".agentic/test_model_menu.py": "80c02a8d195721027ad8a1dc2d7d5c33a4a1036d88a0864be1877729e9609429"
   },
   "build": "2.9.2"
 }
