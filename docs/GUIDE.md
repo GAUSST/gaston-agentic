@@ -146,17 +146,20 @@ as certified end-to-end acceptance.
 
 | Product or technology | Current workflow |
 |---|---|
-| Static websites, React, Vue, Angular, Svelte, Next.js and other browser apps | Browser-oriented discovery, UI/UX and website guidance, Playwright verification using existing project tests. |
+| Static websites, React, Vue, Angular, Svelte, Next.js and other browser apps | Browser-oriented discovery, UI/UX and website guidance, Playwright verification using existing project tests. A folder that only holds Playwright tests belongs to the application around it. |
 | Java / Spring Boot, Maven, Gradle | Dedicated build/test integration; managed Maven Spring Boot API fixtures where configured. |
 | Flutter mobile apps | Dedicated Flutter analysis/tests and supported Android Maestro acceptance; other device workflows need project-native verification. |
 | React Native / Expo | Managed native unit test evidence plus declared Android APK + Maestro device path; iOS needs project-native tooling. |
-| Node.js backend (Express, NestJS, Fastify and others) | Managed project-native unit and integration gates with JUnit evidence. The project owns the actual test/API startup. |
-| Python / Django / FastAPI / Flask | Managed project-native unit/integration gates with JUnit; the project owns framework startup and test fixtures. |
-| PHP / Laravel / Symfony | Managed project-native unit/integration gates with JUnit; the project owns PHP runtime and test fixtures. |
+| Native Android (Kotlin or Java) | The project's own Gradle unit tests; Android APK + Maestro device path where declared. |
+| Node.js backend (Express, NestJS, Fastify and others) | Managed project-native unit and integration gates. The project owns the actual test/API startup. |
+| Python / Django / FastAPI / Flask | Managed project-native unit/integration gates; the project owns framework startup and test fixtures. |
+| PHP / Laravel / Symfony | Managed project-native unit/integration gates; the project owns PHP runtime and test fixtures. |
 | PostgreSQL and MySQL | Supported database tooling and isolated fixtures where configured; application-specific migrations and behavior still require tests. |
-| Other languages, libraries, CLIs and mixed products | Native agent workflow; use the project's real toolchain and test contracts. Not all adapters are automated. |
+| Go, Rust, .NET, Ruby, Swift packages, JavaScript and component libraries | The project's own test command, found automatically where the project shows one. Its toolchain must be installed. |
+| Other languages, CLIs and mixed products | Native agent workflow. Declare the project's test command, or decide to accept the work without one. |
 
-See the [native project acceptance contracts](BACKEND_VERIFICATION.md#native-project-acceptance-contracts) for project-owned test configuration and Android device acceptance.
+See the [native project acceptance contracts](BACKEND_VERIFICATION.md#native-project-acceptance-contracts) for project-owned test configuration and Android device acceptance, and
+[how Gaston treats tests that already failed or stopped running](BACKEND_VERIFICATION.md#tests-before-and-after-the-work).
 
 ## Verification by operating system
 

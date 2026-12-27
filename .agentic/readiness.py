@@ -83,8 +83,7 @@ def _uses_isolated_checks(context) -> bool:
     if roots.get('java') or roots.get('web'):
         return True
     import native_stack
-    return any(set(row['technologies']) & (native_stack.BACKENDS - {'Python'})
-               for row in native_stack.components(context.root))
+    return any(set(row['technologies']) - {'Python'} for row in native_stack.tested_components(context.root))
 
 
 def isolated_checks(context) -> str | None:

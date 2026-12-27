@@ -1,4 +1,4 @@
-"""Run trusted project-native test commands with fresh JUnit evidence.
+"""Run trusted project-native test commands with fresh results for each test.
 
 Use through network_isolation.run_worker. Not a filesystem sandbox.
 """
@@ -6,7 +6,16 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-import xml.etree.ElementTree as ET
+import json
+import secrets
+import shutil
+
+import result_formats
+
+# A command can write its results here, outside the project's own files.
+RESULTS='results:'
+PLACEHOLDER='{results}'
+PRINTED='stdout:'
 
 
 def validate(root, project, argv, reports, timeout_seconds):
@@ -21,12 +30,22 @@ def validate(root, project, argv, reports, timeout_seconds):
     if not isinstance(argv,list) or not 1<=len(argv)<=100 or any(not isinstance(x,str) or not x or '\x00' in x or len(x)>4096 for x in argv):
         raise ValueError('Supply the actual test command as an argv list')
     if not isinstance(reports,list) or not 1<=len(reports)<=20:
-        raise ValueError('Provide project-relative JUnit XML report paths or glob patterns')
+        raise ValueError('Provide project-relative test report paths or glob patterns, or stdout:<format>')
+    if any(isinstance(x,str) and x.startswith(PRINTED) for x in reports) and len(reports)!=1:
+        raise ValueError('Printed results are the only report of a command')
     for pattern in reports:
-        if (not isinstance(pattern,str) or not pattern.endswith('.xml') or Path(pattern).is_absolute()
+        if isinstance(pattern,str) and pattern.startswith(PRINTED):
+            if pattern[len(PRINTED):] not in result_formats.PRINTED:
+                raise ValueError('Printed results must be one of: '+', '.join(PRINTED+x for x in result_formats.PRINTED))
+            continue
+        if isinstance(pattern,str) and pattern.startswith(RESULTS):
+            if not any(PLACEHOLDER in x for x in argv):
+                raise ValueError('A results: report needs {results} in the command')
+            pattern=pattern[len(RESULTS):]
+        if (not isinstance(pattern,str) or not pattern.endswith(result_formats.SUFFIXES) or Path(pattern).is_absolute()
                 or '..' in Path(pattern).parts or '\\' in pattern or '\x00' in pattern
                 or private.intersection(Path(pattern).parts)):
-            raise ValueError('Invalid JUnit report path')
+            raise ValueError('Invalid test report path')
     if type(timeout_seconds) is not int or not 1<=timeout_seconds<=1200:
         raise ValueError('Timeout must be between 1 and 1200 seconds')
     return folder
@@ -48,25 +67,42 @@ def _reports(folder, patterns):
     return found
 
 
-def _counts(data):
-    if b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
-        raise ValueError('JUnit report must not contain a DTD or entity')
-    try:root=ET.fromstring(data)
-    except ET.ParseError as exc:raise ValueError('Invalid JUnit XML report') from exc
-    if root.tag.split('}')[-1] not in ('testsuites','testsuite'):
-        raise ValueError('Expected JUnit testsuite XML')
-    cases=[x for x in root.iter() if x.tag.split('}')[-1]=='testcase']
-    failed=skipped=0
-    for case in cases:
-        tags={x.tag.split('}')[-1] for x in case}
-        if tags & {'error','failure'}:failed+=1
-        elif 'skipped' in tags:skipped+=1
-    # Some runners report suite-level setup errors without a testcase.
-    for suite in root.iter():
-        if suite.tag.split('}')[-1] in ('testsuite','testsuites'):
-            for key in ('failures','errors'):
-                if int(suite.get(key,'0'))>0:failed=max(failed,1)
-    return len(cases),failed,skipped
+def _prune(folder,keep=200):
+    try:files=sorted(folder.glob('*.json'),key=lambda path:path.stat().st_mtime,reverse=True)
+    except OSError:return
+    for old in files[keep:]:old.unlink(missing_ok=True)
+
+
+def save_outcomes(root,results):
+    """Keep every test's outcome beside the private logs and return the file name.
+
+    Thousands of names do not belong in the conversation with the Lead.
+    """
+    from project_layout import project_state
+    from platform_compat import protect_private_path
+    if not results.outcomes or len(results.outcomes)>result_formats.MAX_LISTED:return None
+    folder=project_state(root)/'local/test-results'
+    try:
+        folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        if folder.is_symlink():return None
+        path=folder/(secrets.token_hex(12)+'.json')
+        fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        with os.fdopen(fd,'w',encoding='utf-8') as out:json.dump(results.outcomes,out,ensure_ascii=False)
+        protect_private_path(path)
+        _prune(folder)
+        return path.name
+    except (OSError,ValueError,RuntimeError):return None
+
+
+def load_outcomes(root,name):
+    from project_layout import project_state
+    if not isinstance(name,str) or Path(name).name!=name:return None
+    path=project_state(root)/'local/test-results'/name
+    try:
+        if path.is_symlink():return None
+        data=json.loads(path.read_text(encoding='utf-8'))
+    except (OSError,ValueError):return None
+    return data if isinstance(data,dict) else None
 
 
 def _native_maven_command(root, folder, argv, env):
@@ -119,12 +155,21 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped
     from web_acceptance import execute_owned
     from project_layout import project_state
     import offline_postgres
+    private=None
     try:
         folder=validate(root,project,argv,reports,timeout_seconds)
-        before=_reports(folder,reports)
+        printed=reports[0][len(PRINTED):] if reports[0].startswith(PRINTED) else None
+        own=[x for x in reports if not x.startswith((PRINTED,RESULTS))]
+        before=_reports(folder,own)
+        if any(PLACEHOLDER in x for x in argv):
+            private=project_state(root)/'local/test-output'/secrets.token_hex(12)
+            private.mkdir(parents=True,mode=0o700)
+            private=private.resolve()
+            argv=[x.replace(PLACEHOLDER,str(private)) for x in argv]
         keep={'PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','JAVA_HOME','JDK_HOME',
               'MAVEN_USER_HOME','GRADLE_USER_HOME','ANDROID_HOME','ANDROID_SDK_ROOT',
-              'FLUTTER_ROOT','PUB_CACHE','VIRTUAL_ENV','XDG_CACHE_HOME','SYSTEMROOT','TMPDIR'}
+              'FLUTTER_ROOT','PUB_CACHE','CARGO_HOME','RUSTUP_HOME','GOROOT','GOPATH','GOCACHE','GOMODCACHE',
+              'DOTNET_ROOT','NUGET_PACKAGES','GEM_HOME','GEM_PATH','BUNDLE_PATH','VIRTUAL_ENV','XDG_CACHE_HOME','SYSTEMROOT','TMPDIR'}
         env=offline_postgres.clean_environment({k:v for k,v in os.environ.items() if k in keep},database_env)
         env['CI']='true'
         from network_isolation import worker_environment
@@ -139,18 +184,44 @@ def run(root,project,argv,reports,timeout_seconds=600,*,database_env=None,scoped
                              log_dir=project_state(root)/'local/verification-logs')
         if result.get('exit_code') is None:
             return {'status':'blocked','project':project,'reason':'Native test command did not complete','evidence':result}
+        printed_text=_full_output(result) if printed else None
+        # A test cannot write into this folder's name before the run; everything in it is fresh.
+        after={**_reports(folder,own),
+               **({RESULTS+name:row for name,row in _reports(private,[x[len(RESULTS):] for x in reports if x.startswith(RESULTS)]).items()} if private else {})}
+        stale=[name for name,row in after.items() if name in before and before[name][0]==row[0]]
+        # A stopped run still says which tests failed. It only never passes.
+        results=result_formats.Results()
+        try:
+            for name,row in after.items():
+                if name not in stale:results.merge(result_formats.read_report(row[1]))
+        except ValueError:
+            if result['exit_code']==0:raise
+            results.broken+=1
+        if printed:results.merge(result_formats.read_printed(printed,printed_text))
+        counted={'native_tests':True,'tests':results.total,'failures':results.failures,'skipped':results.skipped,
+                 'broken_outside_tests':results.broken,'outcomes_file':save_outcomes(root,results)}
         if result['exit_code']!=0:
-            return {'status':'fail','project':project,'reason':'Native test command exited unsuccessfully','evidence':result}
-        after=_reports(folder,reports)
-        if not after or any(name in before and before[name][0]==row[0] for name,row in after.items()):
-            return {'status':'blocked','project':project,'reason':'Missing or stale JUnit results; run the actual tests','evidence':result}
-        totals=[0,0,0]
-        for _,data in after.values():
-            totals=[a+b for a,b in zip(totals,_counts(data))]
-        tests,failures,skipped=totals
-        status='fail' if failures else 'pass' if tests>skipped else 'blocked'
-        return {'status':status,'project':project,'native_tests':True,'tests':tests,
-                'failures':failures,'skipped':skipped,'reports':[{'path':name,'sha256':row[0][3]} for name,row in sorted(after.items())],
+            return {'status':'fail','project':project,'reason':'Native test command exited unsuccessfully',**counted,'evidence':result}
+        if printed and not results.total:
+            return {'status':'blocked','project':project,'reason':'The command ran no tests. Add tests for this change, or correct the command','evidence':result}
+        if stale or not after and not printed:
+            return {'status':'blocked','project':project,'reason':'Missing or stale test results; run the actual tests','evidence':result}
+        status='fail' if results.failures else 'pass' if results.total>results.skipped else 'blocked'
+        return {'status':status,'project':project,**counted,
+                'reports':[{'path':name,'sha256':row[0][3]} for name,row in sorted(after.items())],
                 'evidence':result}
     except (OSError,ValueError,TypeError,RuntimeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
+    finally:
+        if private:shutil.rmtree(private,ignore_errors=True)
+
+
+def _full_output(result):
+    """The result keeps only the end of the output; the private log has all of it."""
+    try:
+        path=Path(result['log_path'])
+        if path.stat().st_size>64_000_000:raise ValueError('Test output is too large to read results from')
+        text=path.read_text(encoding='utf-8',errors='replace')
+    except (KeyError,OSError) as exc:
+        raise ValueError('Test output is unavailable') from exc
+    return text.removeprefix('STDOUT\n').rpartition('\nSTDERR\n')[0]

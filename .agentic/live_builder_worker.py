@@ -131,6 +131,25 @@ def implementation_outcome(rd, built, before, after, scope, *, provider, revisio
     return record
 
 
+def provider_messages(log):
+    """Keep what the provider itself said; the work it did can mention any limit.
+
+    Claude's event stream repeats edited files and command output, and reports
+    its remaining allowance even when nothing is wrong.
+    """
+    kept=[]
+    for line in log.splitlines():
+        try:event=json.loads(line)
+        except ValueError:event=None
+        if isinstance(event,dict):
+            info=event.get('rate_limit_info')
+            if event.get('type') in ('assistant','user','system'):continue
+            if event.get('type')=='rate_limit_event' and (not isinstance(info,dict) or info.get('status')!='rejected'):continue
+        elif re.match(r'\{"type":"(?:assistant|user|system)"',line):continue  # Cut off when the run stopped.
+        kept.append(line)
+    return '\n'.join(kept)
+
+
 def interrupted(task_id, exc):
     rd=eng.run_dir(task_id)
     prior=eng.load_json(rd/'build.json') if (rd/'build.json').is_file() else {}
@@ -138,7 +157,10 @@ def interrupted(task_id, exc):
     logs=sorted(rd.glob('build*.log'),key=lambda p:p.stat().st_mtime)
     if logs:
         with logs[-1].open('rb') as fh:
-            fh.seek(max(0,logs[-1].stat().st_size-32000));log=fh.read().decode('utf8','replace')
+            start=max(0,logs[-1].stat().st_size-32000)
+            fh.seek(start);log=fh.read().decode('utf8','replace')
+        if start and '\n' in log.rstrip('\n'):log=log.split('\n',1)[1]  # The first line lost its beginning.
+        log=provider_messages(log)
     session_blocked = 'native chat is active' in str(exc)
     signal_exit=isinstance(exc,SystemExit) and isinstance(exc.code,int) and exc.code>128
     deadline='Builder execution deadline reached (' in str(exc)
@@ -177,6 +199,17 @@ def process(task_id):
     # this is also enforced by eng.build_prompt for the Builder.
     # Record existing changes so the Builder can preserve unrelated work and
     # the Lead can see overlaps. No git add/stash/commit is performed here.
+    # The tests as they are now show later what this work changed. They run
+    # first, so that files they write are not taken for the Builder's.
+    if not (rd/'revision-request.json').is_file() and not (rd/'build.json').is_file():
+        try:
+            import before_after
+            missed=before_after.capture(eng.ROOT,rd,notify=lambda project:orch.put(rd/'activity.json',
+                {'text':'running the tests of '+('this project' if project=='.' else project)+' before the work starts'}))
+            eng.write_json(rd/'tests-before-status.json',{'not_recorded':missed})
+        except (OSError,ValueError,RuntimeError,TypeError,KeyError,SystemExit) as exc:
+            print('Tests before the work not recorded: '+type(exc).__name__,flush=True)
+        finally:(rd/'activity.json').unlink(missing_ok=True)
     prior_files = eng.workspace_git.existing_changes(eng.ROOT, cfg.get('project'))
     # Keep the initial comparison baseline across crashes and revisions, so
     # edits made before a worker died remain attributable to the same task.

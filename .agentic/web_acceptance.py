@@ -35,7 +35,7 @@ def _environment(*, allow_docker=False, isolated_display_name=None):
 
 def _project(root, project):
     root = Path(root).resolve()
-    if project not in workspace_checks.web_projects(root):
+    if project not in workspace_checks.browser_test_folders(root):
         raise ValueError('Select an existing discovered web project')
     folder = (root / project).resolve()
     if not folder.is_relative_to(root):
@@ -127,7 +127,7 @@ def run_browser(root, project, *, execute, external_url=None, visible=False, man
         configs = [folder/name for name in workspace_checks.CONFIGS if (folder/name).is_file()]
         runner = workspace_checks.installed_package(root, folder, '@playwright/test/cli.js')
         node = shutil.which('node')
-        if len(configs) != 1 or runner is None or not node or not workspace_checks._test_files(folder):
+        if len(configs) != 1 or runner is None or not node or not workspace_checks.has_browser_tests(root,project):
             raise ValueError('Require one Playwright config, installed local runner and real browser specs')
         config = configs[0]
         source = config.read_text(encoding='utf-8')

@@ -414,6 +414,11 @@ def format_stream_line(line: str, *, ai: bool):
         if kind == 'turn.completed':
             usage = event.get('usage') or {}
             return 'agent turn complete' + (f" (output tokens: {usage.get('output_tokens')})" if usage.get('output_tokens') is not None else '')
+        if kind == 'assistant':
+            tools = [b.get('name') for b in event['message']['content'] if b.get('type') == 'tool_use']
+            if any(name in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') for name in tools): return 'agent updated files'
+            if any(name in ('Bash', 'PowerShell') for name in tools): return 'agent running a command'
+            return 'agent using a tool' if tools else None
         quota = codex_usage_limit_details(event)
         if quota is not None:
             return 'provider usage limit reached' + (f"; provider-reported retry time: {quota['retry_hint']}" if quota['retry_hint'] else '')
@@ -697,6 +702,7 @@ def lead_safe_verification_names():
 
 CODEX_LEAD_PARITY_V1=frozenset({
     'abandon_empty_lead_task',
+    'accept_without_check',
     'acceptance_evidence_detail',
     'browser_diagnose',
     'checkpoint_lead_context',
@@ -707,6 +713,7 @@ CODEX_LEAD_PARITY_V1=frozenset({
     'delegate_to_builder',
     'delegation_status',
     'environment_status',
+    'explain_test_changes',
     'extend_task_scope',
     'extend_work_plan',
     'finalize_delegated_task',
@@ -847,7 +854,7 @@ def lead_runtime_brief() -> str:
             'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder by default, even without Serena; use native edits for small Lead-owned changes, test setup and justified takeover after actual delegation failure or review findings. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate actual overlapping work and active verification; do not bypass provider permissions. '
             'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While Builder runs, do independent work, then register one wait_for_builder subscription; if it is already active, use its original notification. Do not repeatedly wait or poll. Use native diagnostics for actual tool failures. '
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
-            'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh JUnit results from existing local test commands. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
+            'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh results from existing local test commands. When acceptance is held back, follow its next_steps: restore or explain tests that stopped running, and let only the developer accept work without a check. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
             'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE + ' ' + LEAD_ENGINEERING_GUIDANCE + ' ' + __import__('ui_quality').LEAD_GUIDANCE)
 
@@ -1141,6 +1148,18 @@ def recover_claude_session(role: str):
     return existing
 
 
+def claude_result(stdout: str) -> dict:
+    """Find the final result, in a stream of events or as the only object."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get('type', 'result') == 'result':
+            return event
+    raise ValueError('no final result in the output')
+
+
 def claude_structured(prompt: str, schema: dict, path: Path, model: str, *, role: str):
     if not command_exists('claude'):
         fail('Claude Code CLI unavailable')
@@ -1293,7 +1312,8 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                    *claude_prompt_refresh_args(),
                    '--append-system-prompt', builder_runtime_brief(),
                    '--json-schema', json.dumps(schema, separators=(',', ':')),
-                   '--output-format', 'json']
+                   # Events as they happen show the developer what the Builder does.
+                   '--output-format', 'stream-json', '--verbose']
             cmd += claude_effort_args('claude','builder')
             log=ti.attempt_log(path) if rotation is not None else path.with_suffix('.log')
             if rotation is not None and path.is_file():shutil.copy2(path,path.with_name(path.stem+'-previous-'+uuid.uuid4().hex+'.json'))
@@ -1312,7 +1332,7 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                     fail(f'Builder execution deadline reached ({BUILDER_PROVIDER_TIMEOUT_SECONDS}s); partial work and session preserved. Resume the same task if needed. Inspect {log}')
                 fail(f'Claude build failed; session preserved. Inspect {path.with_suffix(".log")}')
             try:
-                envelope = json.loads(result.stdout)
+                envelope = claude_result(result.stdout)
                 data = envelope.get('structured_output')
                 if data is None: data = json.loads(envelope['result'])
                 if isinstance(data, str): data = json.loads(data)
@@ -1413,6 +1433,81 @@ def models_command(operation='show', role=None, name=None):
     print('Settings saved. Codex choices have catalog metadata or direct-check evidence; account access can change.')
 
 
+def _count(number: int, noun: str) -> str:
+    return f'{number} {noun}' + ('' if number == 1 else 's')
+
+
+def _names(values, total, limit=5):
+    return ', '.join(values[:limit]) + (f' and {total-limit} more' if total > limit else '')
+
+
+def acceptance_lines(rundir: Path, plan: dict) -> list[str]:
+    """Describe the recorded checks of a task, or nothing when it has none."""
+    import acceptance_audit
+    import developer_exceptions
+    if not plan:
+        return []
+    try:
+        rows, summary = acceptance_audit.assess(rundir, plan)
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    waiting = developer_exceptions.outstanding(summary)
+    accepted = summary.get('accepted_without', {})
+    observed = summary.get('observed_gates', {})
+    passed = [name for name, result in observed.items() if result == 'pass']
+    if not (rows or waiting or accepted):
+        return []
+    lines = [f"**Checks:** {len(passed)} passed" + (f", {len(waiting)} open" if waiting else '')]
+    totals = {}
+    for row in rows:
+        evidence = row.get('evidence') or {}
+        counts = evidence.get('tests')
+        if isinstance(counts, dict):
+            counts = (counts.get('total', 0), counts.get('skipped', 0))
+        elif type(counts) is int:
+            counts = (counts, evidence.get('skipped', 0))
+        project = (row.get('parameters') or {}).get('project') or evidence.get('project')
+        totals[(row.get('gate'), project)] = counts
+    for name in sorted(passed):
+        base, _, project = developer_exceptions.identify(plan, name).partition(':')
+        counts = totals.get((base, project))
+        detail = ''
+        if counts:
+            detail = ', ' + _count(counts[0], 'test') + (f' ({counts[1]} skipped)' if counts[1] else '')
+        lines.append(f'- {developer_exceptions.describe(plan, name)}: passed{detail}')
+        comparison = summary.get('test_comparison', {}).get(name, {})
+        known = comparison.get('already_failing', [])
+        if known:
+            lines.append('  - Already failing before this work: ' + _names(known, comparison['counts']['already_failing']))
+        gone = comparison.get('stopped_running', [])
+        if gone:
+            lines.append('  - No longer run, with a recorded reason: ' + _names(gone, comparison['counts']['stopped_running']))
+    for name, state in sorted(waiting.items()):
+        lines.append(f'- {developer_exceptions.describe(plan, name)}: {state}')
+        comparison = summary.get('test_comparison', {}).get(name, {})
+        for key, label in (('new_failures', 'Failing since this work'), ('failing_tests', 'Failing'),
+                           ('unexplained_tests', 'Passed before this work and no longer run')):
+            if comparison.get(key):
+                lines.append(f'  - {label}: ' + _names(comparison[key], comparison.get('counts', {}).get(key, len(comparison[key]))
+                                                       if key != 'unexplained_tests' else comparison['unexplained_count']))
+    for entry in accepted.values():
+        lines.append(f"- {entry['label']}: {entry['state']}. You accepted the work without it")
+    return lines
+
+
+def review_lines(rundir: Path, stage: str) -> list[str]:
+    import code_quality
+    try:
+        review = code_quality.report(rundir)
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    if review.get('open_findings'):
+        return ["**Code review:** " + _count(len(review['open_findings']), 'open finding')]
+    if review.get('status') == 'pass' and review.get('required_files'):
+        return ["**Code review:** the Lead read " + _count(len(review['required_files']), 'changed file')]
+    return ['**Code review:** not completed'] if stage in ('ready for human release review', 'awaiting acceptance') else []
+
+
 def make_summary(rundir: Path) -> str:
     """Deterministic concise summary from AI structured results and actual gate evidence.
 
@@ -1436,13 +1531,18 @@ def make_summary(rundir: Path) -> str:
     if selection.get('cross_component_checks'):
         lines.append('**Related sections:** ' + ', '.join(selection['cross_component_checks']))
     checks = verify_report.get('checks', [])
-    if checks:
+    evidence = acceptance_lines(rundir, read('verification-plan-lead.json'))
+    if evidence:
+        lines += evidence
+    elif checks:
         passed = sum(c.get('result') == 'pass' for c in checks)
         lines.append(f'**Checks:** {passed}/{len(checks)} passed')
         failed = [c.get('name','unnamed') for c in checks if c.get('result') != 'pass']
         if failed: lines.append('**Failed/blocked:** ' + ', '.join(failed[:5]))
-    elif stage not in ('planning', 'implementing'):
-        lines.append('**Checks:** no completed test evidence')
+    elif stage == 'slice reviewed':
+        lines.append('**Checks:** run once for the combined work, at the end of the plan')
+    elif stage not in ('planning', 'implementing', 'queued for builder', 'lead implementing'):
+        lines.append('**Checks:** none run yet')
     if review_report:
         lines.append('**Independent review:** ' + str(review_report.get('verdict','unknown')))
         problems = review_report.get('findings', [])
@@ -1450,8 +1550,8 @@ def make_summary(rundir: Path) -> str:
             lines.append('**Top findings:** ' + '; '.join(f"{f.get('severity','?')}: {f.get('issue','')}"[:160] for f in problems[:3]))
         gaps = review_report.get('coverage_gaps', [])
         if gaps: lines.append('**Coverage gaps:** ' + '; '.join(str(x)[:120] for x in gaps[:3]))
-    elif stage in ('ready_for_human_release_review', 'checks_passed_review_missing', 'checks_failed', 'changes_requested'):
-        lines.append('**Independent review:** not completed')
+    else:
+        lines += review_lines(rundir, stage)
     risks = build.get('remaining_risks', [])
     if risks: lines.append('**Known risks:** ' + '; '.join(str(x)[:120] for x in risks[:3]))
     questions = state.get('questions', [])
@@ -2279,7 +2379,7 @@ def show_sessions():
         summary_path = rd/'SUMMARY.md'
         if summary_path.is_file():
             for line in summary_path.read_text(encoding='utf-8').splitlines():
-                if line.startswith(('**Implemented', '**Checks:', '**Failed/', '**Independent review:', '**Top findings:', '**Needs your decision:', '**Blocker:')):
+                if line.startswith(('**Implemented', '**Checks:', '- ', '  - ', '**Failed/', '**Code review:', '**Independent review:', '**Top findings:', '**Needs your decision:', '**Blocker:')):
                     print('  '+line.replace('**','')[:230])
         logs = sorted(rd.glob('*.log'))
         if logs:
