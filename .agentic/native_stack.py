@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 
@@ -89,17 +91,32 @@ def suggest(root, project, labels):
         if has('.rspec','spec'):return check(['bundle','exec','rspec','--format','json','--out','{results}/tests.json'],'results:tests.json')
         if has('bin/rails'):return check(['bin/rails','test','-v'],'stdout:minitest')
         return check(['bundle','exec','rake','test','TESTOPTS=-v'],'stdout:minitest') if has('Rakefile') and has('test') else None
-    script=stack_inventory.package(folder/'package.json')[1].get('test','') if has('package.json') else ''
-    if not isinstance(script,str) or 'no test specified' in script:return None
-    words=script.split()
+    words=_single_test_command(stack_inventory.package(folder/'package.json')[1]) if has('package.json') else []
     local=['npm','exec','--offline','--']
-    if 'vitest' in words:
-        return check([*local,'vitest','run','--reporter=junit','--outputFile={results}/tests.xml'],'results:tests.xml')
-    if 'jest' in words:
-        return check([*local,'jest','--ci','--json','--outputFile={results}/tests.json'],'results:tests.json')
-    if words[:2]==['node','--test']:
-        return check(['node','--test','--test-reporter=tap',*(x for x in words[2:] if not x.startswith('--test-reporter'))],'stdout:tap')
+    runner,given=(words[0],words[1:]) if words else (None,[])
+    if any(x.split('=')[0] in ('--reporter','--outputFile','--json','--test-reporter','--test-reporter-destination','--watch','--watchAll') for x in given):
+        return None  # These decide where the results go, or never finish.
+    if runner=='vitest':
+        return check([*local,'vitest','run','--reporter=junit','--outputFile={results}/tests.xml',*given[given[:1]==['run']:]],'results:tests.xml')
+    if runner=='jest':
+        return check([*local,'jest','--ci','--json','--outputFile={results}/tests.json',*given],'results:tests.json')
+    if runner=='node' and given[:1]==['--test']:
+        return check(['node','--test','--test-reporter=tap',*given[1:]],'stdout:tap')
     return None
+
+
+def _single_test_command(scripts):
+    """The words of the test script, or nothing when it does more than run one tool.
+
+    Preparation and extra checks belong to the project's tests. A command that
+    leaves them out would call itself complete, so the project declares its own.
+    """
+    script=scripts.get('test','')
+    if not isinstance(script,str) or 'pretest' in scripts or 'posttest' in scripts:return []
+    unquoted=re.sub(r'"[^"$`\\\\]*"|\'[^\']*\'','',script)
+    if re.search(r'[&|;<>()$`*?\[\]{}~\\\\"\'\n%]',unquoted):return []
+    words=shlex.split(script)
+    return words[1:] if words[:1]==['npx'] else words
 
 
 def descriptor(root, project):

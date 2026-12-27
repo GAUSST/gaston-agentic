@@ -160,6 +160,17 @@ class OtherLanguageTests(ProjectCase):
         self.write('gaston-native-tests.json', {'version': 1, 'checks': {'native_unit': {'argv': ['make', 'test'], 'reports': ['out.xml']}}})
         self.assertEqual(self.plan('main.go')['selected_checks'][0]['command'], ['make', 'test'])
 
+    def test_a_script_that_does_more_is_not_shortened(self):
+        for script, expected in (('jest src "--testNamePattern=a b"', ['src', '--testNamePattern=a b']), ('npx vitest run src', ['src']),
+                                 ('node --test "test/**/*.js"', ['test/**/*.js']), ('jest && node check.js', None), ('tsc; vitest', None),
+                                 ('CI=1 jest', None), ('jest $FILES', None), ('vitest --reporter=dot', None)):
+            with self.subTest(script=script):
+                self.write('package.json', {'scripts': {'test': script}})
+                found = native_stack.suggest(self.root, '.', {'JavaScript / TypeScript package'})
+                self.assertEqual(found and found['argv'][-len(expected or [1]):], expected)
+        self.write('package.json', {'scripts': {'pretest': 'build', 'test': 'jest'}})
+        self.assertIsNone(native_stack.suggest(self.root, '.', {'JavaScript / TypeScript package'}))
+
     def test_an_unreadable_declaration_is_not_guessed_around(self):
         self.write('go.mod', 'module x')
         self.write('main.go')
