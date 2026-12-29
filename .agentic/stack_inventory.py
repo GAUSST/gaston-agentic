@@ -79,6 +79,16 @@ def is_dependency_copy(here, dirs, files):
         return any(re.fullmatch(r'modules-\d+',name) for name in dirs)
     if here.name=='dists':
         return here.parent.name=='wrapper'
+    if 'autoload.php' in files and 'composer' in dirs:  # Composer, whatever the folder is called
+        return (here/'composer/installed.json').is_file()
+    if here.name=='vendor' and 'modules.txt' in files:  # go mod vendor
+        return (here.parent/'go.mod').is_file()
+    if here.name=='bundle' and here.parent.name=='vendor':  # Bundler
+        return 'ruby' in dirs
+    if here.name=='Pods':  # CocoaPods
+        return 'Manifest.lock' in files
+    if here.name=='deps':  # Elixir's mix
+        return (here.parent/'mix.exs').is_file()
     return here.name=='mod' and (here/'cache/download').is_dir()  # Go modules
 
 
@@ -91,8 +101,8 @@ def is_dependency_folder(here):
     return is_dependency_copy(here,{c.name for c in children if c.is_dir()},{c.name for c in children if c.is_file()})
 
 
-def in_dependency_copy(root, relative, seen=None):
-    """Whether a workspace-relative folder is, or is inside, such a copy.
+def dependency_copy_above(root, relative, seen=None):
+    """The copy that a workspace-relative folder is, or is inside; None otherwise.
 
     Callers that ask about many folders pass one dict as seen, so that shared
     parents are read once.
@@ -104,8 +114,12 @@ def in_dependency_copy(root, relative, seen=None):
         if here not in seen:
             seen[here]=is_dependency_folder(here)
         if seen[here]:
-            return True
-    return False
+            return here
+    return None
+
+
+def in_dependency_copy(root, relative, seen=None):
+    return dependency_copy_above(root,relative,seen) is not None
 
 
 def read_text(path):
@@ -298,7 +312,9 @@ def discover(root, *, max_depth=7, max_dirs=10000):
                 labels.add('Flask')
             else:
                 labels.add('Python')
-        if 'composer.json' in names or 'artisan' in names or 'index.php' in names:
+        # public/index.php is the entry point of the application around it.
+        if ('composer.json' in names or 'artisan' in names or 'index.php' in names and
+                not any(parents.get(p,set()) & {'PHP','Laravel','Symfony'} for p in here.parents)):
             composer=read_text(here/'composer.json')
             labels.add('Laravel' if 'artisan' in names or '"laravel/framework"' in composer
                         else 'Symfony' if '"symfony/framework-bundle"' in composer else 'PHP')
