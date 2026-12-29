@@ -296,6 +296,21 @@ class AtTheNextStartTests(ProjectCase):
         self.assertIn('continues in the background', output.getvalue())
 
 
+    def test_a_worker_that_starts_during_the_look_counts_as_running(self):
+        """It takes the lock and marks its rows between the two things running() reads."""
+        self.add_web()
+        project_tools.check(self.root)
+        (self.local/project_tools.LOCK).touch()
+
+        @contextlib.contextmanager
+        def free_until_now(*_args, **_options):
+            yield
+            state = self.local/'test-tools.json'
+            state.write_text(json.dumps(json.loads(state.read_text())).replace('"told"', '"claimed": true, "told"', 1))
+        with patch.object(project_tools, 'file_lock', free_until_now):
+            self.assertTrue(project_tools.running(self.root))
+
+
 class RealProcessTests(unittest.TestCase):
     def test_the_background_process_runs_on_this_system(self):
         """Without Node.js nothing is downloaded; the reason still reaches the record."""

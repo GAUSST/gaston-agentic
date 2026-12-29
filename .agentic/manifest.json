@@ -200,8 +200,8 @@
     ".agentic/test_stack_checks.py": "7fb8fa6039602bc4a329843e1b27d490c7f860c59cb0514308bba1d50f343ab8",
     ".agentic/test_builder_stops.py": "b10a4d0617e86ea84c59ddf92d129a45c1797107c7a30597746f98afd43b2074",
     ".agentic/test_trial_faults.py": "5b35156217a08f8b5cec6e410e19b6776db139e0f2d7528b31c1ea3e30fe2315",
-    ".agentic/project_tools.py": "5838b758888466e4daa064b5db092b0bf3fe78f8c530cda20235deea7fb9916d",
-    ".agentic/test_project_tools.py": "364d32a9c5454fced00880c7d12dbf830e966842828fd31ffd44f63581ab4c48",
+    ".agentic/project_tools.py": "ac0593c16a7f0ad2f128345c39b20eb98a43124dafcb922bfdc6d36d1493c417",
+    ".agentic/test_project_tools.py": "05f601d715e3718746521531515529c34f25aa59ac7290e249d3381684d22f4c",
     ".agentic/terminal_menu.py": "c3d7ae4a3caad9fc63d454b1d07d2cfea653cad6acaa8d5aae1ba7b7884c2039",
     ".agentic/test_terminal_menu.py": "6649a69f910884626d78ef3e2e91444397c2eec49bdf36c9605e3a7fa3084c10"
   },
