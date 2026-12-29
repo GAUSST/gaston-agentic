@@ -12,6 +12,9 @@
 - The work plan says whether the combined result is certified, and what is left to do if it is not.
 - Very long lists of files are shortened, so that a result stays readable, and a correction no longer sends thousands of file names to the Builder.
 - `public/index.php` is no longer counted as a second PHP project beside the application it belongs to.
+- Design: every project now gets Gaston's design workflow at the next `dev`, also a new empty folder, a backend and a React Native app. Before, a project that started empty never got it.
+- Design: for a new product, the Lead records a design direction before any code and has one key screen built first. It shows you the screenshots and keeps working; tell it if you want something else.
+- Design: when a task changes screens, the Lead must judge how good they look, apart from defects, and name the three weakest points. Screens that look basic go back to the Builder. The task summary gives design its own line, and says so when nobody could see the real screens. This applies to tasks started after the update.
 
 ## v2.10.0
 
@@ -469,8 +472,8 @@ authenticated provider or application behavior; certify those separately.
 
 ### UI/UX quality and managed design tooling
 
-- Gaston ships an original provider-neutral UI/UX skill for Claude and Codex. On
-  configured UI projects, init and current-version update reconcile only the
+- Gaston ships an original provider-neutral UI/UX skill for Claude and Codex. In
+  every configured project, init and current-version update reconcile only the
   known Gaston-owned skill; preserve custom content, model/effort settings and
   other plugins. Updating from an engine predating reconciliation installs the
   skill at the next normal `dev` startup as the older updater cannot execute
@@ -481,9 +484,10 @@ authenticated provider or application behavior; certify those separately.
   existing project installations are reused. Missing
   optional tooling is reported, not a reason to block ordinary development.
 - Lead and Builder guidance covers design direction, approved project patterns,
-  real rendering, interaction and accessibility; a UI review can record
-  current local evidence and material findings during slice review and final
-  checkpoint acceptance. No numerical visual quality score is inferred.
+  real rendering, interaction and accessibility. A task that changes screens
+  needs a UI review with current local evidence, findings and, for new or
+  redesigned screens, a quality judgement against the recorded direction. This
+  is the Lead's attestation; no numerical visual quality score is inferred.
 - Local web inspection supports up to eight widths, full-page screenshots,
   a project-owned readiness selector, a per-capture fixture hook, basic layout
   diagnostics, and axe scans when available. A successful screenshot is never
