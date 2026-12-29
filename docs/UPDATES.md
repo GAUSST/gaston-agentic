@@ -2,12 +2,20 @@
 
 ## Next release
 
-Corrections from the setup of projects that start as an empty folder.
-
 - A project that was empty when you ran `dev init` now gets its browser, database and mobile test tools when the applications appear. Until now they were never installed and nothing said so, and the Lead worked without its browser. They are installed in the background if you accept the setup plan, and the Lead tells you the result.
 - Existing projects need no new `dev init`. After the update, the next `dev` names the test tools a project is missing and offers to install them, once.
 - A failed or interrupted installation is reported with its cause, and the next `dev` offers to finish it. Browser checks do not start while the browser is still being installed.
 - `dev` looks for new applications before it checks what is missing. The question about isolated checks on Ubuntu came one start late.
+- In a project without Git, Gaston now follows your `.gitignore` files. Test reports, build output and other ignored files are no longer listed as changes to review. A file that was there from the start stays visible, even if a rule covers it later. Existing projects follow the new rules the next time you start `dev`.
+- Packages installed by Composer, Bundler, CocoaPods, Go or Elixir are no longer treated as the Builder's own code. Until now, one Laravel project could ask the Lead to review 7,000 files, and the task could never be closed. Such a task can now be finished. Packages that you commit to Git are still shown when they change.
+- Hard-linked files, which a normal Android build, pnpm and uv create, no longer stop the Builder. A socket, a pipe or a file that another program is writing no longer does either.
+- Logs that other programs write into the project no longer pause a task. The Lead's own report is recognized, and a decision about a note or a picture is asked only once.
+- When a review is refused, the answer names everything that is still missing, instead of one thing at a time.
+- Source files kept in a folder named `build` are now reviewed when the Builder says it wrote them, and the editing tools accept them unless `.gitignore` covers them. `.mjs`, `.cjs` and similar files are reviewed like other source.
+- When Gaston cannot compare the files before and after a run, it now says why.
+- The work plan says whether the combined result is certified, and what is left to do if it is not.
+- Very long lists of files are shortened, so that a result stays readable, and a correction no longer sends thousands of file names to the Builder.
+- `public/index.php` is no longer counted as a second PHP project beside the application it belongs to.
 
 ## v2.10.0
 

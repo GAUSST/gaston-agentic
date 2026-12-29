@@ -13,7 +13,7 @@ import acceptance_audit
 import orchestration
 import task_runtime
 
-SOURCE_SUFFIXES = frozenset({'.py', '.java', '.kt', '.kts', '.js', '.jsx', '.ts', '.tsx', '.dart', '.go', '.rs', '.cs', '.c', '.h', '.cpp', '.hpp', '.rb', '.php', '.swift', '.sql', '.sh', '.bash', '.vue', '.svelte', '.scala', '.groovy', '.ex', '.exs', '.lua', '.r', '.m', '.mm', '.pl', '.ps1', '.html', '.css', '.scss'})
+SOURCE_SUFFIXES = frozenset({'.py', '.java', '.kt', '.kts', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.dart', '.go', '.rs', '.cs', '.c', '.h', '.cpp', '.hpp', '.rb', '.php', '.swift', '.sql', '.sh', '.bash', '.vue', '.svelte', '.astro', '.scala', '.groovy', '.ex', '.exs', '.lua', '.r', '.m', '.mm', '.pl', '.ps1', '.html', '.css', '.scss', '.sass', '.less'})
 DIMENSIONS = ('clarity', 'difficult_logic', 'maintainability', 'correctness')
 RECORD = 'lead-code-review.json'
 
@@ -136,10 +136,18 @@ def record(folder, reviews, findings, resolution='',*,summary=None,reviewed_path
     if not isinstance(reviews,dict) or set(reviews)-set(paths) or not all(_valid_record_note(note) for note in reviews.values()):
         raise ValueError('Record concise factual review notes for actual changed source paths')
     if summary is not None or reviewed_paths is not None:
-        if not isinstance(summary,str) or not summary.strip() or not isinstance(reviewed_paths,list) or not reviewed_paths or any(p not in paths for p in reviewed_paths):
-            raise ValueError('Consolidated review requires actual reviewed source paths and factual findings')
-        reviews={**{p:summary.strip() for p in reviewed_paths},**reviews}
-    if not reviews and paths:raise ValueError('Record actual reviewed source paths')
+        if not isinstance(summary,str) or not summary.strip():
+            raise ValueError('Add review_summary: what you found in the files of reviewed_paths')
+        if not isinstance(reviewed_paths,list) or not reviewed_paths:
+            raise ValueError('Add reviewed_paths: the source files that review_summary covers')
+        # A changed README or package.json needs no source review; naming it is no mistake.
+        changed=set(task_runtime.read_record(folder/'build.json').get('changed_files',[]))
+        unknown=sorted({str(p) for p in reviewed_paths if p not in paths and p not in changed})
+        if unknown:
+            raise ValueError('reviewed_paths names files that this task did not change: '+', '.join(unknown[:20])
+                             +(f' and {len(unknown)-20} more' if len(unknown)>20 else ''))
+        reviews={**{p:summary.strip() for p in reviewed_paths if p in paths},**reviews}
+    if not reviews and paths:raise ValueError('None of the named files needs a source review; task_code_review lists those that do')
     if not isinstance(findings, list) or not all(isinstance(x, str) and x.strip() for x in findings):
         raise ValueError('List unresolved material findings, or [] after inspection')
     previous = task_runtime.read_record(folder / RECORD)
