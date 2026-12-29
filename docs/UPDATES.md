@@ -15,6 +15,8 @@
 - Design: every project now gets Gaston's design workflow at the next `dev`, also a new empty folder, a backend and a React Native app. Before, a project that started empty never got it.
 - Design: for a new product, the Lead records a design direction before any code and has one key screen built first. It shows you the screenshots and keeps working; tell it if you want something else.
 - Design: when a task changes screens, the Lead must judge how good they look, apart from defects, and name the three weakest points. Screens that look basic go back to the Builder. The task summary gives design its own line, and says so when nobody could see the real screens. This applies to tasks started after the update.
+- Design: the direction must now fit your product and not just look current. The Lead weighs three different directions, looks at real leading products when it can, and settles one memorable element taken from your product's own subject. Websites, working screens and phone apps each get their own rules.
+- Design: web screenshots come with measured signs of a basic look, such as arrows typed as icons, unstyled dropdowns, enlarged pictures or cut-off text. The Lead fixes each one or explains it.
 
 ## v2.10.0
 

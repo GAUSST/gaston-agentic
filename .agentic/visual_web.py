@@ -68,7 +68,46 @@ const { chromium } = require(cfg.module);
           const describe = el => ({tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), ...(() => {
             const r=el.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)};
           })()});
-          return {viewportWidth:root.clientWidth,documentWidth:root.scrollWidth,
+          // Facts that often make a page look basic. Each may be right in its place.
+          const shown = el => {const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+            return r.width>1 && r.height>1 && s.visibility==='visible' && s.display!=='none' && Number(s.opacity)>0;};
+          const all = [...document.body.querySelectorAll('*')].filter(shown);
+          const signs = {};
+          const note = (name, text) => {const s=signs[name]??={count:0,examples:[]};s.count++;
+            text=String(text).replace(/\s+/g,' ').trim().slice(0,60);
+            if (text && s.examples.length<4 && !s.examples.includes(text)) s.examples.push(text);};
+          const typed = /[\u2190-\u21FF\u2300-\u23FF\u2500-\u25FF\u2600-\u27BF\u2900-\u297F\u2B00-\u2BFF]|\p{Extended_Pictographic}/u;
+          const own = el => [...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.data).join(' ').trim();
+          const sizes = new Map();
+          for (const el of all) {
+            const text = own(el), style = getComputedStyle(el), size = parseFloat(style.fontSize);
+            if (typed.test(text)) note('typedCharactersAsIcons', text);
+            for (const part of ['::before','::after']) {
+              const content = getComputedStyle(el, part).content;
+              if (/^["']/.test(content) && typed.test(content)) note('typedCharactersAsIcons', content);
+            }
+            if (text) {
+              sizes.set(size, (sizes.get(size)||0)+text.length);
+              if (size < 12) note('textBelow12px', text);
+              if (/^\s*(?:"?times|serif\b)/i.test(style.fontFamily)) note('browserDefaultFont', text);
+              if (style.backgroundClip==='text' && style.backgroundImage.includes('gradient')) note('gradientText', text);
+              if (el.scrollWidth>el.clientWidth+1 && /hidden|clip/.test(style.overflowX)) note('cutOffText', text);
+            }
+            const tag = el.tagName;
+            if (tag==='SELECT' && style.appearance!=='none' && style.appearance!=='base-select') note('browserDefaultControls', 'select '+(el.name||el.id));
+            if (tag==='BUTTON' && style.borderTopStyle==='outset') note('browserDefaultControls', 'button '+text);
+            if (tag==='INPUT' && style.borderTopStyle==='inset' && !['checkbox','radio','range','color','file'].includes(el.type)) note('browserDefaultControls', 'input '+(el.name||el.type));
+            if (tag==='IMG' && el.complete) {
+              const box = el.getBoundingClientRect(), name = el.alt||el.currentSrc.split('/').pop();
+              const vector = /\.svg(?:[?#]|$)|^data:image\/svg/.test(el.currentSrc);
+              if (!el.naturalWidth) note('missingPictures', name);
+              else if (!vector && Math.max(box.width/el.naturalWidth, box.height/el.naturalHeight) > 1.1
+                       && ['cover','fill'].includes(style.objectFit)) note('enlargedPictures', name);
+            }
+          }
+          const body = [...sizes].sort((a,b)=>b[1]-a[1])[0]?.[0], largest = Math.max(0,...sizes.keys());
+          if (body && largest < body*1.5) note('flatTypeScale', 'largest '+largest+'px, body '+body+'px');
+          return {basicLookSigns:signs,viewportWidth:root.clientWidth,documentWidth:root.scrollWidth,
             horizontalOverflow:Math.max(0,root.scrollWidth-root.clientWidth),
             visibleControlCount:controls.length,smallControlCount:small.length,
             outsideViewportCount:outside.length,smallControls:small.slice(0,20).map(describe),
@@ -328,7 +367,8 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
                 result.update(status='pass' if code==0 and complete and not report.get('errors') else 'fail',
                               screenshots=summaries,diagnostic_report=(output/'report.json').relative_to(root).as_posix(),
                               page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
-                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently.')
+                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently. '
+                                   'basicLookSigns are measured facts: fix each one or say why it is right here. None found does not mean the page looks good.')
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Visual runner failed: '+type(exc).__name__+'; inspect private logs')
         finally:
