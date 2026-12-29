@@ -77,6 +77,10 @@ def _mark(root, rows, field) -> None:
 
 def running(root) -> bool:
     """Whether a background installation works on this project now."""
+    # The record first: a worker that takes the lock after this read is still seen as starting.
+    if any(row.get('status') == 'installing' and not row.get('claimed') and 0 <= time.time() - row.get('at', 0) < START_SECONDS
+           for row in read(root).values()):
+        return True
     path = _local(root)/LOCK
     if path.exists():
         try:
@@ -84,9 +88,8 @@ def running(root) -> bool:
                 pass
         except BlockingIOError:
             return True
-    # A worker that once held the lock and no longer does was cut off.
-    return any(row.get('status') == 'installing' and not row.get('claimed') and 0 <= time.time() - row.get('at', 0) < START_SECONDS
-               for row in read(root).values())
+    # A worker that once held the lock and no longer does has finished or was cut off.
+    return False
 
 
 def _open(row: dict) -> bool:
