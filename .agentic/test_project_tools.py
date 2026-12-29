@@ -108,6 +108,21 @@ class WhileGastonIsOpenTests(ProjectCase):
         self.assertEqual(self.dev(), ([], ''))
         self.assertEqual(self.installs, 1)
 
+    def test_a_result_that_arrives_while_the_lead_is_told_is_kept_and_told_next(self):
+        self.add_web()
+        project_tools.check(self.root)
+        mark = project_tools._mark
+
+        def finish_first(*args):
+            self.work()
+            mark(*args)
+
+        with patch.object(project_tools, '_mark') as slow:
+            slow.side_effect = lambda *args: (setattr(project_tools, '_mark', mark), finish_first(*args))
+            self.assertEqual([row['status'] for row in project_tools.news(self.root)], ['installing'])
+        self.assertEqual(project_tools.status(self.root)['browser']['status'], 'ready')
+        self.assertEqual([row['status'] for row in project_tools.news(self.root)], ['ready'])
+
     def test_a_failure_reaches_the_lead_with_its_reason_and_is_not_repeated(self):
         self.add_web()
         project_tools.check(self.root)
@@ -148,7 +163,7 @@ class WhileGastonIsOpenTests(ProjectCase):
             project_tools.check(self.root)
             self.assertEqual(len(self.started), attempt)
             # The worker held its lock and disappeared without a result.
-            project_tools._mark(self.root, ['browser'], 'claimed')
+            project_tools._mark(self.root, project_tools.read(self.root), 'claimed')
             self.assertFalse(project_tools.running(self.root))
         self.assertFalse(partial.exists())
         project_tools.check(self.root)

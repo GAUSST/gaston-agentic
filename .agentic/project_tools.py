@@ -65,9 +65,14 @@ def record(root, changes: dict) -> None:
         _atomic_json(_local(root)/STATE, {**read(root), **changes})
 
 
-def _mark(root, names, field) -> None:
-    state = read(root)
-    record(root, {name: {**state[name], field: True} for name in names})
+def _mark(root, rows, field) -> None:
+    """Set a flag on the entries that were read earlier. A newer result keeps its own flags."""
+    from setup_wizard import _atomic_json
+    with file_lock(_local(root)/(STATE + '.lock')):
+        state = read(root)
+        same = {name: {**state[name], field: True} for name, row in rows.items() if state.get(name, {}).get('at') == row.get('at')}
+        if same:
+            _atomic_json(_local(root)/STATE, {**state, **same})
 
 
 def running(root) -> bool:
@@ -175,7 +180,7 @@ def work(root, names) -> None:
     from setup_flow import explain_failure
     root = Path(root).resolve()
     with file_lock(_local(root)/LOCK):
-        _mark(root, [name for name in names if name in read(root)], 'claimed')
+        _mark(root, {name: row for name, row in read(root).items() if name in names}, 'claimed')
         config = _json(project_state(root)/'config.json')
         import workspace_checks
         config, _ = workspace_checks.refresh(root, config)
@@ -260,7 +265,7 @@ def wait(root, lang='en') -> None:
 
 def report_finished(root, lang='en') -> None:
     """Say once at a start what was installed in the background."""
-    done = [name for name, row in read(root).items() if row.get('status') == 'ready' and not row.get('told')]
+    done = {name: row for name, row in read(root).items() if row.get('status') == 'ready' and not row.get('told')}
     if done:
         from terminal_ui import status_line
         kinds = ', '.join(NAMES[name][lang == 'fr'] for name in done)
