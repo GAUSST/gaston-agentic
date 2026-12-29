@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "release": "v2.10.0",
+  "release": "v2.10.1",
   "files": {
     ".agentic/test_workspace_evidence.py": "a21bf5b0cd2620b7a196b2e948aaaa001f63cb7bf622fcc10428e3fee9f6a64e",
     ".agentic/test_web_workspaces.py": "767aa435a15789c1c8a0cfae08bfed888ee854d6d639e5bd942ab340e28b028f",
@@ -99,7 +99,7 @@
     ".agents/skills/e2e-feature/SKILL.md": "58d574ef5dbfd24cf74725fb5618b0ab67d69af74fbb9656ce07e1bde40e6786",
     ".agents/skills/fintech-invariants/SKILL.md": "c9eb6d6593fe23a6cd6548b463d8ed63d2b40234eaa21d15720080627825c39d",
     ".claude/skills/independent-review/SKILL.md": "864c743da48ac2e051b1788494074f24d53ab374f3108dfc4b15521d74e2ddb9",
-    ".github/workflows/native-cli-validation.yml": "67a8ae8a73a76a8d163f253e2b100d2b44abd32c55f843505c5c89ded1b06ba4",
+    ".github/workflows/native-cli-validation.yml": "3567ca1605b556f486a132cd08cfc298da03879a5331c4fc70271183a7c08e2d",
     ".gitignore": "aee9a26edb532f46770562fb43af5c321820fde7f9d1d45b3d38e05577301495",
     "AGENTS.md": "f05330a17a75c2b6062d71975dfb8755e04185c3bcf5d9f0317cec1463fd0691",
     "CLAUDE.md": "7f62d44c7b94d46510ddb6e4dc4fe098e76ef2f6c1f587b5d8352b21ced7f47e",
@@ -109,11 +109,11 @@
     "docs/LEAD_WORKSPACE_OPERATIONS.md": "16320fbb02c365ee022b46b0265ecb6d6f951070aa547d30de03eb3eae9b35cd",
     "docs/LESSONS.md": "b8211cd33cfcda60f43832ba5829b418f588b396982660c4f4fda22303291625",
     "gaston_cli.py": "b8dabcbe87baee54b2e0bf55b6b8286c2af4e44ce47a78074f29d9bf35de79e2",
-    "pyproject.toml": "d6e3c6fbba1fc2b2abc037fb427c7a52f42189b24a93a335438e7d1024590d32",
+    "pyproject.toml": "a0f1b1513dc78f9d59ea591d60af62828e2df9f113316c84b943cdc5dacf9c28",
     ".agentic/updater.py": "722ce20ec6ef119115f9bfab77c6283a7fee7714b2997ca719625dc8c5576de5",
     ".agentic/test_updater.py": "dcf2029bee2a4fd4e979799393b89921327a2ff16e78a2cc86a0d585fe50256c",
     ".github/workflows/release.yml": "cc9a535a957fc37cad1cdcd9778448a56981110aaf3d0f4a3709e9454c6b8ee9",
-    "docs/UPDATES.md": "c9b5bfe2b6e8ef50e6d6944b256d9e3b3d53e45a1ce736a22fe9017217b19541",
+    "docs/UPDATES.md": "adbcdad2ec3b5c286696a4a07bbc1a93d5a0f80ffa78570aa8024026d00baded",
     ".agentic/test_engineering_quality_contract.py": "943336bdfee7430f7ebe8abb2045de7dcae634c11d9857641dded016129d83ae",
     ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
     ".agentic/project_layout.py": "0ba12cdaa9b60a041eba4710e1d9ae93e16596c7004a7c825e1a8edd0cbfac19",
@@ -207,5 +207,5 @@
     ".agentic/terminal_menu.py": "c3d7ae4a3caad9fc63d454b1d07d2cfea653cad6acaa8d5aae1ba7b7884c2039",
     ".agentic/test_terminal_menu.py": "b32775d09898136062bdf4c8826749c2f5cfda7739115ad8374ecfb2ae586953"
   },
-  "build": "2.10.0"
+  "build": "2.10.1"
 }
