@@ -17,7 +17,7 @@ import ui_quality
 POLICY = 1
 CHANGES = ('new_or_redesigned', 'small_change', 'no_visual_change')
 # What a direction must settle before the first screen, and how it may be spelled.
-DIRECTION = {'audience': ('audience',), 'references': ('references',), 'typography': ('typography',),
+DIRECTION = {'audience': ('audience',), 'references': ('references',), 'signature': ('signature',), 'typography': ('typography',),
              'colour': ('colour', 'color'), 'icons': ('icons',)}
 QUALITY_TEXTS = ('comparison', 'icons', 'controls', 'imagery_and_charts')
 WEAKEST = 3
