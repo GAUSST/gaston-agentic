@@ -1,6 +1,19 @@
 # Publishing and updating Gaston
 
-## Next release
+## v2.10.1
+
+Gaston now aims for premium design on every project, terminal questions are arrow-key menus, and projects that start empty get their test tools. Your commands, saved models and reasoning levels stay the same.
+
+### After you update
+
+- **Close any open Gaston conversation and start `dev` again** to use the new version. You do not need a new `dev init`.
+- **If a project lacks test tools,** the next `dev` names them and offers to install them, once.
+- **For the best design,** tell the Lead whose level you want to reach: products you like, screenshots, your brand and your own photographs. Your words decide the taste.
+- **Tasks that were already running** keep the design rules they started with.
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). On Ubuntu 24.04 and later, read [v2.9.1](#v291) too.
+
+### Everything that changed
 
 - Questions in the terminal are now menus: move with the up and down arrow keys, press Enter to choose, Esc to go back. This covers `dev init`, `dev models`, `dev update`, `dev uninstall` and the questions `dev` asks when it starts. Deleting data still needs the typed confirmation. Terminals without cursor control keep typed answers.
 - On Ubuntu, `dev uninstall` now removes Gaston's permission for isolated checks itself, after a yes, instead of printing the commands. It does so only when no other project of your account uses Gaston, and otherwise names the project that still does.
