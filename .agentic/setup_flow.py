@@ -33,6 +33,7 @@ import readiness
 import serena_tools
 import setup_wizard as tools
 import stack_inventory
+import terminal_menu as menu
 import terminal_ui as ui
 import workspace_checks
 from central_update import check_in_background
@@ -271,9 +272,13 @@ class Setup:
         print()
         ui.note(self.t('Gaston works through Claude Code, Codex, or both. One is enough. Choose the one you have an account for.',
                        'Gaston travaille avec Claude Code, Codex ou les deux. Un seul suffit. Choisissez celui pour lequel vous avez un compte.'), indent=2, tone=None)
+        both = self.t('Both: Claude leads, Codex builds', 'Les deux : Claude pilote, Codex développe')
+        if menu.available():
+            self.set_mode(menu.select([('claude', 'Claude Code', 'https://claude.ai'), ('codex', 'Codex', 'https://chatgpt.com'), ('both', both)]))
+            return
         print('  1. Claude Code   https://claude.ai')
         print('  2. Codex         https://chatgpt.com')
-        print('  3. ' + self.t('Both: Claude leads, Codex builds', 'Les deux : Claude pilote, Codex développe'))
+        print('  3. ' + both)
         while (answer := input(self.t('  Choose 1, 2 or 3: ', '  Choisissez 1, 2 ou 3 : ')).strip()) not in ('1', '2', '3'):
             pass
         self.set_mode(('claude', 'codex', 'both')[int(answer) - 1])
@@ -481,12 +486,21 @@ class Setup:
                 accept = self.t('choose the model', 'choisir le modèle') if fixable else self.t('save', 'enregistrer') if complete else self.t('set it up', 'configurer') if work or fresh else self.t('continue', 'continuer')
                 leave = self.t('cancel', 'annuler')
             print()
+            pick = menu.available()
             for number, (label, value, _) in enumerate(rows, 1):
-                print(f'  {ui.paint(number, "blue")}  {label:<17} {value}')
+                print(f'  {label:<17} {value}' if pick else f'  {ui.paint(number, "blue")}  {label:<17} {value}')
             self.show_downloads()
             print()
-            answer = self.choose({'': accept, f'1-{len(rows)}': self.t('change a line', 'modifier une ligne'),
-                                  'q': leave})
+            if pick:
+                answer = self.pick({'': accept, 'c': self.t('change something', 'modifier un réglage'), 'q': leave})
+                if answer == 'c':
+                    # Escape shows the plan again, unchanged.
+                    answer = menu.select([(str(number), label, value) for number, (label, value, _) in enumerate(rows, 1)], escape='back')
+                    if answer == 'back':
+                        continue
+            else:
+                answer = self.choose({'': accept, f'1-{len(rows)}': self.t('change a line', 'modifier une ligne'),
+                                      'q': leave})
             if answer in ('q', 'quit', 'cancel', 'annuler'):
                 return False
             if answer.isdigit() and 1 <= int(answer) <= len(rows):
@@ -508,10 +522,23 @@ class Setup:
                                f'Tapez un numéro de 1 à {len(rows)}, q, ou appuyez sur Entrée.'), indent=2, tone='amber')
 
     def choose(self, options):
-        """Read one line. '' is Enter; the keys are shown with what they do."""
+        """Return the key of one option. '' is what Enter does at once."""
+        if menu.available():
+            return self.pick(options)
         keys = '   '.join(ui.paint(f'[{key or self.t("Enter", "Entrée")}]', 'bold') + ' ' + text for key, text in options.items())
         print('  ' + keys)
         return input('  > ').strip().lower()
+
+    @staticmethod
+    def pick(options):
+        """The same options to move through; the first one is what Enter does at once.
+
+        Earlier releases took the number of a plan line here. It must not end
+        up accepting the plan, so it moves to "Change something".
+        """
+        return menu.select([(key, text[:1].upper() + text[1:]) for key, text in options.items()],
+                           letters={key: key for key in options if key} | (
+                               {digit: 'c' for digit in '123456789'} if 'c' in options else {}), numbers=False)
 
     def show_downloads(self):
         if self.jobs:
@@ -550,11 +577,17 @@ class Setup:
         modes = ('both', 'claude', 'codex')
         labels = (self.t('Claude leads, Codex builds (recommended)', 'Claude pilote, Codex développe (recommandé)'),
                   self.t('Claude only', 'Claude seul'), self.t('Codex only', 'Codex seul'))
-        for number, label in enumerate(labels, 1):
-            print(f'  {number}. {label}')
-        answer = input(self.t('  Choose 1, 2 or 3 [default: current]: ', '  Choisissez 1, 2 ou 3 [défaut : actuel] : ')).strip()
-        if answer in ('1', '2', '3'):
-            self.set_mode(modes[int(answer) - 1])
+        if menu.available():
+            current = self.pref['provider_mode']
+            mode = menu.select(list(zip(modes, labels)), default=current, escape=current)
+            mode = None if mode == current else mode
+        else:
+            for number, label in enumerate(labels, 1):
+                print(f'  {number}. {label}')
+            answer = input(self.t('  Choose 1, 2 or 3 [default: current]: ', '  Choisissez 1, 2 ou 3 [défaut : actuel] : ')).strip()
+            mode = modes[int(answer) - 1] if answer in ('1', '2', '3') else None
+        if mode:
+            self.set_mode(mode)
             for agent in self.required():
                 self.prepare_provider(agent)
             self.suggest_models()
@@ -567,6 +600,8 @@ class Setup:
     def toggle(self, options, explain=None):
         """Switch options on and off. Return the names that are on."""
         chosen = {name for name in options if self.wants(name)}
+        if menu.available():
+            return menu.toggle([(name, label, explain[name] if explain else '') for name, label in options.items()], chosen)
         while True:
             for number, (name, label) in enumerate(options.items(), 1):
                 state = self.t('on', 'oui') if name in chosen else self.t('off', 'non')

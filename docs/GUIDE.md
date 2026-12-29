@@ -39,8 +39,12 @@ creates the adapter only; run interactive setup before starting the agents.
 On a machine without Claude Code or Codex, setup first asks which one you have an
 account for, offers its official installer and opens its own sign-in. One is enough.
 
-Press Enter to accept the whole plan, type a number to change one line, or `q` to
-leave without saving anything. Saved models and reasoning levels are never changed
+Move with the up and down arrow keys and press Enter to choose. The marker starts on
+"Set it up", so one Enter accepts the whole plan. "Change something" lists the lines of
+the plan, and Esc goes back. In lists with switches, Space turns a line on or off.
+"Cancel" leaves without saving anything. `dev models`, `dev uninstall` and the other
+questions work the same way. A terminal that cannot move its cursor, such as one with
+`TERM=dumb`, gets the same questions with typed answers. Saved models and reasoning levels are never changed
 for you: one that is no longer available has to be chosen again.
 
 After Enter, Gaston first asks what only you can answer: a missing system package, a
