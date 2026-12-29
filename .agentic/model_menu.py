@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import terminal_menu as menu
 import terminal_ui as ui
 
 # Used only when the installed Claude Code does not say which models it offers:
@@ -380,24 +381,35 @@ def pick_model(provider, role, previous='', *, catalog=None, lang='en', options=
     recommended = options[0][0] if options else None
     if current and current not in [m for m,_ in options]:
         options = [*options, (current,current)]
+    pick = menu.available()
+    rows = []
     for i,(model,label) in enumerate(options,1):
         notes = [t('recommended','recommandé')] if model==recommended else []
         if model==current:
             notes.append(t('current','actuel'))
         if provider=='claude' and '-fable-' in model:
             notes.append(t('may use paid usage credits','peut consommer des crédits payants'))
-        print(f'      {i}. {label}'+(f' ({", ".join(notes)})' if notes else ''))
+        rows.append((model,label,', '.join(notes)))
+        if not pick:
+            print(f'      {i}. {label}'+(f' ({", ".join(notes)})' if notes else ''))
     manual = str(len(options)+1)
     numbers = {str(i): m for i,(m,_) in enumerate(options,1)}
-    print(t(f'      {manual}. Custom model ID',f'      {manual}. Identifiant de modèle personnalisé'))
+    rows.append((manual,t('Custom model ID','Identifiant de modèle personnalisé'),t('type it yourself','à saisir')))
+    if not pick:
+        print(t(f'      {manual}. Custom model ID',f'      {manual}. Identifiant de modèle personnalisé'))
     newer = newer_model(provider,current,catalog=catalog) if current else None
     if newer:
         print('    '+t(f'{newer} is newer than your current {current}. Press Enter to keep {current}.',
                        f'{newer} est plus récent que votre modèle actuel, {current}. Appuyez sur Entrée pour garder {current}.'))
+    # Escape keeps a model that still works. Without one there is nothing to go back to.
+    keep = current or None
     suffix=t(f'[default: {default}]',f'[défaut : {default}]') if default else t('[required]','[requis]')
     question=t(f'    Choose model (1–{manual} or exact ID) {suffix}: ',f'    Choisissez le modèle (1–{manual} ou identifiant exact) {suffix} : ')
     while True:
-        raw=input(ui.prompt_label(question, default='[défaut' if lang=='fr' else '[default')).strip()
+        if pick:
+            raw=menu.select(rows,default=default,escape=keep,indent=4)
+        else:
+            raw=input(ui.prompt_label(question, default='[défaut' if lang=='fr' else '[default')).strip()
         if raw==manual:
             if provider=='codex':
                 print('    '+t('Available IDs: ','Identifiants disponibles : ')+', '.join(sorted(usable)))
@@ -432,6 +444,9 @@ def pick_effort(provider, role, model, previous='', *, catalog=None, levels=None
     default=previous if previous in levels else (target if target in levels else levels[0])
     if previous and previous not in levels:
         print(f'    Reasoning {previous!r} is not supported by {model}; choose a supported level.')
+    if menu.available():
+        return menu.select([(level,level.title(),('recommandé' if lang=='fr' else 'recommended') if level==target and not candidate_only else '')
+                            for level in levels],default=default,escape=default,indent=4)
     for i,level in enumerate(levels,1):
         print(f'      {i}. {level.title()}'+((' (recommandé)' if lang=='fr' else ' (recommended)') if level==target and not candidate_only else ''))
     numbers={str(i):level for i,level in enumerate(levels,1)}

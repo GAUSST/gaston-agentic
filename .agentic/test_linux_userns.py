@@ -48,6 +48,8 @@ class Machine:
                 Path(path).unlink(missing_ok=True)
         elif command[0] == 'apparmor_parser':
             self.loaded = command[1] == '-r'
+        elif command == ['-v']:
+            pass
         elif command[:2] == ['sysctl', '-w']:
             self.setting.write_text(command[2].split('=')[1] + '\n')
         else:
@@ -218,6 +220,111 @@ class DetectionTests(unittest.TestCase):
             self.assertNotIn('sysctl', userns.uninstall_notice())
 
 
+@unittest.skipUnless(os.name == 'posix', 'The setting exists only on Linux')
+class CleanUpTests(unittest.TestCase):
+    """The machine-wide permission goes with the last project, after a yes."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()/'home'
+        self.root = self.home/'Downloads/shop'
+        self.root.mkdir(parents=True)
+        environment = {key: value for key, value in os.environ.items() if key not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME')}
+        patcher = patch.dict(os.environ, {**environment, 'HOME': str(self.home)}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def project(self, path):
+        (path/'.gaston').mkdir(parents=True)
+        (path/'.gaston/project.json').write_text('{}')
+        return path
+
+    def clean(self, answer=None, *, tty=True, sudo='/usr/bin/sudo', permission=True, **machine):
+        said, self.asked = [], []
+
+        def ask(question, **options):
+            self.asked.append(options)
+            return answer
+        with tempfile.TemporaryDirectory() as folder:
+            self.machine = Machine(folder, **machine)
+            if permission:
+                self.machine.files['PROFILE_FILE'].write_text('')
+                self.machine.files['LAUNCHER'].write_text('')
+            profile, launcher = str(self.machine.files['PROFILE_FILE']), str(self.machine.files['LAUNCHER'])
+            with patch.multiple(userns, **self.machine.files, REMOVE_PERMISSION=(('apparmor_parser', '-R', profile), ('rm', '-f', profile, launcher))), \
+                    patch.object(userns.subprocess, 'run', side_effect=self.machine.run), \
+                    patch.object(userns.shutil, 'which', return_value=sudo), patch.object(userns.sys, 'stdin') as stdin, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                stdin.isatty.return_value = tty
+                result = userns.clean_up(self.root, interactive=True, ask=ask, output=said.append)
+            self.left = set(self.machine.state())
+        return result, '\n'.join(said)
+
+    def test_the_last_project_takes_the_permission_with_it(self):
+        result, said = self.clean(True)
+        self.assertEqual(result, 'removed')
+        self.assertFalse({'PROFILE_FILE', 'LAUNCHER'} & self.left)
+        self.assertTrue(self.asked[0]['default'])
+        self.assertNotIn('sudo apparmor_parser', said)
+
+    def test_a_no_changes_nothing_and_leaves_the_commands(self):
+        result, said = self.clean(False)
+        self.assertEqual((result, self.machine.calls), ('declined', []))
+        self.assertIn('sudo apparmor_parser -R', said)
+
+    def test_another_project_in_the_home_folder_keeps_it(self):
+        other = self.project(self.home/'work/deep/bank')
+        result, said = self.clean(True)
+        self.assertEqual((result, self.asked, self.machine.calls), ('kept', [], []))
+        self.assertIn(str(other), said)
+
+    def test_projects_elsewhere_are_known_from_the_assistants(self):
+        for name, text in (('.claude.json', '{"projects": {"%s": {}}}'), ('.codex/config.toml', '[projects."%s"]\ntrust_level = "trusted"\n')):
+            with self.subTest(source=name):
+                elsewhere = self.project(self.home.parent/('disk' + name.replace('/', '')))
+                source = self.home/name
+                source.parent.mkdir(exist_ok=True)
+                source.write_text(text % elsewhere)
+                self.assertEqual(self.clean(True)[0], 'kept')
+                source.unlink()
+
+    def test_the_project_itself_deleted_ones_and_gastons_source_do_not_count(self):
+        self.project(self.root)  # Its adapter could still be there.
+        (self.home/'.claude.json').write_text('{"projects": {"%s": {}, "%s": {}}}' % (self.root, self.home/'gone'))
+        (self.home/'gaston-agentic/.agentic').mkdir(parents=True)
+        (self.home/'gaston-agentic/.agentic/launcher.py').write_text('')
+        self.assertEqual(self.clean(True)[0], 'removed')
+
+    def test_an_unfinished_search_is_said_and_starts_on_no(self):
+        with patch.object(userns, 'other_projects', return_value=([], False)):
+            result, said = self.clean(False)
+        self.assertFalse(self.asked[0]['default'])
+        self.assertIn('not every folder', said)
+
+    def test_a_slow_search_ends(self):
+        self.assertEqual(userns.other_projects(self.root, seconds=-1), ([], False))
+
+    def test_a_refused_password_is_asked_once_and_the_commands_are_named(self):
+        result, said = self.clean(True, fails=('-v',))
+        self.assertEqual((result, len(self.machine.calls)), ('failed', 1))
+        self.assertIn('sudo apparmor_parser -R', said)
+
+    def test_a_protection_gaston_turned_off_comes_back(self):
+        self.assertEqual(self.clean(True, permission=False, turned_off=True)[0], 'removed')
+        self.assertIn(['sudo', 'sysctl', '-w', userns.SETTING + '=1'], self.machine.calls)
+        self.assertNotIn('OLD_CONFIG_FILE', self.left)
+
+    def test_without_a_terminal_or_sudo_the_commands_are_printed(self):
+        for options in ({'tty': False}, {'sudo': None}):
+            result, said = self.clean(True, **options)
+            self.assertEqual((result, self.asked, self.machine.calls), ('manual', [], []))
+            self.assertIn('sudo apparmor_parser -R', said)
+
+    def test_a_clean_machine_hears_nothing(self):
+        self.assertEqual(self.clean(True, permission=False), ('nothing', ''))
+
+
 @unittest.skipUnless(os.environ.get('GASTON_REAL_USERNS') == '1', 'Changes this machine; disposable CI only')
 class RealUbuntuTests(unittest.TestCase):
     """The real refusal, permission and undo on a disposable Ubuntu machine.
@@ -252,8 +359,9 @@ class RealUbuntuTests(unittest.TestCase):
             self.assertEqual(self.offer(True), 'applied')
             self.assertTrue(userns.restricted())
             self.assertIsNone(isolation.unavailable_reason())
-            for command in userns.REMOVE_PERMISSION:
-                self.sudo(*command)
+            with patch.object(userns, 'other_projects', return_value=([], True)), patch.object(userns.sys, 'stdin') as stdin:
+                stdin.isatty.return_value = True
+                self.assertEqual(userns.clean_up(Path.cwd(), interactive=True, ask=lambda *a, **k: True), 'removed')
             self.assertIsNotNone(isolation.unavailable_reason())
         # What v2.8.0 and v2.9.0 left behind.
         self.sudo('tee', str(userns.OLD_CONFIG_FILE), input=userns.SETTING + ' = 0\n', text=True)

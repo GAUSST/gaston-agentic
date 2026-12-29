@@ -80,6 +80,16 @@ class CentralUninstallTests(unittest.TestCase):
         self.assertFalse(owned.exists())
         self.assertEqual(custom.read_text(), 'developer custom skill')
 
+    def test_a_running_installation_of_test_tools_is_not_interrupted(self):
+        sys.path.insert(0, str(CLI.parent/'.agentic'))
+        self.addCleanup(sys.path.remove, str(CLI.parent/'.agentic'))
+        from platform_compat import file_lock
+        with file_lock(self.root/'.gaston/local/test-tools.lock'):
+            result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n', 'uninstall')
+        self.assertEqual(result.returncode, 2, result.stdout+result.stderr)
+        self.assertIn('still installing test tools', result.stderr)
+        self.assertTrue(self.memory.is_file())
+
     def test_explicit_erase_requires_two_approvals(self):
         result = self.dev('erase\nERASE GASTON DATA\nUNINSTALL\n','uninstall')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

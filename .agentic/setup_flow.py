@@ -28,10 +28,12 @@ import host_setup
 import linux_userns
 import model_menu
 import native_stack
+import project_tools
 import readiness
 import serena_tools
 import setup_wizard as tools
 import stack_inventory
+import terminal_menu as menu
 import terminal_ui as ui
 import workspace_checks
 from central_update import check_in_background
@@ -185,15 +187,7 @@ class Setup:
             self.config, _ = workspace_checks.refresh(self.root, self.config)
             self.pref = self.config['preferences']
             removed = workspace_checks.removed_copy_checks(self.root, before, self.config)
-            native = native_stack.components(self.root)
-        self.java_roots = found['java']
-        self.java = self.config['project']['java_root'] or (found['java'][0] if found['java'] else None)
-        self.flutter = self.config['project']['flutter_root'] or (found['flutter'][0] if found['flutter'] else None)
-        backends = [row['path'] for row in native if set(row['technologies']) & (native_stack.BACKENDS - {'Python'})]
-        self.native_backend = bool(backends)
-        self.has_backend = self.java is not None or self.native_backend
-        self.has_mobile = self.flutter is not None or any(set(row['technologies']) & native_stack.MOBILE for row in native)
-        self.has_web = bool(self.config['project'].get('discovered_roots', {}).get('web'))
+        self.read_applications()
         self.show_applications()
         if removed:
             ui.note(workspace_checks.removal_notice(removed, self.lang), indent=4)
@@ -210,6 +204,19 @@ class Setup:
             self.show_provider(agent)
         self.choose_mode()
         self.saved_database()
+
+    def read_applications(self):
+        """Tell from the recorded scan which kinds of application the project has."""
+        project = self.config.get('project', {})
+        found = project.get('discovered_roots', {})
+        labels = [set(row['technologies']) for row in project.get('stack_inventory', [])]
+        self.java_roots = found.get('java', [])
+        self.java = project.get('java_root') or next(iter(self.java_roots), None)
+        self.flutter = project.get('flutter_root') or next(iter(found.get('flutter', [])), None)
+        self.native_backend = any(row & (native_stack.BACKENDS - {'Python'}) for row in labels)
+        self.has_backend = self.java is not None or self.native_backend
+        self.has_mobile = self.flutter is not None or any(row & native_stack.MOBILE for row in labels)
+        self.has_web = bool(found.get('web'))
 
     def main_root(self, kind, found, saved):
         """Keep a valid saved choice or the only application. Several need no choice."""
@@ -265,9 +272,13 @@ class Setup:
         print()
         ui.note(self.t('Gaston works through Claude Code, Codex, or both. One is enough. Choose the one you have an account for.',
                        'Gaston travaille avec Claude Code, Codex ou les deux. Un seul suffit. Choisissez celui pour lequel vous avez un compte.'), indent=2, tone=None)
+        both = self.t('Both: Claude leads, Codex builds', 'Les deux : Claude pilote, Codex développe')
+        if menu.available():
+            self.set_mode(menu.select([('claude', 'Claude Code', 'https://claude.ai'), ('codex', 'Codex', 'https://chatgpt.com'), ('both', both)]))
+            return
         print('  1. Claude Code   https://claude.ai')
         print('  2. Codex         https://chatgpt.com')
-        print('  3. ' + self.t('Both: Claude leads, Codex builds', 'Les deux : Claude pilote, Codex développe'))
+        print('  3. ' + both)
         while (answer := input(self.t('  Choose 1, 2 or 3: ', '  Choisissez 1, 2 ou 3 : ')).strip()) not in ('1', '2', '3'):
             pass
         self.set_mode(('claude', 'codex', 'both')[int(answer) - 1])
@@ -399,12 +410,20 @@ class Setup:
             ('accessibility', self.t('accessibility checks', 'contrôles d’accessibilité'), self.has_web and central_mode())) if fits}
 
     def wants(self, name):
+        if name == 'later':  # Test tools of applications the project gains after setup.
+            return self.pref.get(project_tools.LATER) is not False
         if name in self.test_tools():
             return name not in self.pref.get('setup_skipped_tests', [])
         return name in self.extras() and name in self.pref.get('setup_extras', [])
 
     def wanted(self, options):
         return ', '.join(label for name, label in options.items() if self.wants(name)) or self.t('none', 'aucun')
+
+    def test_tools_text(self):
+        now, later = self.test_tools(), self.wants('later')
+        if not now:
+            return self.t('added when an application needs them', 'ajoutés quand une application en a besoin') if later else self.t('none', 'aucun')
+        return self.wanted(now) + (self.t(', others when needed', ', les autres au besoin') if later else '')
 
     def mode_text(self):
         return {'both': self.t('Claude leads, Codex builds', 'Claude pilote, Codex développe'),
@@ -432,8 +451,7 @@ class Setup:
             elif self.database == 'none' and self.pref.get('database_engine') is None:
                 value = self.t('none found in the project', 'aucune trouvée dans le projet')
             rows.append((self.t('Database', 'Base de données'), value, self.change_database))
-        if self.test_tools():
-            rows.append((self.t('Test tools', 'Outils de test'), self.wanted(self.test_tools()), self.change_tests))
+        rows.append((self.t('Test tools', 'Outils de test'), self.test_tools_text(), self.change_tests))
         if self.extras():
             rows.append((self.t('Extras', 'Suppléments'), self.wanted(self.extras()), self.change_extras))
         if self.pref['reviewer'] == 'codex':
@@ -468,12 +486,21 @@ class Setup:
                 accept = self.t('choose the model', 'choisir le modèle') if fixable else self.t('save', 'enregistrer') if complete else self.t('set it up', 'configurer') if work or fresh else self.t('continue', 'continuer')
                 leave = self.t('cancel', 'annuler')
             print()
+            pick = menu.available()
             for number, (label, value, _) in enumerate(rows, 1):
-                print(f'  {ui.paint(number, "blue")}  {label:<17} {value}')
+                print(f'  {label:<17} {value}' if pick else f'  {ui.paint(number, "blue")}  {label:<17} {value}')
             self.show_downloads()
             print()
-            answer = self.choose({'': accept, f'1-{len(rows)}': self.t('change a line', 'modifier une ligne'),
-                                  'q': leave})
+            if pick:
+                answer = self.pick({'': accept, 'c': self.t('change something', 'modifier un réglage'), 'q': leave})
+                if answer == 'c':
+                    # Escape shows the plan again, unchanged.
+                    answer = menu.select([(str(number), label, value) for number, (label, value, _) in enumerate(rows, 1)], escape='back')
+                    if answer == 'back':
+                        continue
+            else:
+                answer = self.choose({'': accept, f'1-{len(rows)}': self.t('change a line', 'modifier une ligne'),
+                                      'q': leave})
             if answer in ('q', 'quit', 'cancel', 'annuler'):
                 return False
             if answer.isdigit() and 1 <= int(answer) <= len(rows):
@@ -495,10 +522,23 @@ class Setup:
                                f'Tapez un numéro de 1 à {len(rows)}, q, ou appuyez sur Entrée.'), indent=2, tone='amber')
 
     def choose(self, options):
-        """Read one line. '' is Enter; the keys are shown with what they do."""
+        """Return the key of one option. '' is what Enter does at once."""
+        if menu.available():
+            return self.pick(options)
         keys = '   '.join(ui.paint(f'[{key or self.t("Enter", "Entrée")}]', 'bold') + ' ' + text for key, text in options.items())
         print('  ' + keys)
         return input('  > ').strip().lower()
+
+    @staticmethod
+    def pick(options):
+        """The same options to move through; the first one is what Enter does at once.
+
+        Earlier releases took the number of a plan line here. It must not end
+        up accepting the plan, so it moves to "Change something".
+        """
+        return menu.select([(key, text[:1].upper() + text[1:]) for key, text in options.items()],
+                           letters={key: key for key in options if key} | (
+                               {digit: 'c' for digit in '123456789'} if 'c' in options else {}), numbers=False)
 
     def show_downloads(self):
         if self.jobs:
@@ -537,11 +577,17 @@ class Setup:
         modes = ('both', 'claude', 'codex')
         labels = (self.t('Claude leads, Codex builds (recommended)', 'Claude pilote, Codex développe (recommandé)'),
                   self.t('Claude only', 'Claude seul'), self.t('Codex only', 'Codex seul'))
-        for number, label in enumerate(labels, 1):
-            print(f'  {number}. {label}')
-        answer = input(self.t('  Choose 1, 2 or 3 [default: current]: ', '  Choisissez 1, 2 ou 3 [défaut : actuel] : ')).strip()
-        if answer in ('1', '2', '3'):
-            self.set_mode(modes[int(answer) - 1])
+        if menu.available():
+            current = self.pref['provider_mode']
+            mode = menu.select(list(zip(modes, labels)), default=current, escape=current)
+            mode = None if mode == current else mode
+        else:
+            for number, label in enumerate(labels, 1):
+                print(f'  {number}. {label}')
+            answer = input(self.t('  Choose 1, 2 or 3 [default: current]: ', '  Choisissez 1, 2 ou 3 [défaut : actuel] : ')).strip()
+            mode = modes[int(answer) - 1] if answer in ('1', '2', '3') else None
+        if mode:
+            self.set_mode(mode)
             for agent in self.required():
                 self.prepare_provider(agent)
             self.suggest_models()
@@ -554,6 +600,8 @@ class Setup:
     def toggle(self, options, explain=None):
         """Switch options on and off. Return the names that are on."""
         chosen = {name for name in options if self.wants(name)}
+        if menu.available():
+            return menu.toggle([(name, label, explain[name] if explain else '') for name, label in options.items()], chosen)
         while True:
             for number, (name, label) in enumerate(options.items(), 1):
                 state = self.t('on', 'oui') if name in chosen else self.t('off', 'non')
@@ -566,7 +614,8 @@ class Setup:
 
     def change_tests(self):
         options = self.test_tools()
-        chosen = self.toggle(options)
+        chosen = self.toggle({**options, 'later': self.t('for applications added later', 'pour les futures applications')})
+        self.pref[project_tools.LATER] = 'later' in chosen
         others = [name for name in self.pref.get('setup_skipped_tests', []) if name not in options]
         self.pref['setup_skipped_tests'] = others + [name for name in options if name not in chosen]
 
@@ -591,6 +640,15 @@ class Setup:
 
     def inspect_tools(self):
         """Find what is missing for the current choices; install nothing."""
+        jobs = self.inspect_tests()
+        self.serena_ready = serena_tools.supported(serena_tools.executable(self.root))
+        self.hooks_open = 'codex' in self.required() and self.codex_review_open()
+        from network_isolation import unavailable_reason
+        self.setting_open = (self.has_backend or self.has_web) and linux_userns.needs_permission(unavailable_reason)
+        self.jobs = self.plan_jobs(jobs)
+
+    def inspect_tests(self):
+        """Find what the wanted test tools still need, as jobs and system packages."""
         lead = tools.lead_mcp_agents(self.pref)
         database = self.database if self.wants('database') else 'none'
         e2e = self.pref.get('mobile_e2e', 'maestro')
@@ -608,21 +666,17 @@ class Setup:
         # What no package manager here can install stays a hint and holds nothing up.
         _, self.by_hand = host_setup.plan(packages)
         self.packages = [name for name in dict.fromkeys(packages) if name not in self.by_hand]
-        self.serena_ready = serena_tools.supported(serena_tools.executable(self.root))
-        self.hooks_open = 'codex' in self.required() and self.codex_review_open()
-        from network_isolation import unavailable_reason
-        self.setting_open = (self.has_backend or self.has_web) and linux_userns.needs_permission(unavailable_reason)
-        self.jobs = self.plan_jobs(database, e2e, lead)
+        return self.test_jobs(database, e2e, lead)
 
     def codex_review_open(self):
         from native_hooks import hook_configuration_issues
         return bool(hook_configuration_issues(self.root)) or readiness.codex_hooks_need_review(self.shared(), self.progress)
 
-    def plan_jobs(self, database, e2e, lead):
+    def test_jobs(self, database, e2e, lead):
         jobs = []
 
-        def add(name, title, purpose, label, work, **more):
-            jobs.append({'name': name, 'title': title, 'purpose': purpose, 'label': label, 'work': work, **more})
+        def add(name, title, purpose, label, work):
+            jobs.append({'name': name, 'title': title, 'purpose': purpose, 'label': label, 'work': work})
 
         if database != 'none':
             engine = DATABASE_NAMES[database]
@@ -631,12 +685,6 @@ class Setup:
                 add('database', self.t(f'{engine} for Docker', f'{engine} pour Docker'), self.t('database tests', 'tests de base de données'),
                     self.t(f'Testing {engine}', f'Test de {engine}'), lambda: self.outcome(tools.database_check(
                         database, run=True, progress=self.progress, save_progress=self.save_progress)))
-        if not self.serena_ready:
-            add('serena', 'Serena',
-                self.t('code search for the assistants', 'recherche de code pour les assistants')
-                + ('' if self.serena_required() else self.t(', recommended', ', recommandé')),
-                self.t('Installing Serena', 'Installation de Serena'),
-                lambda: None if readiness.serena(self.shared(ask=lambda *_a, **_k: True), required=self.serena_required()) else 'incomplete')
         if self.web and not all(self.web.values()):
             add('browser', self.t('Playwright and Chromium', 'Playwright et Chromium'), self.t('browser tests', 'tests navigateur'),
                 self.t('Installing browser tests', 'Installation des tests navigateur'), lambda: self.install_browser(lead))
@@ -644,6 +692,22 @@ class Setup:
             add('mobile', 'Maestro', self.t('mobile tests', 'tests mobiles'), self.t('Installing Maestro', 'Installation de Maestro'),
                 lambda: None if self.maestro_setup(install=not self.mobile['Maestro CLI'], yes=True, language=self.lang,
                                                    register_mcp=True, agents=lead) else 'incomplete')
+        return jobs
+
+    def plan_jobs(self, tests):
+        jobs = []
+
+        def add(name, title, purpose, label, work, **more):
+            jobs.append({'name': name, 'title': title, 'purpose': purpose, 'label': label, 'work': work, **more})
+
+        jobs += [job for job in tests if job['name'] == 'database']
+        if not self.serena_ready:
+            add('serena', 'Serena',
+                self.t('code search for the assistants', 'recherche de code pour les assistants')
+                + ('' if self.serena_required() else self.t(', recommended', ', recommandé')),
+                self.t('Installing Serena', 'Installation de Serena'),
+                lambda: None if readiness.serena(self.shared(ask=lambda *_a, **_k: True), required=self.serena_required()) else 'incomplete')
+        jobs += [job for job in tests if job['name'] != 'database']
         for path, commands in native_stack.missing_commands(self.root):
             name = self.root.name if path == '.' else path
             add('packages:'+path, self.t(f'Packages of {name}', f'Paquets de {name}'),
@@ -709,6 +773,7 @@ class Setup:
         self.config.setdefault('checks', [])
         self.serena_required()
         if self.interactive:
+            self.pref[project_tools.LATER] = self.wants('later')
             self.progress['installing'] = [job['name'] for job in self.jobs]
         self.progress.update(state='in_progress', language=self.lang)
         tools._atomic_json(self.config_file, self.config)
@@ -735,12 +800,16 @@ class Setup:
         """Steps an existing project can also need after an update; see readiness.py."""
         return readiness.Context(self.root, self.config, self.local, interactive=self.interactive, lang=self.lang, ask=ask or tools.yesno)
 
-    def ask_first(self):
+    def prepare_machine(self):
+        """System packages and Docker, which the test tools need; each asks first."""
         host_setup.install(self.packages, interactive=True, ask=tools.yesno, lang=self.lang)
         if self.wants('database') and not host_setup.daemon_id(host_setup.local_docker()):
             if not tools.ok_bin('docker'):
                 host_setup.offer_mac_docker_install(interactive=True, ask=tools.yesno, lang=self.lang)
             host_setup.offer_docker_start(interactive=True, ask=tools.yesno, lang=self.lang)
+
+    def ask_first(self):
+        self.prepare_machine()
         if self.wants('database_viewer'):
             if self.database == 'postgresql':
                 host_setup.offer_pgadmin(interactive=True, ask=tools.yesno, lang=self.lang)
@@ -789,12 +858,18 @@ class Setup:
             self.inspect_tools()  # A package installed a moment ago changes the list.
         jobs = [*(self.jobs if self.interactive else ()),
                 {'name': 'final', 'label': self.t('Final check', 'Vérification finale'), 'work': self.final_check}]
+        self.failures.update(self.run_jobs(
+            jobs, self.t('Setting up. Nothing else needs you.', 'Configuration en cours. Rien d’autre ne vous attend.')
+            if self.interactive and self.jobs else self.t('Checking', 'Vérification')))
+
+    def run_jobs(self, jobs, heading):
+        """Run jobs behind a checklist. Return {name: (label, reason)} for the ones that failed."""
+        failures = {}
         path = self.local/LOG
         path.unlink(missing_ok=True)
         with open(os.open(path, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o600), 'r+', encoding='utf-8', errors='replace') as log:
             print()
-            ui.section(self.t('Setting up. Nothing else needs you.', 'Configuration en cours. Rien d’autre ne vous attend.')
-                       if self.interactive and self.jobs else self.t('Checking', 'Vérification'))
+            ui.section(heading)
             checklist = ui.Checklist([job['label'] for job in jobs], log)
             for index, job in enumerate(jobs):
                 start = log.seek(0, os.SEEK_END)
@@ -806,7 +881,8 @@ class Setup:
                     log.flush()
                     log.seek(start)
                     text = log.read()
-                    self.failures[job['name']] = (job['label'], explain_failure(text, self.lang) if reason == 'incomplete' else reason)
+                    failures[job['name']] = (job['label'], explain_failure(text, self.lang) if reason == 'incomplete' else reason)
+        return failures
 
     def mark(self, name, good, action, *, optional=False):
         self.statuses.append({'name': name, 'status': 'OK' if good else 'OPTIONAL' if optional else 'MISSING', 'action': None if good else action})
@@ -923,6 +999,11 @@ class Setup:
             self.progress['serena_required'] = False
         self.save_progress()
         failed = {name: value for name, value in self.failures.items() if name != 'serena' or ready}
+        if self.interactive:
+            # What the plan covered is settled. Kinds of test that appear later are still open.
+            project_tools.record(self.root, {name: project_tools.entry('failed', reason=self.failures[name][1], told=True)
+                                             if name in self.failures else project_tools.entry('ready', told=True)
+                                             for name in self.test_tools() if self.wants(name)})
         titles = {'browser': self.t('browser tests', 'les tests navigateur'), 'database': self.t('database tests', 'les tests de base de données'),
                   'mobile': self.t('mobile tests', 'les tests mobiles')}
         print()
@@ -971,6 +1052,13 @@ class Setup:
                 return START
 
     def show_limits(self):
+        if self.interactive and not self.test_tools():
+            ui.status_line('note', self.t('No test tools were needed yet.', 'Aucun outil de test n’était encore nécessaire.'))
+            ui.note(self.t('When you add a web app, a mobile app or a database, Gaston installs its test tools in the background and tells you.',
+                           'Quand vous ajouterez une application web, mobile ou une base de données, Gaston installera ses outils de test en arrière-plan et vous le dira.')
+                    if self.wants('later') else
+                    self.t('When you add an application, dev names the test tools it needs.',
+                           'Quand vous ajouterez une application, dev nommera les outils de test nécessaires.'))
         codex = self.codex_trust or {}
         if 'codex' in self.required() and not self.hook_issues and self.interactive and (
                 codex.get('status') != 'trust_recorded' or tools.codex_review_needed(self.root, self.progress, codex)):
