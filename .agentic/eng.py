@@ -1637,6 +1637,7 @@ def make_summary(rundir: Path) -> str:
         if gaps: lines.append('**Coverage gaps:** ' + '; '.join(str(x)[:120] for x in gaps[:3]))
     else:
         lines += review_lines(rundir, stage)
+    lines += __import__('design_review').summary_lines(ROOT, rundir, stage)
     risks = build.get('remaining_risks', [])
     if risks: lines.append('**Known risks:** ' + '; '.join(str(x)[:120] for x in risks[:3]))
     questions = state.get('questions', [])
@@ -2196,7 +2197,7 @@ def new_task(goal: str, *, risk: str = 'normal', accept: list[str] | None = None
                 'Verify relevant failures, access controls and persisted state when applicable.'
             ],
             'constraints':['No production environment, live funds, real customer data or irreversible operations.'],
-            'scope':[], 'code_review_policy':38}
+            'scope':[], 'code_review_policy':38, 'design_review_policy':__import__('design_review').POLICY}
     write_json(run_dir(task_id)/'task.json', task)
     print(f'  Feature: {goal}\n  Task: {task_id}')
     return task_id

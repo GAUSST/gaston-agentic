@@ -150,7 +150,9 @@ jobs:
         env:
           PYTHONPATH: .agentic
       - name: UI quality contract and managed skill lifecycle
-        run: python -m unittest discover -s .agentic -p 'test_ui_quality.py' -v
+        run: |
+          python -m unittest discover -s .agentic -p 'test_ui_quality.py' -v
+          python -m unittest discover -s .agentic -p 'test_design_review.py' -v
         env:
           PYTHONPATH: .agentic
       - name: Mixed technology discovery and Serena setup regression
