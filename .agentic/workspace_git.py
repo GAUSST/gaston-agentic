@@ -264,6 +264,74 @@ def written_in_output_folder(root: Path, names, *, need_rules=False) -> set[str]
     return names - not_project_work(root, names) if names else set()
 
 
+def _stated_sources_file(root: Path) -> Path:
+    from project_layout import project_state
+    return project_state(root)/'local'/'output-folder-sources.json'
+
+
+def stated_sources(root: Path) -> set[str]:
+    """Source in output folders that somebody said they wrote, and the project does not ignore."""
+    from task_runtime import read_record
+    root = Path(root).resolve()
+    path = _stated_sources_file(root)
+    if not path.is_file():
+        return set()
+    names = read_record(path).get('files')
+    names = {name for name in names if isinstance(name, str)} if isinstance(names, list) else set()
+    return names - not_project_work(root, names) if names else set()
+
+
+def remember_stated_sources(root: Path, names, *, need_rules=False, unchanged=False) -> set[str]:
+    """Follow these files like other source from now on. Returns the ones that qualify.
+
+    A folder counts as named only if it is, or lies in, an output folder.
+    unchanged says that nobody edited them yet, so that a project without Git
+    can take their current content as the state before the work.
+    """
+    from orchestration import mutation_guard, put
+    from task_runtime import read_record
+    root = Path(root).resolve()
+    stated = set()
+    for name in names:
+        if not isinstance(name, str) or not OUTPUT_FOLDERS.intersection(name.split('/')):
+            continue
+        folder = root/name
+        if not folder.is_dir() or folder.is_symlink():
+            stated.add(name)
+            continue
+        for current, dirs, files in os.walk(folder, followlinks=False):
+            here = Path(current).relative_to(root)
+            dirs[:] = [d for d in dirs if not is_untracked_noise(d) or d in OUTPUT_FOLDERS]
+            stated.update((here/file).as_posix() for file in files)
+    found = written_in_output_folder(root, stated, need_rules=need_rules)
+    path = _stated_sources_file(root)
+    if not found or path.is_symlink():
+        return found
+    with mutation_guard(root):
+        saved = read_record(path).get('files')
+        saved = {name for name in saved if isinstance(name, str)} if isinstance(saved, list) else set()
+        if found - saved:
+            if unchanged:
+                import workspace_snapshot as snapshot
+                snapshot.adopt(root, found - saved)
+            put(path, {'files': sorted(saved | found)})
+    return found
+
+
+def _stated_changes(root: Path, repo: Path) -> list[Path]:
+    """Stated sources of a repository that differ from its last commit."""
+    names = [(root/name).relative_to(repo).as_posix() for name in stated_sources(root)
+             if (root/name).is_relative_to(repo) and _nearest_git_folder((root/name).parent, root) == repo]
+    if not names:
+        return []
+    specs = [':(literal)'+name for name in sorted(names)]
+    changed = _run(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', *specs], cwd=repo)
+    new = _run(['ls-files', '--others', '--exclude-standard', '-z', '--', *specs], cwd=repo)
+    if any(result is None or result.returncode for result in (changed, new)):
+        raise ValueError(f'Cannot inspect Git changes in {repo}')
+    return sorted({repo/os.fsdecode(name) for result in (changed, new) for name in result.stdout.split(b'\0') if name})
+
+
 def same_content_as_before(root: Path, before: dict[str, str], after: dict[str, str]) -> dict[str, str]:
     """Forget earlier entries that are only out of view now, for example newly ignored.
 
@@ -504,7 +572,7 @@ def _tracking(root,project=None,*,ignored_too=False):
                 if not any(repo.is_relative_to(outer) for outer in repos)}
     if not repos or unborn or missing or snapshot.enrolled(root):
         before=snapshot.load(root)
-        after=snapshot.scan(root,repos,unborn,known=before,ignored_too=ignored_too)
+        after=snapshot.scan(root,repos,unborn,known=before,ignored_too=ignored_too,stated=stated_sources(root))
         return repos,(before,after,{repo.relative_to(root).as_posix():value for repo,value in unborn.items()})
     return repos,None
 
@@ -526,7 +594,7 @@ def clean(root: Path, project: dict | None = None) -> bool:
         new = _untracked(repo, covered)
         if state is None or state.returncode or new is None:
             raise ValueError(f'Cannot inspect Git working tree: {repo}')
-        if state.stdout or new:
+        if state.stdout or new or _stated_changes(root, repo):
             return False
     return True
 
@@ -640,6 +708,12 @@ def fingerprint(root: Path, project: dict | None = None, *, review_documents=())
                     digest.update(b'\0entry\0' + os.fsencode(entry_digest(path, root)))
             except OSError:
                 return None
+        try:
+            for path in _stated_changes(root, repo):
+                value = entry_digest(path, root) if os.path.lexists(path) else 'deleted'
+                digest.update(b'\0stated\0' + os.fsencode(path.relative_to(root)) + b'\0' + os.fsencode(value))
+        except (OSError, ValueError):
+            return None
     return digest.hexdigest()
 
 def _changed_entries(root: Path, repo: Path, covered) -> list[Path]:
@@ -650,7 +724,7 @@ def _changed_entries(root: Path, repo: Path, covered) -> list[Path]:
         raise ValueError(f'Cannot inspect Git changes in {repo}')
     paths = {repo / os.fsdecode(name) for name in changed.stdout.split(b'\0') if name}
     paths.update(path for _, path in others)
-    return sorted(path for path in paths if not is_excluded_path(path.relative_to(root)))
+    return sorted({path for path in paths if not is_excluded_path(path.relative_to(root))} | set(_stated_changes(root, repo)))
 
 
 def existing_changes(root: Path, project: dict | None = None) -> dict[str, str]:
@@ -732,8 +806,9 @@ def changed_existing_files(root: Path, baseline: dict[str, str]) -> list[str]:
     """Report application files changed by this task, ignoring private runtime paths."""
     root = Path(root).resolve()
     changed = []
+    stated = stated_sources(root)
     for relative, before in baseline.items():
-        if is_excluded_path(relative):
+        if is_excluded_path(relative) and relative not in stated:
             continue
         path = root / relative
         after = entry_digest(path, root) if os.path.lexists(path) else 'deleted'
@@ -805,6 +880,17 @@ def review_evidence(root: Path, project: dict | None = None, *, max_diff=750000,
             raise ValueError(f'Cannot collect changes in {repo}')
         patches.append(f'### REPOSITORY: {label}\n' + diff.stdout.decode('utf-8', 'replace'))
         manifests.append(f'### REPOSITORY: {label}\n' + status.stdout.decode('utf-8', 'replace'))
+        # Tracked or new, these are not part of the listings above.
+        for path in _stated_changes(root, repo):
+            name = path.relative_to(repo).as_posix()
+            known = _run(['diff', '--no-ext-diff', '--binary', 'HEAD', '--', ':(literal)'+name], cwd=repo)
+            if known is None or known.returncode:
+                raise ValueError(f'Cannot collect changes in {repo}')
+            if known.stdout:
+                patches.append(known.stdout.decode('utf-8', 'replace'))
+            else:
+                files.append((os.fsencode(name), path))
+            manifests.append(f'changed {label}/{name}\n')
         # A standard git diff HEAD excludes new untracked files. Include text
         # sources in the bounded review artifact to avoid silently missing them.
         for name, path in files:

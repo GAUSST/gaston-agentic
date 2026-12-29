@@ -97,7 +97,8 @@ def written_sources(root, rd, previous, reported=()):
     """Source in a folder named build, dist or target, known from who wrote it."""
     stated=set(previous.get('output_folder_sources') or [])|orch.lead_paths(rd)
     stated.update(p for p in reported or [] if isinstance(p,str))
-    return eng.workspace_git.written_in_output_folder(root,stated)
+    # Remembered for the project, so that every later change of the file is seen.
+    return eng.workspace_git.remember_stated_sources(root,stated)|eng.workspace_git.stated_sources(root)
 
 
 def codex_log_observations(path):
@@ -147,10 +148,10 @@ def implementation_outcome(rd, built, before, after, scope, *, provider, revisio
     observed=None
     if observable:
         observed=sorted(p for p in set(before)|set(after)
-                        if not eng.workspace_git.is_excluded_path(p)
+                        if (p in written or not eng.workspace_git.is_excluded_path(p))
                         and before.get(p)!=after.get(p)
                         and (not scope or orch.within(p,scope)))
-    outside_observed=observable and any(not eng.workspace_git.is_excluded_path(p)
+    outside_observed=observable and any((p in written or not eng.workspace_git.is_excluded_path(p))
                         and before.get(p)!=after.get(p) and scope and not orch.within(p,scope)
                         for p in set(before)|set(after))
     if observed==[] and outside_observed:
@@ -269,6 +270,7 @@ def process(task_id):
         except (OSError,ValueError,RuntimeError,TypeError,KeyError,SystemExit) as exc:
             print('Tests before the work not recorded: '+type(exc).__name__,flush=True)
         finally:(rd/'activity.json').unlink(missing_ok=True)
+    eng.workspace_git.remember_stated_sources(eng.ROOT, task.get('write_scope') or [], need_rules=True, unchanged=True)
     prior_files = eng.workspace_git.existing_changes(eng.ROOT, cfg.get('project'))
     # Keep the initial comparison baseline across crashes and revisions, so
     # edits made before a worker died remain attributable to the same task.
