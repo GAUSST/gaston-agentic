@@ -252,9 +252,80 @@ class SourceInOutputFolders(Project):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Private or unsafe'):
                 orch.path_for(self.root, name)
 
+    def lead_task(self, scope):
+        folder = self.task(scope=scope, stage='lead_implementing')
+        task = orch.read_record(folder/'task.json')
+        orch.put(folder/'task.json', {**task, 'owner': 'lead'})
+        orch.snapshot_native_lead_scope(self.root, folder)
+        return folder
+
+    def test_shell_edits_in_a_named_build_folder_are_seen(self):
+        for name in ('site/build/html.mjs', 'site/build'):
+            with self.subTest(scope=name):
+                folder = self.lead_task([name])
+                self.assertNotIn('site/build/html.mjs', workspace_git.changed_paths(self.root))
+                before = workspace_git.fingerprint(self.root)
+                self.write('site/build/html.mjs', f'export const page = "{name}"\n')
+                self.assertNotEqual(workspace_git.fingerprint(self.root), before)
+                self.assertEqual(orch.capture_native_lead_edits(self.root, folder), ['site/build/html.mjs'])
+                self.assertIn('site/build/html.mjs', workspace_git.changed_paths(self.root))
+                self.write('site/build/html.mjs', 'export const page = 1\n')
+                shutil.rmtree(folder)
+
+    def test_later_changes_to_what_the_builder_wrote_are_seen(self):
+        worker.written_sources(self.root, self.task(scope=['site']), {}, ['site/build/html.mjs', 'site/dist/html.mjs'])
+        before = workspace_git.fingerprint(self.root)
+        self.write('site/dist/html.mjs', 'generated again\n')
+        self.assertEqual(workspace_git.fingerprint(self.root), before)
+        self.write('site/build/html.mjs', 'export const page = 2\n')
+        self.assertNotEqual(workspace_git.fingerprint(self.root), before)
+        self.write('site/.gitignore', 'dist/\nbuild/\n')
+        self.assertNotIn('site/build/html.mjs', workspace_git.changed_paths(self.root))
+
     def test_module_scripts_need_a_source_review(self):
         for name in ('a.mjs', 'a.cjs', 'a.mts', 'a.cts', 'a.astro', 'a.less'):
             self.assertTrue(code_quality.is_source(name), name)
+
+
+class LinksThatAreIgnoredLater(Project):
+    def test_a_link_from_the_first_snapshot_stays_visible(self):
+        self.write('real.py')
+        self.write('other.py')
+        link = self.root/'link.py'
+        try:
+            link.symlink_to('real.py')
+        except OSError as exc:
+            self.skipTest('Links are not available: '+str(exc))
+        self.start()
+        self.write('.gitignore', 'link.py\n')
+        self.assertEqual(workspace_git.changed_paths(self.root), ['.gitignore'])
+        link.unlink()
+        link.symlink_to('other.py')
+        self.assertEqual(workspace_git.existing_changes(self.root)['link.py'], 'symlink:other.py')
+
+
+class SourceInOutputFoldersWithGit(Project):
+    def test_a_stated_source_is_followed_and_generated_files_are_not(self):
+        self.write('.gitignore', 'dist/\n')
+        self.write('site/build/old.mjs', 'export const old = 1\n')
+        self.write('site/build/bundle.mjs', 'generated\n')
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'start')
+        self.write('site/build/new.mjs', 'export const fresh = 1\n')
+        self.write('site/build/bundle.mjs', 'generated again\n')
+        self.assertTrue(workspace_git.clean(self.root))
+        workspace_git.remember_stated_sources(self.root, ['site/build/old.mjs', 'site/build/new.mjs'], need_rules=True)
+        self.assertEqual(workspace_git.changed_paths(self.root), ['site/build/new.mjs'])
+        self.assertFalse(workspace_git.clean(self.root))
+        before = workspace_git.fingerprint(self.root)
+        self.write('site/build/old.mjs', 'export const old = 2\n')
+        self.assertNotEqual(workspace_git.fingerprint(self.root), before)
+        self.assertEqual(workspace_git.changed_paths(self.root), ['site/build/new.mjs', 'site/build/old.mjs'])
+        patch_text, _ = workspace_git.review_evidence(self.root)
+        self.assertIn('export const old = 2', patch_text)
+        self.assertIn('export const fresh = 1', patch_text)
+        self.assertNotIn('generated again', patch_text)
 
 
 class ChangesOutsideTheScope(Project):

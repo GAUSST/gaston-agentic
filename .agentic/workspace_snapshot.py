@@ -72,12 +72,13 @@ def _read_bytes(path, *, retain=False):
     return {'value':digest.hexdigest(),'mode':stat.S_IMODE(initial.st_mode)},count,(b''.join(chunks) if retain and count<=128*1024 else None)
 
 
-def scan(root, git_roots, unborn, *, known=(), ignored_too=False):
+def scan(root, git_roots, unborn, *, known=(), ignored_too=False, stated=()):
     """Hash the project's own files, by the same rules as in a Git repository.
 
     Installed packages and what the project's .gitignore files cover are left
     out. known names files of the first snapshot: like committed files, they
-    stay visible when a rule covers them later.
+    stay visible when a rule covers them later. stated names source files in
+    output folders that somebody said they wrote.
     """
     from workspace_git import OUTPUT_FOLDERS, ignored_entries
     from stack_inventory import in_dependency_copy, is_dependency_copy
@@ -88,11 +89,11 @@ def scan(root, git_roots, unborn, *, known=(), ignored_too=False):
         if visited>MAX_ENTRIES or size>MAX_BYTES or time.monotonic()-started>MAX_SECONDS:
             raise ValueError('Filesystem evidence scan exceeded its file/byte/time budget; narrow the workspace or move generated data outside it')
     def fail_walk(exc):raise exc
-    def record(path):
+    def record(path, *, chosen=False):
         nonlocal visited,size
         name=path.relative_to(root).as_posix()
         visited+=1;budget()
-        if excluded(name):return
+        if excluded(name) and not chosen:return
         if path.is_symlink():
             # Track the link itself, never the target or its contents.
             files[name]={'value':'symlink:'+os.readlink(path),'mode':0}
@@ -149,9 +150,15 @@ def scan(root, git_roots, unborn, *, known=(), ignored_too=False):
     seen={}
     for name in set(known)-set(files):
         path=root/name
-        if (ignored and not path.is_symlink() and path.is_file() and not ignored.isdisjoint((path,*path.parents))
+        # A link is recorded itself, but nothing is read through a linked folder.
+        if (ignored and (path.is_symlink() or path.is_file()) and path.parent.resolve()==path.parent and not ignored.isdisjoint((path,*path.parents))
                 and not in_dependency_copy(root,PurePosixPath(name).parent,seen)):
             record(path)
+    for name in set(stated)-set(files):
+        path=root/name
+        if (os.path.lexists(path) and path.parent.resolve()==path.parent
+                and not any(path.is_relative_to(repo) for repo in git_roots)):
+            record(path,chosen=True)
     return files
 
 
@@ -189,6 +196,19 @@ def initialize(root,git_roots,unborn):
         files=scan(root,git_roots,unborn)
         put(path,{'version':1,'workspace':str(root),'files':files,'project_ignores':True})
         return True
+
+
+def adopt(root,names):
+    """Add files that come into view now, and nobody edited yet, to the first snapshot."""
+    if not enrolled(root):return
+    root=Path(root).resolve();path=path_for(root);files=load(root)
+    for name in set(names)-set(files):
+        target=root/name
+        if target.is_file() and not target.is_symlink() and target.parent.resolve()==target.parent:
+            files[name]=_read_bytes(target)[0]
+    put_row={**json.loads(path.read_text(encoding='utf-8')),'files':files}
+    from orchestration import put
+    put(path,put_row)
 
 
 def delta(root,before,after,git_roots):

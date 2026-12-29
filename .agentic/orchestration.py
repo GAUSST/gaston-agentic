@@ -530,6 +530,8 @@ def guard_native_lead_edits(root,names):
         if not worker.get('scope') or overlaps(names,worker['scope']):
             raise ValueError('Native edit overlaps active Builder '+worker['task_id'])
     remember_origin(root,names,'lead')
+    from workspace_git import remember_stated_sources
+    remember_stated_sources(root,names,need_rules=True,unchanged=True)
     folders=[]
     for folder in (project_state(root)/'runs').glob('*'):
         if not folder.is_dir() or folder.is_symlink():continue
@@ -556,9 +558,12 @@ def guard_native_lead_edits(root,names):
 def snapshot_native_lead_scope(root,folder):
     """Remember already-dirty files before native shell/agent edits."""
     import workspace_git
-    try:before=workspace_git.existing_changes(root)
-    except (OSError,ValueError,RuntimeError):return
     scope=read_record(folder/'task.json').get('write_scope') or []
+    try:
+        # A scope that names build/page.mjs, or build itself, says it holds source.
+        workspace_git.remember_stated_sources(root,scope,need_rules=True,unchanged=True)
+        before=workspace_git.existing_changes(root)
+    except (OSError,ValueError,RuntimeError):return
     baseline={'files':{p:v for p,v in before.items() if within(p,scope)},'recorded_at':time.time()}
     try:
         baseline['rollback_snapshot']=workspace_git.lead_rollback_snapshot(root,scope)
@@ -580,7 +585,9 @@ def capture_native_lead_edits(root,folder):
             candidates[name]=entry.get('before_sha256')
     if isinstance(baseline.get('files'),dict):
         import workspace_git
-        try:after=workspace_git.existing_changes(root)
+        try:
+            workspace_git.remember_stated_sources(root,scope,need_rules=True)
+            after=workspace_git.existing_changes(root)
         except (OSError,ValueError,RuntimeError):after=None
         if after is not None:
             before=baseline['files']
@@ -627,7 +634,9 @@ def apply_edits(root, folder, edits, purpose):
         p=path_for(root,edit.get('path'));name=p.relative_to(root).as_posix()
         groups.setdefault(name,(p,[]))[1].append(edit)
     from verification_coordination import assert_write_allowed
+    from workspace_git import remember_stated_sources
     assert_write_allowed(root,list(groups))
+    remember_stated_sources(root,list(groups),need_rules=True,unchanged=True)
     prepared=[]
     for name,(p,group) in groups.items():
         if purpose=='test_setup' and not test_path(name):raise ValueError('Test setup only permits test/fixture files; use a scoped Lead implementation for other local changes')
@@ -1076,10 +1085,10 @@ def scope_observation(root,folder,before,after,scope,reported,*,written=()):
     clean_reported={name for name in (reported or [])
                     if isinstance(name,str) and (name in written or not is_excluded_path(name))}
     clean_before=({name:value for name,value in before.items()
-                   if isinstance(name,str) and not is_excluded_path(name)}
+                   if isinstance(name,str) and (name in written or not is_excluded_path(name))}
                   if isinstance(before,dict) else before)
     clean_after=({name:value for name,value in after.items()
-                  if isinstance(name,str) and not is_excluded_path(name)}
+                  if isinstance(name,str) and (name in written or not is_excluded_path(name))}
                  if isinstance(after,dict) else after)
     pending=set(clean_reported);observed=[];known=[];settled={}
     if isinstance(clean_before,dict) and isinstance(clean_after,dict) and scope:
