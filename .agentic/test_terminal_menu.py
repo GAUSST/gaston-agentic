@@ -66,7 +66,14 @@ class TerminalTests(unittest.TestCase):
         lead, follow = pty.openpty()
         self.addCleanup(os.close, lead)
         fcntl.ioctl(follow, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
-        before = termios.tcgetattr(follow)
+
+        def settings():
+            mode = termios.tcgetattr(follow)
+            if sys.platform == 'darwin':
+                # PENDIN is the kernel's own note that typed keys wait to be reread, not a setting.
+                mode[3] &= ~0x20000000
+            return mode
+        before = settings()
         script = ('import json,sys,terminal_menu as menu,setup_wizard\n'
                   'try: result=' + code + '\n'
                   'except BaseException as exc: result=type(exc).__name__\n'
@@ -89,7 +96,7 @@ class TerminalTests(unittest.TestCase):
             if worker.poll() is None:
                 worker.kill()
                 worker.wait()
-            after = termios.tcgetattr(follow)
+            after = settings()
             os.close(follow)
         self.assertEqual(before, after, 'the terminal keeps its own settings')
         self.assertEqual(shown.count('\x1b[?25l'), shown.count('\x1b[?25h'), 'the cursor is visible again')
