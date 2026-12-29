@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import shutil
 
-from linux_userns import uninstall_notice
+from linux_userns import clean_up
 
 # Added at packaging time; proves which shipped files were not edited by the user.
 MANIFEST = '.agentic/manifest.json'
@@ -291,7 +291,7 @@ def uninstall(root: Path, *, input_fn=input, output=print) -> bool:
     if answer!='UNINSTALL':
         output('Cancelled. No files changed.')
         return False
-    machine_notice=uninstall_notice()  # Read before the toolkit removes its own modules.
+    from setup_wizard import yesno  # Loaded before the toolkit removes its own modules.
     _remove_hooks(root,apply=True)
     if erase:
         for path in provider_files:
@@ -324,6 +324,9 @@ def uninstall(root: Path, *, input_fn=input, output=print) -> bool:
     if not erase and state:
         output('Project context preserved under .agentic/ for future dev init.')
     if provider_notes:output('  Some provider history was preserved because ownership could not be verified.')
-    if machine_notice:output(machine_notice)
     output('Gaston Agentic uninstalled from this workspace.')
+    try:
+        clean_up(root, interactive=input_fn is input, ask=yesno, output=output)
+    except (EOFError, KeyboardInterrupt):
+        output('\nWhat Gaston set up on this machine for isolated checks stays.')
     return True
