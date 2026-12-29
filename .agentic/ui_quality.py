@@ -32,7 +32,7 @@ it already has; do not restyle unrelated surfaces for a small fix.
 Start with the product, not with a style. What does it do, for whom, where do
 they use it, and what does its world look like: its materials, tools, documents,
 places, colours, words? Then sketch three clearly different directions in two
-lines each, and choose the one that fits the product and its audience best.
+lines each, different in idea, layout and typeface and not only in colour, and choose the one that fits the product and its audience best.
 Record why. The first idea is usually the one every other site already has.
 
 - audience: who uses it, where, how often, and the one thing each screen must
@@ -94,12 +94,16 @@ want something else, update the direction and correct what exists.
   easy to find. Sections differ in rhythm because their content differs. Real,
   licensed photographs or real product screens carry it. Without them, say so and
   build around type, data or drawing done well, never grey boxes or crude shapes
-  posing as photographs.
+  posing as photographs, and tell the developer which photographs would lift the
+  page most. Show the thing itself in a way its buyer understands: a technical
+  chart does not replace a picture for someone who is not a specialist.
 - It is worked in (dashboard, admin, tool): the first view answers the person's
   main question and puts what needs action on top, with its action next to it.
   Prefer one strong table, list or chart to a wall of cards. A total earns its
   place only if someone acts on it. Colour belongs to the content; the frame is
-  quiet. Filters, selection, sorting and keyboard use feel instant.
+  quiet. Filters stay near the top, and nothing is listed twice on one screen. Give
+  the context an action needs, such as where things are before a reroute. Filters,
+  selection, sorting and keyboard use feel instant.
 - It is held in a hand (phone app): the platform's navigation, sheets, gestures
   and text sizes; main actions within reach of the thumb; targets of at least 44
   points; safe areas; the keyboard never hides the field; pressed states and
@@ -127,7 +131,14 @@ want something else, update the direction and correct what exists.
   transform. Nothing people do all day is animated. At most one staged entrance;
   no fade-in on every section. Respect reduced motion.
 - Complete journeys: loading, empty, filtered-empty, error, permission, success
-  and disabled states, each designed. Every control does what it says.
+  and disabled states, each designed. Every control does what it says; a form
+  never claims to have sent something it did not.
+- Phone width is designed, not stacked: decide what comes first, move the rest to
+  tabs or sheets, and keep the main action in view. No tables squeezed into tiny
+  hyphenated columns, no endless scroll of everything.
+- Nothing on the page talks about the making of the page. Sample texts, invented
+  facts and unfinished connections go in the handoff to the developer, by name,
+  so that none is published by accident.
 - Navigation tells people where they are and what else exists.
 - Concise, natural product language; no stock AI phrasing or habitual long
   dashes. Preserve approved literal content and language conventions.
