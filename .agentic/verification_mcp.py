@@ -142,23 +142,31 @@ _schema('take_over_builder_task','Take over a narrow existing Builder bug when t
 _schema('lead_edit_files','Optional CAS edit helper for local source/tests. Prefer normal native editors; Gaston captures actual scoped Lead changes at completion. For small Lead-owned implementation or a justified correction takeover use purpose=implementation. Batch related edits, including multiple entries for the same path with the same original SHA256 and unique non-overlapping old_text/new_text pairs. All pairs match the original file, not earlier replacements. Full content must stand alone for its path. No production writes. For one explicitly authorized local environment entry, purpose=local_configuration needs no implementation task and accepts exactly one edit with path, variable and value already supplied in a genuine developer message. If the developer already authorized this exact entry, set explicit_developer_approval=true immediately, including earlier authorization; no extra question, quote, task or transcript replay is required. If authorization is actually missing, ask a normal secret-free question and accept any clear affirmative reply. Only an ignored untracked .env.local, no overwrite, no secret in Gaston result or task ledger. Native provider history may retain tool inputs. Ordinary changes recorded against task; verification still required.',{'task_id':_str,'purpose':{'type':'string','enum':['test_setup','implementation','local_configuration']},'edits':{'type':'array','items':_edit_schema},'explicit_developer_approval':{'type':'boolean','description':'Only for local_configuration: enrolled Lead attests actual developer authorization for this exact entry, including prior consent'},'approval_quote':{'type':'string','description':'Deprecated optional compatibility field for local_configuration; no exact phrase or quote is required'}},['purpose','edits'])
 _schema('complete_lead_implementation','Finish Lead-owned implementation or takeover after actual edits; marks awaiting independent review, not verified.',{'task_id':_str,'summary':_str},['task_id','summary'])
 _ui_review_schema={'type':'object','properties':{
+    'change':{'type':'string','enum':['new_or_redesigned','small_change','no_visual_change'],'description':'new_or_redesigned needs a recorded design direction and quality; no_visual_change needs only reason'},
+    'reason':{'type':'string','description':'For no_visual_change: why nothing looks different'},
+    'quality':{'type':'object','description':'How good the screens look, judged apart from defects, against the direction from record_ui_design','properties':{
+        'verdict':{'type':'string','enum':['meets_direction','below_direction']},
+        'comparison':{'type':'string','description':'The screens next to the direction and its reference products'},
+        'icons':_str,'controls':_str,'imagery_and_charts':_str,
+        'weakest':{'type':'array','minItems':3,'items':{'type':'object','properties':{'point':_str,'decision':{'type':'string','enum':['send_back','keep']},'reason':_str},'required':['point','decision','reason'],'additionalProperties':False}}},
+        'required':['verdict','comparison','icons','controls','imagery_and_charts','weakest'],'additionalProperties':False},
     'surfaces':{'type':'array','items':{'type':'object','properties':{
         'surface':_str,'state':_str,'viewport':_str,'observations':_str,
         'evidence':_strings,'evidence_gap':_str},'required':['surface','state','viewport','observations'],'additionalProperties':False}},
     'findings':{'type':'array','items':{'type':'object','properties':{
         'surface':_str,'severity':{'type':'string','enum':['material','minor']},'observed':_str,'expected':_str},
         'required':['surface','severity','observed','expected'],'additionalProperties':False}}},
-    'required':['surfaces','findings'],'additionalProperties':False}
+    'required':['change'],'additionalProperties':False}
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
 _code_review_fields={'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str}
-_schema('review_work_slice','After reading every changed file, supply code_review, documentation_reviews (one entry for each changed document, plus __integration__ when there are any) and documentation_gaps (open problems, or []) in this one call, instead of separate task_code_review and record_code_review calls. A refusal names everything that is still missing. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
-_schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
+_schema('review_work_slice','After reading every changed file, supply code_review, documentation_reviews (one entry for each changed document, plus __integration__ when there are any) and documentation_gaps (open problems, or []) in this one call, instead of separate task_code_review and record_code_review calls. A refusal names everything that is still missing. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. When the task changes screens, ui_review is required: change, the observed surfaces with screenshots or an explicit gap, findings, and for new or redesigned screens the quality judgement.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
+_schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read. A design direction for new screens has decisions named audience, references, typography, colour and icons, and where they matter depth, imagery, charts and motion. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
 # Final checkpoint can record the same current-surface visual attestation.
 for _entry in TOOLS:
     if _entry['name']=='finalize_delegated_task':
         _entry['inputSchema']['properties']['ui_review']=_ui_review_schema
-        _entry['description'] += ' For UI changes supply current ui_review evidence; material findings require correction.'
+        _entry['description'] += ' When screens changed, supply a current ui_review; material findings and points to send back require correction.'
 # Evidence-backed local learning and isolated toolkit evolution.
 _schema('learning_report','Refresh local evidence signals and observed token usage from executed tasks. No extra model calls, no speculative savings. Inspect causes before proposing corrections.',{},[])
 _schema('record_engineering_lesson','Record deduplicated evidence-backed prevention after a finalized project task or a validated toolkit candidate. Keep project facts local; never record secrets. Not a permission or policy override.',{'trigger':_str,'cause':_str,'prevention':_str,'evidence':_str,'scope':{'type':'string','enum':['project','toolkit']},'candidate_id':_str},['trigger','cause','prevention','evidence'])
@@ -1787,23 +1795,27 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
             return response('blocked',reason=f'Deleted path still exists: {item}')
     if len(set(deleted_paths)) != len(deleted_paths):
         return response('blocked',reason='Duplicate deleted paths')
+    import design_review
     problems,detail=_open_review_work(folder,documentation_reviews,documentation_gaps)
+    revision=acceptance_audit.revision_fingerprint(folder)
+    problems+=design_review.open_work(ROOT,folder,ui_review,revision)
     if problems:return _review_blocked(problems,detail)
     if ui_review is not None:
         try:
-            visual=__import__('ui_quality').review_record(ROOT,folder,ui_review,acceptance_audit.revision_fingerprint(folder))
+            visual=design_review.record(ROOT,folder,ui_review,revision)
         except (ValueError,OSError) as exc:
             return response('blocked',reason=str(exc))
-        if visual['status']!='reviewed':
-            return response('blocked',reason='Resolve UI/UX findings and evidence gaps before final acceptance',ui_review=visual)
+        # Screens that nobody could open do not hold work back; the result says so.
+        if visual['status']=='changes_required':
+            return response('blocked',reason='Have the Builder correct the design findings before final acceptance',ui_review=visual)
     else:
         prior=orch.read_record(folder/'ui-review.json')
-        if prior and not __import__('ui_quality').review_is_current(ROOT,prior,acceptance_audit.revision_fingerprint(folder)):
+        if prior and not design_review.is_current(ROOT,prior,revision):
             return response('blocked',reason='Re-review previously recorded UI/UX scope with current evidence')
         if not prior:
             source_tasks=orch.read_record(folder/'task.json').get('source_tasks',[])
             if any(isinstance(t,str) and re.fullmatch(r'[a-z0-9-]{8,120}',t)
-                   and (folder.parent/t/'ui-review.json').is_file() for t in source_tasks):
+                   and orch.read_record(folder.parent/t/'ui-review.json').get('status','no_visual_change')!='no_visual_change' for t in source_tasks):
                 return response('blocked',reason='Record integrated UI/UX review for the changed surfaces; reuse valid current evidence without unnecessary reruns')
     # A deletion-only task may legitimately leave no source file to inspect.
     # Review notes assert the Lead inspected the remaining sources and paths.
@@ -1857,6 +1869,7 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     return response('pass',task_id=task_id,task_stage='ready_for_human_release_review',**({'already_failing_before_this_work':known} if known else {}),
                     verification_source=evidence_source,confirmed_deleted_paths=deleted_paths,
                     superseded_task=superseded,acceptance=coverage.get('acceptance',{}),
+                    **({'design':design} if (design:=design_review.verdict(ROOT,folder)) else {}),
                     note=('The developer accepted this work without some of its checks. Name them when you report the result: '
                           +', '.join(x['label'] for x in coverage['acceptance']['accepted_without'].values())
                           if coverage.get('acceptance',{}).get('accepted_without') else
@@ -2480,10 +2493,17 @@ def _orchestrate(action, args):
             return _orchestration_action(action,args)
     except (ValueError,OSError,KeyError,TypeError) as exc:return response('blocked',reason=str(exc))
 
+def _with_design_note(report,items):
+    import design_review
+    items=[item for item in items if isinstance(item,dict) and item.get('kind')=='implement']
+    note=design_review.plan_note(ROOT,[item.get('goal') for item in items],[path for item in items for path in item.get('paths') or []])
+    return {**report,'design_next_step':note} if note else report
+
+
 def _orchestration_action(action, args):
     try:
         if action=='resume':return _resume_builder(args)
-        if action=='plan':return orch.create_plan(ROOT,args.get('goal'),args.get('items'))
+        if action=='plan':return _with_design_note(orch.create_plan(ROOT,args.get('goal'),args.get('items')),args.get('items'))
         if action=='status':return orch.plan_status(ROOT,args.get('plan_id'))
         if action=='usage':
             import task_runtime
@@ -2491,7 +2511,7 @@ def _orchestration_action(action, args):
             ids=list(dict.fromkeys([x['task_id'] for x in report['items'] if x.get('task_id')]+([report['checkpoint_task_id']] if report.get('checkpoint_task_id') else [])))
             data=[task_runtime.task_metrics(project_state(ROOT)/'runs'/tid) for tid in ids]
             return response('ready',plan_id=report['plan_id'],tasks=data,codex_usage_reported_tasks=sum(x['provider_usage']['tokens'] is not None for x in data),note='Only CLI-reported token counts. Unreported provider/Lead usage and savings remain unknown.')
-        if action=='extend':return orch.extend_plan(ROOT,args.get('plan_id'),args.get('items'))
+        if action=='extend':return _with_design_note(orch.extend_plan(ROOT,args.get('plan_id'),args.get('items')),args.get('items'))
         if action=='defer':return orch.defer_until_idle(ROOT,args.get('plan_id'),args.get('item_id'),args.get('reason'))
         if action=='supersede':return orch.supersede_work_item(ROOT,args.get('plan_id'),args.get('item_id'),args.get('replacement_item_id'),args.get('reason'))
         if action=='inspect':return orch.inspect_files(ROOT,args.get('files'))
@@ -2508,7 +2528,8 @@ def _orchestration_action(action, args):
                 plan,item=orch.select_item(ROOT,pid,iid,'builder','implement')
                 additions=orch.normalize_scope(ROOT,args['paths'])
                 orch.extend_item_scope(ROOT,plan,item,additions,reason='Explicit delegation paths: '+preflight)
-            return delegate_to_builder(goal,criteria,args.get('risk','normal'),args.get('specification_files'),plan_id=pid,item_id=iid,preflight=preflight)
+            return _with_design_note(delegate_to_builder(goal,criteria,args.get('risk','normal'),args.get('specification_files'),plan_id=pid,item_id=iid,preflight=preflight),
+                                     [{'kind':'implement','goal':goal,'paths':args.get('paths') or orch.get_plan(ROOT,pid)['items'].get(iid,{}).get('paths')}])
         if action=='revision':
             f=_task_folder(args.get('task_id'))
             if not f:raise ValueError('Unknown task')
@@ -2732,11 +2753,12 @@ def review_work_slice(args):
     if failures:
         problems.append('Current test failures must be resolved first; do not start another full suite.')
         detail['failed_checks']=failures
-    if problems:return _review_blocked(problems,detail)
+    import design_review
     revision=acceptance_audit.revision_fingerprint(f)
+    problems+=design_review.open_work(ROOT,f,args.get('ui_review'),revision)
+    if problems:return _review_blocked(problems,detail)
     if not revision:return response('blocked',reason='Cannot bind implementation review to current changed inputs')
-    import ui_quality
-    visual=ui_quality.review_record(ROOT,f,args.get('ui_review'),revision)
+    visual=design_review.record(ROOT,f,args.get('ui_review'),revision)
     if visual and visual['status']=='changes_required':
         return response('blocked',reason='Resolve material UI/UX findings with Builder before slice review',ui_review=visual)
     if not visual:
@@ -2749,6 +2771,7 @@ def review_work_slice(args):
     with redirect_stdout(sys.stderr):eng.save_state(f,'slice_reviewed',lead_verified=False,revision=state.get('revision',0))
     return response('pass',task_id=f.name,slice_only=True,release_verified=False,verification_deferred=True,
                     work_plan=orch.plan_status(ROOT,task['work_plan_id']),
+                    **({'show_developer':look} if (look:=design_review.first_look(ROOT,f,visual)) else {}),
                     note='Implementation review complete. Continue remaining work; verify the combined changes once at final acceptance.')
 
 

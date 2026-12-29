@@ -21,7 +21,7 @@ class UIQualityTests(unittest.TestCase):
         self.output=lambda *args: None
 
     def sync(self, **kwargs):
-        return ui_quality.sync(self.root,web=['.'],mobile=False,output=self.output,**kwargs)
+        return ui_quality.sync(self.root,web=['.'],output=self.output,**kwargs)
 
     def test_two_native_skills_idempotence_no_model_mutation(self):
         first=self.sync()
@@ -49,8 +49,22 @@ class UIQualityTests(unittest.TestCase):
         self.assertEqual(self.sync()['skills']['codex'],'custom_preserved')
         self.assertEqual(codex.read_text(),'user edited installed skill')
 
-    def test_backend_only_and_single_provider(self):
-        self.assertEqual(ui_quality.sync(self.root,web=[],mobile=False,output=self.output)['status'],'not_applicable')
+    def test_every_project_gets_the_workflow_and_only_web_the_browser_check(self):
+        for name,files in {'empty':{},'react native':{'mobile/package.json':'{"dependencies":{"react-native":"1"}}'},'backend':{'pom.xml':'<project/>'}}.items():
+            with self.subTest(name):
+                for path,text in files.items():
+                    (self.root/path).parent.mkdir(parents=True,exist_ok=True)
+                    (self.root/path).write_text(text)
+                report=ui_quality.sync(self.root,output=self.output)
+                self.assertEqual(report['skills'],{'claude':'ready','codex':'ready'})
+                self.assertEqual(report['accessibility'],'not_applicable')
+                for path in ui_quality.TARGETS.values():
+                    self.assertTrue((self.root/path).is_file())
+                ui_quality.remove_owned_skills(self.root,output=self.output)
+                self.assertFalse((self.root/ui_quality.TARGETS['claude']).exists())
+                (self.root/'.gaston/local/ui-tools.json').unlink()
+
+    def test_single_provider(self):
         cfg={'preferences':{'provider_mode':'claude'}}
         result=self.sync(config=cfg)
         self.assertEqual(result['skills'],{'claude':'ready'})
@@ -130,8 +144,12 @@ class UIQualityTests(unittest.TestCase):
             self.assertEqual(len(ui_quality.design_context(self.root,'admin')['decisions']),2)
             self.assertIn('Compact tables',ui_quality.design_brief(self.root,['admin/src']))
             self.assertEqual(ui_quality.design_brief(self.root,['other/src']),'')
-            with self.assertRaises(ValueError):
-                ui_quality.design_context(self.root,'../escape')
+            ui_quality.design_context(self.root,'not-built-yet',{'icons':{'rule':'One outline set','source':'Direction'}})
+            self.assertIn('One outline set',ui_quality.design_brief(self.root,['not-built-yet']))
+            (self.root/'file').write_text('')
+            for wrong in ('../escape','file'):
+                with self.assertRaises(ValueError):
+                    ui_quality.design_context(self.root,wrong)
 
     def test_prompt_contract(self):
         self.assertIn('actual rendering independently',ui_quality.LEAD_GUIDANCE)

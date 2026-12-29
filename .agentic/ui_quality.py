@@ -18,74 +18,120 @@ description: Design, implement and critically review professional user interface
 
 # Gaston UI/UX quality workflow
 
-Start with the user's goal, audience, actual content, constraints and existing design language.
-Inspect representative current screens, shared components, tokens and established
-interaction conventions. Discover native frontend design skills and use relevant
-available capabilities (Claude frontend-design, Codex frontend app builder, local
-design critique tools); do not install or invoke unavailable external services,
-send private data, or assume a CLI integration exists. No tool is mandatory for
-ordinary progress. Use real reference imagery only when useful.
+The bar: the screens should hold up next to a leading paid product of the same
+kind. Working, accessible and aligned is the minimum, not the goal. A screen
+that looks like a wireframe, a printed form or an unstyled browser page is not
+finished, even when every test passes.
 
-For a new visual direction or substantial redesign establish a coherent concept
-before coding: hierarchy, density, typography, palette, spacing, responsive layout,
-component variants and key states. Use supplied references or available image
-generation when appropriate; preserve approved designs. For existing products,
-infer and reuse established components and tokens. Do not replace the visual
-identity, introduce new dependencies or redesign unrelated surfaces for a small fix.
-Keep approved decisions and canonical component paths in existing design docs
-(with explicit authorization for authoritative specifications), or a project-local
-Gaston design working record. Read these decisions before future UI changes.
+## 1. Set the direction before code
 
-Implement complete journeys with meaningful loading, empty, filtered-empty, error,
-permission, success and disabled states where relevant. Avoid redundant copy,
-technical jargon, arbitrary cards/badges, default styling and gratuitous motion.
-Use concise, natural product language rather than stock AI phrasing or habitual
-long dashes; prefer ordinary keyboard punctuation where natural. Preserve approved
-literal content, local typography, accessibility and language conventions.
-Use appropriate hierarchy, alignment, semantic color, contrast, consistent icons,
-accessible names and keyboard/focus behavior. Keep controls visible and reachable
-at relevant widths, including intermediate widths; don't simply hide necessary
-information. Check actual content, long labels and realistic data. Use native
-platform conventions for mobile and desktop, not web styling rules indiscriminately.
+For a new product or a redesign the Lead settles the direction first and records
+it with record_ui_design. For an existing product, record and reuse the design
+it already has; do not restyle unrelated surfaces for a small fix.
 
-Builder: inspect the actual running changed surfaces with native browser/device tools
-when available, including relevant states and viewports; compare against references
-and adjacent screens. Self-correct real findings before handoff; record exact
-screens, checks and evidence gaps. Do not claim visual acceptance from code or
-passing unit tests. Do not call the private Lead verifier. If browser/device tools
-cannot run, report the concrete missing prerequisite and let Lead verify.
+- audience: who uses it, where, how often, and the one thing each screen must
+  make obvious.
+- references: two or three real, well-known products of this kind, and the
+  concrete quality to match in each (density, clarity, imagery). Match the level;
+  never copy a brand, its assets or its layout.
+- typography: families, a real scale with clear contrast, weights, numerals.
+- colour: neutrals, accent, and meaning for status; both themes if there are two.
+- icons: one maintained set that suits the stack and its licence, with one size
+  and stroke. Use icons for navigation, common actions, status, categories and
+  empty states where they speed up recognition. Typed characters such as arrows,
+  triangles or ticks, and emoji, are not icons. An icon alone has an accessible
+  name.
+- depth, imagery, charts and motion, where they matter: surfaces and layering;
+  where good pictures come from and how they are made consistent; chart style;
+  what moves and why.
 
-Lead: independent UX review must examine actual screenshots/interactions or record
-a concrete blocker, not just the diff. Apply the same principles to related screens
-when a shared defect is found. Use project-native visual baselines where available;
-do not automatically approve new screenshots. Check visual hierarchy, craftsmanship,
-consistency, interaction, access, responsiveness, and copy. Record observable
-findings with route/state/viewport, severity, evidence and expected behavior; return
-material defects to Builder for revision. Finish with current evidence tied to the
-changed build. Distinguish machine diagnostics from human/agent visual judgement.
-Avoid redundant browser runs: reuse current relevant evidence, batch shared checks,
-and defer full suites to the integrated checkpoint. Keep required acceptance distinct
-from provisional slice review. Do not invent results or require new product decisions
-for previously approved changes.
+The user's words decide the taste. Do not add bans they did not ask for, such as
+no icons, no cards, no shadows or no colour, and do not turn "original" or "no
+filler" into "plain". Record the source of every rule.
+
+Discover native frontend design skills and use relevant available capabilities
+(Claude frontend-design, Codex frontend app builder, local design critique
+tools); do not install or invoke unavailable external services, send private
+data, or assume a CLI integration exists. No tool is mandatory for progress.
+
+## 2. Build one key screen first
+
+The first visible slice is the screen people will judge the product by, with
+realistic content, the shared tokens, icons and controls. The Lead judges it
+before the other screens start, while a change of direction is cheap. The
+developer is shown its screenshots, and work goes on without waiting. If they
+want something else, update the direction and correct what exists.
+
+## 3. Build it well
+
+- Hierarchy: the most important fact or action wins the eye at once. Problems
+  that need action stand out from routine data.
+- Controls: selects, date fields, dialogs, tables, tabs and buttons belong to one
+  designed family with hover, focus, pressed, disabled and busy states. Keep the
+  native element's behaviour and accessibility underneath.
+- Status, priority and category are recognisable at a glance, never by colour
+  alone.
+- Charts use the palette, have readable labels and direct values, and answer a
+  question. Patterns support colour; they do not replace it.
+- Pictures are sharp, well cropped, alike in light and colour, and show the
+  subject. Never invent people, places or brands as real.
+- Complete journeys: loading, empty, filtered-empty, error, permission, success
+  and disabled states, each designed.
+- Navigation tells people where they are and what else exists.
+- Concise, natural product language; no stock AI phrasing or habitual long
+  dashes. Preserve approved literal content and language conventions.
+- Real content, long labels and realistic data; every relevant width, including
+  intermediate ones; visible focus, contrast and keyboard use. Native platform
+  conventions on mobile and desktop.
+- Decoration must earn its place: no gratuitous motion, arbitrary cards or
+  badges, or default kit styling.
+
+Builder: open the running screens with the native browser or device tools at the
+relevant widths and states. Compare them with the direction and the references,
+name what still looks basic, improve it, and look again before handoff. Record
+exact screens, checks and evidence gaps. Do not claim visual acceptance from code
+or passing tests. Do not call the private Lead verifier. If tools cannot run,
+report the missing prerequisite and let the Lead verify.
+
+## 4. Judge quality apart from defects
+
+Lead: look at the actual screenshots and interactions, not only the diff. Do two
+separate passes.
+
+1. Defects: overflow, alignment, contrast, focus, states, copy, wrong behaviour.
+2. Quality: put the screens next to the direction. Would a demanding customer
+   believe this is a product worth paying for? Say what you see for icons,
+   controls, imagery and charts. Name the three weakest points every time, and
+   send back whatever makes the screen look basic. Missing or typed icons,
+   unstyled controls, plain charts, uneven pictures and flat hierarchy are
+   findings, not preferences.
+
+A clean defect pass never answers the quality question. Do not approve a design
+you only checked for defects, and do not change correct work for taste alone.
+Record both in ui_review with route, state, viewport and evidence. Reuse current
+evidence, batch shared checks and leave full suites to the integrated checkpoint.
+In the final report, give design its own verdict and say plainly what was not
+judged.
 """
 LEAD_GUIDANCE = (
-    'For any user-visible UI change apply gaston-ui-ux (bundled design workflow); '
-    'discover existing tokens/components and approved visual decisions before delegation. '
-    'Plan relevant design, UI states, responsive and interaction criteria; check actual '
-    'rendering independently, including related shared-component consumers. Inspect the '
-    'screenshots, not merely a successful capture status. Record concrete UX findings in the ui_review field of review_work_slice or finalize_delegated_task, and '
-    'send material defects to Builder for revision; reuse valid evidence. Keep design '
-    'decisions in existing authorized project docs or record_ui_design, not the '
-    'original developer requirements. For substantial new design, establish the visual '
-    'direction first; small fixes preserve established styling. Missing optional skills '
-    'are not a blocker. '
+    'For any user-visible UI change apply gaston-ui-ux (bundled design workflow). The bar is a leading paid product of the same '
+    'kind, not a screen without defects. Discover existing tokens/components and approved visual decisions before delegation. '
+    'For a new product or redesign, record the direction with record_ui_design before any code (audience, references, typography, '
+    'colour, icons, and depth, imagery, charts, motion where they matter), put it in the delegated goal, and do not add style bans '
+    'the developer did not ask for. Make the first visible slice one key screen, judge it, show the developer its screenshots and '
+    'continue without waiting. Check actual rendering independently, including related shared-component consumers. Inspect the '
+    'screenshots, not merely a successful capture status, in two passes: defects, then quality against the direction, naming the '
+    'three weakest points. Record both in the ui_review field of review_work_slice or finalize_delegated_task, and send material '
+    'defects and basic-looking work to Builder for revision; reuse valid evidence. Never alter the original developer requirements. '
+    'Small fixes preserve established styling. Give design its own verdict in reports; passing tests say nothing about it. '
+    'Missing optional skills are not a blocker. '
 )
 BUILDER_GUIDANCE = (
-    'For user-visible work apply gaston-ui-ux and relevant installed native design skills. '
-    'Reuse approved design tokens and components; preserve visual direction and prior '
-    'decisions. Inspect rendered UI using available native browser/device tools, evaluate '
-    'hierarchy, alignment, responsiveness, states, accessibility and interactions, and fix '
-    'defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
+    'For user-visible work apply gaston-ui-ux and relevant installed native design skills. The bar is a leading paid product of '
+    'the same kind. Reuse approved design tokens and components; preserve visual direction and prior decisions. Use one real icon '
+    'set, never typed characters as icons, and design the controls, charts and states. Inspect rendered UI using available native '
+    'browser/device tools, evaluate hierarchy, alignment, responsiveness, states, accessibility and interactions, name what still '
+    'looks basic, improve it, and fix defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
     'no claims based solely on build or unit tests. Never use the private Lead verifier. '
 )
 TARGETS = {'claude': '.claude/skills/gaston-ui-ux/SKILL.md',
@@ -189,7 +235,7 @@ def _accessibility_text(status, *, asking, undecided):
     return text + ' To add it, run dev init.'
 
 
-def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False, asking=False, output=print):
+def sync(root, *, config=None, web=None, install_dependencies=False, asking=False, output=print):
     """Never replace user-authored content; new optional downloads need consent."""
     root = Path(root).resolve()
     from project_layout import read_project_marker
@@ -204,10 +250,8 @@ def sync(root, *, config=None, web=None, mobile=None, install_dependencies=False
         from terminal_ui import slow_step
         with slow_step('looking for web applications in this project'):
             web = web_projects(root)
-    if mobile is None:
-        mobile = bool(cfg.get('project', {}).get('flutter_root') is not None)
-    if not web and not mobile:
-        return {'status': 'not_applicable', 'skills': {}, 'accessibility': 'not_applicable'}
+    # The workflow goes to every project: a new folder or a backend can get its first
+    # screens during this same conversation, and both roles are told to use it.
     previous = _read(state)
     owned = previous.get('owned', {})
     if not isinstance(owned, dict):
@@ -310,8 +354,9 @@ def design_context(root, project, decisions=None):
     root=Path(root).resolve()
     from project_layout import project_state
     rel=Path(project)
-    if rel.is_absolute() or '..' in rel.parts or not (root/rel).is_dir() or not (root/rel).resolve().is_relative_to(root):
-        raise ValueError('Design context requires an existing workspace-relative project')
+    # The direction comes before the code, so the folder of a new product may not exist yet.
+    if rel.is_absolute() or '..' in rel.parts or not (root/rel).resolve().is_relative_to(root) or ((root/rel).exists() and not (root/rel).is_dir()):
+        raise ValueError('Design context requires a workspace-relative project folder')
     key=rel.as_posix()
     local=project_state(root).relative_to(root).as_posix()
     path=_safe(root,local+'/local/ui-design.json')
@@ -356,7 +401,7 @@ def design_brief(root, scope):
     if not relevant:
         return ''
     raw=json.dumps(relevant,ensure_ascii=False,sort_keys=True)
-    if len(raw)>5000:
+    if len(raw)>12000:
         return '\nProject design context is available in the local ui-design.json record; read the relevant project entries before UI implementation.'
     return '\nPROJECT DESIGN DECISIONS (working record; approved task requirements prevail):\n'+raw
 

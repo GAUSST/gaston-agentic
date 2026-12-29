@@ -137,9 +137,12 @@ approved context and a safe checkpoint.
 
 The Lead reviews the actual implementation and runs the relevant project-native
 checks. Passing unit tests alone do not certify HTTP, browser or device behavior.
-Use the managed UI/UX skill for significant interface changes: establish design
-direction, verify current rendered screens in the real browser or device, inspect
-responsive layout, accessibility and interactions, and correct material findings.
+For screens, the Lead records a design direction before any code: who it is for,
+which real products to measure against, type, colour and icons. Your own words
+decide the taste, so name products you like or show pictures. One key screen comes
+first, and the Lead shows you its screenshots while work continues. When a task
+changes screens, the Lead checks them for defects and separately judges how good
+they look, and the task summary gives design its own line.
 Evidence is tied to the current code; missing prerequisites or untested journeys
 must remain visible. See [backend and native test configuration](BACKEND_VERIFICATION.md)
 for executable contracts and evidence rules. The [compatibility table](#technology-compatibility)
