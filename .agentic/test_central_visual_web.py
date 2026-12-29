@@ -92,6 +92,25 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(narrow['accessibility']['status'],'not_available')
 
     @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_signs_of_a_basic_look_are_measured(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        page='<!doctype html><meta charset="utf-8"><style>%s</style><body>%s</body>'
+        (site/'index.html').write_text(page % ('li::before{content:"\\2713"}','<h1 style="font-size:18px">Requests</h1><p>Several open requests</p><ul><li>Done</li></ul>'
+            '<button>Sort \u2191</button><select name="house"><option>All</option></select><small style="font-size:10px">tiny</small>'
+            '<img src="/none.png" alt="Lobby" width="80" height="80">'),encoding='utf8')
+        (site/'good.html').write_text(page % ('body{font-family:Arial;font-size:16px}h1{font-size:40px}select,button{appearance:none;border:1px solid #ccc;font:inherit}',
+            '<h1>Requests</h1><p>Several open requests \u2013 5 \u00d7 2, 20 \u20ac</p><button><svg width="16" height="16"><circle cx="8" cy="8" r="7"/></svg> Sort</button>'
+            '<select name="house"><option>All</option></select>'),encoding='utf8')
+        result=visual_web.run(self.root,'plain',routes=['/','/good.html'],widths=[1440])
+        self.assertEqual(len(result['screenshots']),2,result)
+        basic,good=(row['diagnostics']['basicLookSigns'] for row in result['screenshots'])
+        self.assertEqual(set(basic),{'typedCharactersAsIcons','browserDefaultControls','browserDefaultFont','textBelow12px','missingPictures','flatTypeScale'})
+        self.assertEqual(basic['typedCharactersAsIcons']['count'],2)
+        self.assertEqual(good,{})
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
     def test_real_axe_diagnostics_find_unlabelled_button(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         site=self.root/'plain';site.mkdir()

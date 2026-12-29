@@ -13,15 +13,15 @@ SKILL_NAME = 'gaston-ui-ux'
 AXE_VERSION = '4.14.0'
 SKILL = """---
 name: gaston-ui-ux
-description: Design, implement and critically review professional user interfaces and journeys, including web, desktop and mobile; use for meaningful UI changes, not backend-only tasks.
+description: Design, implement and critically review distinctive, premium user interfaces and journeys, including websites, dashboards, web, desktop and mobile apps; use for meaningful UI changes, not backend-only tasks.
 ---
 
 # Gaston UI/UX quality workflow
 
-The bar: the screens should hold up next to a leading paid product of the same
-kind. Working, accessible and aligned is the minimum, not the goal. A screen
-that looks like a wireframe, a printed form or an unstyled browser page is not
-finished, even when every test passes.
+The bar: the screens hold up next to a leading paid product of the same kind,
+and could belong only to this product. Working, accessible and aligned is the
+minimum. A screen that looks like a wireframe, a printed form, a template or an
+unstyled browser page is not finished, even when every test passes.
 
 ## 1. Set the direction before code
 
@@ -29,13 +29,27 @@ For a new product or a redesign the Lead settles the direction first and records
 it with record_ui_design. For an existing product, record and reuse the design
 it already has; do not restyle unrelated surfaces for a small fix.
 
+Start with the product, not with a style. What does it do, for whom, where do
+they use it, and what does its world look like: its materials, tools, documents,
+places, colours, words? Then sketch three clearly different directions in two
+lines each, different in idea, layout and typeface and not only in colour, and choose the one that fits the product and its audience best.
+Record why. The first idea is usually the one every other site already has.
+
 - audience: who uses it, where, how often, and the one thing each screen must
   make obvious.
-- references: two or three real, well-known products of this kind, and the
-  concrete quality to match in each (density, clarity, imagery). Match the level;
-  never copy a brand, its assets or its layout.
-- typography: families, a real scale with clear contrast, weights, numerals.
-- colour: neutrals, accent, and meaning for status; both themes if there are two.
+- references: two or three real, leading products of this kind. If a browser or
+  web tool is available, open them and look at the actual screens; a name from
+  memory is a weak reference, so say when it is one. Write down what you saw that
+  makes each good: density, type sizes, spacing, imagery, how state is shown.
+  Match the level; never copy a brand, its assets or its layout. The user's own
+  brand, site or screenshots come before any reference.
+- signature: the one thing people will remember, taken from the product's own
+  subject, such as a tide chart for a surf forecast or a ring that thins as a
+  spool empties. Spend the boldness there and keep everything around it calm.
+- typography: one family or two that clearly differ, chosen for this product, a
+  real scale with clear contrast, weights, numerals. Load the font properly.
+- colour: neutrals tinted toward the product's world, one accent used rarely, and
+  meaning for status; both themes if there are two.
 - icons: one maintained set that suits the stack and its licence, with one size
   and stroke. Use icons for navigation, common actions, status, categories and
   empty states where they speed up recognition. Typed characters such as arrows,
@@ -45,14 +59,25 @@ it already has; do not restyle unrelated surfaces for a small fix.
   where good pictures come from and how they are made consistent; chart style;
   what moves and why.
 
+Swap test: put another product's name on the design. If it still fits, it is a
+template; go back to the product's world. Looks that models fall into without
+thinking, and that need a reason from the brief: cream background with a serif
+headline and a terracotta or rust accent; near-black with one neon accent; purple
+or blue gradients; newspaper columns with hairlines; a grid of identical rounded
+cards with a row of totals on top; small capital labels above every heading; one
+coloured or italic word in a headline.
+
 The user's words decide the taste. Do not add bans they did not ask for, such as
 no icons, no cards, no shadows or no colour, and do not turn "original" or "no
 filler" into "plain". Record the source of every rule.
 
 Discover native frontend design skills and use relevant available capabilities
 (Claude frontend-design, Codex frontend app builder, local design critique
-tools); do not install or invoke unavailable external services, send private
-data, or assume a CLI integration exists. No tool is mandatory for progress.
+tools). With an image generation tool, make a picture of the key screen first and
+use it as the visual target. Do not install or invoke unavailable external
+services, send private data, or assume a CLI integration exists. If advice
+conflicts, the user's words come first, then the recorded direction. No tool is
+mandatory for progress.
 
 ## 2. Build one key screen first
 
@@ -62,10 +87,33 @@ before the other screens start, while a change of direction is cheap. The
 developer is shown its screenshots, and work goes on without waiting. If they
 want something else, update the direction and correct what exists.
 
-## 3. Build it well
+## 3. Know what the screen is for
 
-- Hierarchy: the most important fact or action wins the eye at once. Problems
-  that need action stand out from routine data.
+- It sells (website, landing page): the first view shows the real thing being
+  sold, says plainly what it is, and offers one clear next step; price or offer is
+  easy to find. Sections differ in rhythm because their content differs. Real,
+  licensed photographs or real product screens carry it. Without them, say so and
+  build around type, data or drawing done well, never grey boxes or crude shapes
+  posing as photographs, and tell the developer which photographs would lift the
+  page most. Show the thing itself in a way its buyer understands: a technical
+  chart does not replace a picture for someone who is not a specialist.
+- It is worked in (dashboard, admin, tool): the first view answers the person's
+  main question and puts what needs action on top, with its action next to it.
+  Prefer one strong table, list or chart to a wall of cards. A total earns its
+  place only if someone acts on it. Colour belongs to the content; the frame is
+  quiet. Filters stay near the top, and nothing is listed twice on one screen. Give
+  the context an action needs, such as where things are before a reroute. Filters,
+  selection, sorting and keyboard use feel instant.
+- It is held in a hand (phone app): the platform's navigation, sheets, gestures
+  and text sizes; main actions within reach of the thumb; targets of at least 44
+  points; safe areas; the keyboard never hides the field; pressed states and
+  haptics where the platform uses them. Not a narrow website.
+
+## 4. Build it well
+
+- Hierarchy: the most important fact or action wins the eye at once. Use size,
+  weight and space before boxes and lines. Space inside a group is smaller than
+  between groups, on one spacing scale.
 - Controls: selects, date fields, dialogs, tables, tabs and buttons belong to one
   designed family with hover, focus, pressed, disabled and busy states. Keep the
   native element's behaviour and accessibility underneath.
@@ -75,8 +123,22 @@ want something else, update the direction and correct what exists.
   question. Patterns support colour; they do not replace it.
 - Pictures are sharp, well cropped, alike in light and colour, and show the
   subject. Never invent people, places or brands as real.
+- Finish: tabular numerals where figures line up; an outer corner radius equals
+  the inner one plus the padding; soft layered shadows instead of one grey blur;
+  balanced headline wrapping; icons aligned by eye with their text.
+- Motion explains a change: 100 to 250 ms for small elements, up to 400 ms for
+  dialogs and sheets, easing out, exits faster than entrances, only opacity and
+  transform. Nothing people do all day is animated. At most one staged entrance;
+  no fade-in on every section. Respect reduced motion.
 - Complete journeys: loading, empty, filtered-empty, error, permission, success
-  and disabled states, each designed.
+  and disabled states, each designed. Every control does what it says; a form
+  never claims to have sent something it did not.
+- Phone width is designed, not stacked: decide what comes first, move the rest to
+  tabs or sheets, and keep the main action in view. No tables squeezed into tiny
+  hyphenated columns, no endless scroll of everything.
+- Nothing on the page talks about the making of the page. Sample texts, invented
+  facts and unfinished connections go in the handoff to the developer, by name,
+  so that none is published by accident.
 - Navigation tells people where they are and what else exists.
 - Concise, natural product language; no stock AI phrasing or habitual long
   dashes. Preserve approved literal content and language conventions.
@@ -86,39 +148,44 @@ want something else, update the direction and correct what exists.
 - Decoration must earn its place: no gratuitous motion, arbitrary cards or
   badges, or default kit styling.
 
-Builder: open the running screens with the native browser or device tools at the
-relevant widths and states. Compare them with the direction and the references,
-name what still looks basic, improve it, and look again before handoff. Record
-exact screens, checks and evidence gaps. Do not claim visual acceptance from code
-or passing tests. Do not call the private Lead verifier. If tools cannot run,
-report the missing prerequisite and let the Lead verify.
+Builder: open the running screens with the native browser or device tools at a
+phone, a middle and a wide width, and in the main states. Work in rounds: look at
+the picture next to the direction and references, name the three things that look
+most basic, improve them, look again. Do at least two rounds for a new screen,
+and stop when a round finds nothing worth changing. Record exact screens, checks
+and evidence gaps. Do not claim visual acceptance from code or passing tests. Do
+not call the private Lead verifier. If tools cannot run, report the missing
+prerequisite and let the Lead verify.
 
-## 4. Judge quality apart from defects
+## 5. Judge quality apart from defects
 
 Lead: look at the actual screenshots and interactions, not only the diff. Do two
 separate passes.
 
 1. Defects: overflow, alignment, contrast, focus, states, copy, wrong behaviour.
-2. Quality: put the screens next to the direction. Would a demanding customer
-   believe this is a product worth paying for? Say what you see for icons,
-   controls, imagery and charts. Name the three weakest points every time, and
-   send back whatever makes the screen look basic. Missing or typed icons,
-   unstyled controls, plain charts, uneven pictures and flat hierarchy are
-   findings, not preferences.
+2. Quality: put the screens next to the direction and, where you can, next to
+   pictures of the references. Would a demanding customer believe this is a
+   product worth paying for? Is the signature really there? Does it pass the swap
+   test? Say what you see for icons, controls, imagery and charts. Name the three
+   weakest points every time, and send back whatever makes the screen look basic.
+   Missing or typed icons, unstyled controls, plain charts, uneven pictures and
+   flat hierarchy are findings, not preferences. inspect_web_application lists
+   measured signs of a basic look; answer each one, by fixing it or by saying why
+   it is right here.
 
-A clean defect pass never answers the quality question. Do not approve a design
-you only checked for defects, and do not change correct work for taste alone.
-Record both in ui_review with route, state, viewport and evidence. Reuse current
-evidence, batch shared checks and leave full suites to the integrated checkpoint.
-In the final report, give design its own verdict and say plainly what was not
-judged.
+A clean defect pass never answers the quality question, and measured signs never
+prove that a screen is good. Do not approve a design you only checked for defects,
+and do not change correct work for taste alone. Record both in ui_review with
+route, state, viewport and evidence. Reuse current evidence, batch shared checks
+and leave full suites to the integrated checkpoint. In the final report, give
+design its own verdict and say plainly what was not judged.
 """
 LEAD_GUIDANCE = (
     'For any user-visible UI change apply gaston-ui-ux (bundled design workflow). The bar is a leading paid product of the same '
     'kind, not a screen without defects. Discover existing tokens/components and approved visual decisions before delegation. '
     'For a new product or redesign, record the direction with record_ui_design before any code (audience, references, typography, '
-    'colour, icons, and depth, imagery, charts, motion where they matter), put it in the delegated goal, and do not add style bans '
-    'the developer did not ask for. Make the first visible slice one key screen, judge it, show the developer its screenshots and '
+    'colour, icons, the one signature people will remember, and depth, imagery, charts, motion where they matter), after weighing three '
+    'different directions and looking at real references when a browser or web tool is available. Put it in the delegated goal, and do not add style bans the developer did not ask for. Make the first visible slice one key screen, judge it, show the developer its screenshots and '
     'continue without waiting. Check actual rendering independently, including related shared-component consumers. Inspect the '
     'screenshots, not merely a successful capture status, in two passes: defects, then quality against the direction, naming the '
     'three weakest points. Record both in the ui_review field of review_work_slice or finalize_delegated_task, and send material '
@@ -130,8 +197,8 @@ BUILDER_GUIDANCE = (
     'For user-visible work apply gaston-ui-ux and relevant installed native design skills. The bar is a leading paid product of '
     'the same kind. Reuse approved design tokens and components; preserve visual direction and prior decisions. Use one real icon '
     'set, never typed characters as icons, and design the controls, charts and states. Inspect rendered UI using available native '
-    'browser/device tools, evaluate hierarchy, alignment, responsiveness, states, accessibility and interactions, name what still '
-    'looks basic, improve it, and fix defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
+    'browser/device tools, evaluate hierarchy, alignment, responsiveness, states, accessibility and interactions, work in at least two '
+    'rounds for a new screen (look, name the three most basic-looking things, improve them), and fix defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
     'no claims based solely on build or unit tests. Never use the private Lead verifier. '
 )
 TARGETS = {'claude': '.claude/skills/gaston-ui-ux/SKILL.md',
