@@ -37,7 +37,7 @@
     ".agentic/managed_backend.py": "e7cbdc635fb6506a425a2c297d1a2285858f2d29224a1d25d4a2887ac5f8d3c8",
     ".agentic/model_menu.py": "1e250854a61c03a0ab6c134f6a9f429935cd252ce232d1d8bf0d48affe720944",
     ".agentic/native_hooks.py": "df74cc215838732b0c846db4ceeba803c41d0842196714c9c18107848d506673",
-    ".agentic/orchestration.py": "7c15393e349f31d0670f69b217e1859c74e8d7e74db14d1009f506377480ff73",
+    ".agentic/orchestration.py": "46caa356a268ddc1eda2898278c2be9aa3dbae9ea57138767b889c4c4d7466d7",
     ".agentic/pipeline_worker.py": "81f55abdd01abde237c5d0f29bb20cb4e0ad2ac21ae14b89c1c64c91da1f8337",
     ".agentic/platform_compat.py": "8cbdf55e8f10bdc799f888a678795b13090ddc8d12b8ab9ed6853dd53688bd26",
     ".agentic/playwright_tools.py": "4e4d2872baccd06eeaa91fa03e5ecfc085393956cdca2839ea54ba31e9ed2f9c",
@@ -199,7 +199,7 @@
     ".agentic/test_result_formats.py": "1a7088a4a32a16e4c78ef10dc1c65d3b5de04505ae52a880ff71d995e2696183",
     ".agentic/test_stack_checks.py": "7fb8fa6039602bc4a329843e1b27d490c7f860c59cb0514308bba1d50f343ab8",
     ".agentic/test_builder_stops.py": "b10a4d0617e86ea84c59ddf92d129a45c1797107c7a30597746f98afd43b2074",
-    ".agentic/test_trial_faults.py": "5b35156217a08f8b5cec6e410e19b6776db139e0f2d7528b31c1ea3e30fe2315",
+    ".agentic/test_trial_faults.py": "1729b1d9ed5049275d626922930892a47c674601ee0d405b2af1e3b2a8b1cdd5",
     ".agentic/design_review.py": "2939556672843c4518671b2bd3ec0b9c2d58515f9a94abf5c5e5c1d4d23df53c",
     ".agentic/test_design_review.py": "40229a1672750a3af8516d1be2774424ac59a4108e2d85216b166fd51df84af6"
   },

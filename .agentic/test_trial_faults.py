@@ -345,10 +345,14 @@ class ChangesOutsideTheScope(Project):
         orch.guard_native_lead_edits(self.root, ['TEST_REPORT.md', 'shared.py'])
         orch.put(folder/'worker.json', {'attempt': 'a'*32, 'started_at': time.time()-60})
         after = {'TEST_REPORT.md': 'h', 'shared.py': 'h'}
-        self.assertEqual(self.observe(folder, after)['settled_outside_scope'], {'TEST_REPORT.md': 'lead', 'shared.py': 'lead'})
-        # Later runs: the report stays the Lead's, source is judged again.
-        orch.put(folder/'worker.json', {'attempt': 'b'*32, 'started_at': time.time()+60})
-        self.assertEqual(self.observe(folder, after)['pending_paths'], ['shared.py'])
+        # The Lead announced both edits, but that does not show whose source bytes these are.
+        seen = self.observe(folder, after)
+        self.assertEqual(seen['settled_outside_scope'], {'TEST_REPORT.md': 'lead'})
+        self.assertEqual(seen['pending_paths'], ['shared.py'])
+        own = self.task('lead-task-1', scope=['shared.py'], stage='lead_implementing')
+        orch.put(own/'lead-edits.json', {'files': {'shared.py': {'after_sha256': 'h', 'edited_at': time.time()}}})
+        self.assertEqual(self.observe(folder, after)['pending_paths'], [])
+        self.assertEqual(self.observe(folder, {**after, 'shared.py': 'changed later'})['pending_paths'], ['shared.py'])
 
     def test_a_decision_about_a_note_is_asked_once(self):
         folder = self.task(scope=['web'], stage='needs_lead_decision', scope_prior_status='done', scope_prior_questions=[],

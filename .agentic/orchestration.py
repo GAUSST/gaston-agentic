@@ -507,14 +507,17 @@ def remember_origin(root,names,origin):
     put(path,{'files':{name:files[name] for name in sorted(newest)}})
 
 
-def known_origin(name,origins,begun):
-    """Who made a change that the Builder did not report, if that is already settled."""
+def known_origin(name,origins):
+    """Who made a change that the Builder did not report, if that is already settled.
+
+    Origins are noted before an edit, without its bytes. That is enough for a
+    note, but not for source: only the Lead's edit ledger, which holds the
+    resulting hash, shows that the bytes found are the Lead's.
+    """
     if RUNTIME_OUTPUT.search(PurePosixPath(name).name):return 'runtime_output'
     entry=origins.get(name)
     if not isinstance(entry,dict) or entry.get('origin') not in ('lead','external'):return None
-    if PurePosixPath(name).suffix.lower() in NOTES:return entry['origin']
-    stamp=entry.get('recorded_at')
-    return 'lead' if entry['origin']=='lead' and isinstance(stamp,(int,float)) and stamp>=begun else None
+    return entry['origin'] if PurePosixPath(name).suffix.lower() in NOTES else None
 
 
 def guard_native_lead_edits(root,names):
@@ -1102,7 +1105,7 @@ def scope_observation(root,folder,before,after,scope,reported,*,written=()):
                 if name in observed and isinstance(entry,dict) and isinstance(entry.get('edited_at'),(int,float)) and entry['edited_at']>=begun and entry.get('after_sha256') and entry['after_sha256']==clean_after.get(name):known.append(name)
         origins=read_record(_origins_file(root)).get('files')
         for name in set(observed)-set(known)-clean_reported:
-            origin=known_origin(name,origins if isinstance(origins,dict) else {},begun)
+            origin=known_origin(name,origins if isinstance(origins,dict) else {})
             if origin:settled[name]=origin
         pending.update(set(observed)-set(known)-set(settled))
     record={'attempt':read_record(folder/'worker.json').get('attempt'),
