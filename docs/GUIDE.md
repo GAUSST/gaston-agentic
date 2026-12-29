@@ -51,6 +51,14 @@ If a test tool cannot be installed, for example because a company network refuse
 download, setup names the cause and Gaston still opens. The checks that need the tool
 are reported as blocked, never as passed, until you run `dev init` again.
 
+A project can also start as an empty folder. There is nothing to test yet, so setup
+installs no test tools and says so. When the Lead or Builder adds a web app, a mobile
+app or a database, Gaston installs the matching tools in the background, and the Lead
+tells you when they are ready or why they failed. Browser checks wait until the
+installation is finished. The Lead's own browser joins at the next `dev`, which also
+offers another try after a failure. To decide each time yourself, open the "Test
+tools" line of the plan and switch off "for applications added later".
+
 Extras are off unless you add them: a local development database, pgAdmin or MySQL
 Workbench, and accessibility checks. Running `dev init` again on a project that is
 ready lists only what is new, or lets you start with one Enter.
@@ -313,6 +321,7 @@ one of them cannot be completed on that machine.
 |---|---|
 | Setup interrupted | If the project already worked, plain `dev` rechecks the saved setup, opens, and names what is still not installed. Otherwise run `dev init` again: accepted choices are saved, and only what is missing is listed. |
 | A tool could not be installed | Setup names the cause; details are in `.gaston/local/setup.log`. Choose "try again", or run `dev init` later. |
+| Browser, database or mobile tests are blocked because a tool is missing | Close the conversation and run `dev`: it names the missing tool and offers to install it. The log of an installation in the background is `.gaston/local/test-tools.log`. |
 | Missing provider or unsupported model | Sign in through the relevant native CLI; select an accessible exact model with `dev models`. |
 | Serena missing on a fresh setup | Run `dev init` again to retry the private installation, or provide an existing compatible CLI, then resume setup. |
 | Serena stops responding during work | Diagnose its actual MCP startup/call evidence; use native source tools while it is unavailable. Do not treat this as a Builder failure. |
@@ -328,7 +337,8 @@ needs your answer, `dev update` names it and the next `dev` asks about it once:
 
 - the Ubuntu setting for isolated checks;
 - your approval of Gaston's hooks in Codex, once for each project;
-- Serena, if the project was set up before it became standard.
+- Serena, if the project was set up before it became standard;
+- test tools for applications the project gained after its setup.
 
 Nothing changes without a yes, and Gaston keeps working after a no. Run `dev init` to
 be asked again.

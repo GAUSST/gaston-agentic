@@ -236,12 +236,26 @@ def _serena_problem(context):
                         'Serena, la recherche de code incluse dans les nouveaux projets, n’est pas installée pour ce projet.')
 
 
+# Test tools of applications added after setup --------------------------------
+
+def _test_tools_problem(context):
+    import project_tools
+    return project_tools.problem(context)
+
+
+def _offer_test_tools(context):
+    import project_tools
+    project_tools.offer(context)
+
+
 STEPS = (
     Step('isolated_checks', _isolated_checks_problem, isolated_checks,
          lambda context: ISOLATED_CHECKS_ANSWER in _read(_machine()/ANSWERS)),
     Step('codex_hooks', _codex_hooks_problem, _offer_codex_hooks, _codex_hooks_answered),
     Step('serena', _serena_problem, lambda context: serena(context, required=False),
          lambda context: 'serena' in _read(context.local/ANSWERS)),
+    # Its own record says what was answered, for each kind of test.
+    Step('test_tools', _test_tools_problem, _offer_test_tools, lambda _context: False),
 )
 
 

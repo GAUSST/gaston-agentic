@@ -42,6 +42,8 @@ Dans un terminal interactif, `dev init` ouvre directement l’assistant complet 
 
 Si un outil de test ne peut pas être installé, l’assistant en donne la cause et Gaston s’ouvre quand même. Les vérifications qui en dépendent restent bloquées, jamais validées. Les suppléments (base de développement, pgAdmin ou MySQL Workbench, contrôles d’accessibilité) sont désactivés sauf si vous les ajoutez.
 
+Un projet peut aussi commencer par un dossier vide. L’assistant n’installe alors aucun outil de test et le dit. Dès que le Lead ou le Builder ajoute une application web, mobile ou une base de données, Gaston installe les outils correspondants en arrière-plan, et le Lead vous annonce le résultat ou la cause d’un échec. Les vérifications navigateur attendent la fin de l’installation. Le prochain `dev` ouvre le navigateur du Lead et propose un nouvel essai après un échec. Pour décider vous-même à chaque fois, désactivez « pour les futures applications » dans la ligne « Outils de test » du plan.
+
 Serena (navigation sémantique dans le code) est requis pour terminer une nouvelle configuration interactive. Gaston réutilise une installation compatible ou prévoit dans le plan une installation privée dans `.gaston/local/serena-venv`. En cas d’échec, la configuration reste incomplète ; relancez `dev init` pour reprendre. Si Serena devient indisponible plus tard sur un projet déjà configuré, l’incident est diagnostiqué et le travail continue avec les outils natifs, sans bloquer le Builder.
 
 ## Commencer à développer

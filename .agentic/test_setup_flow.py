@@ -12,6 +12,7 @@ from unittest.mock import patch
 import linux_userns
 import model_menu
 import network_isolation
+import project_tools
 import setup_flow
 import setup_wizard
 import terminal_ui
@@ -246,10 +247,35 @@ class FirstRunTests(SetupCase):
         self.assertIn('45 × ', self.output)
         self.assertRegex(self.output, r'site00, site01, site02, \+42 more')
 
-    def test_an_empty_folder_has_no_database_or_test_questions(self):
+    def test_an_empty_folder_says_that_test_tools_follow_with_the_applications(self):
         self.setup('', 'q')
         self.assertNotIn('Database', self.output)
-        self.assertNotIn('Test tools', self.output)
+        self.assertIn('Test tools        added when an application needs them', self.output)
+        self.assertIn('No test tools were needed yet', self.output)
+        self.assertIn('Gaston installs its test tools in the background', ' '.join(self.output.split()))
+        self.assertEqual(self.installs, ['serena'])
+        self.assertIs(self.saved()['preferences'][project_tools.LATER], True)
+        self.assertEqual(project_tools.read(self.root), {})  # Nothing is settled for later applications.
+
+    def test_later_test_tools_can_be_switched_off(self):
+        line = self.line_of_test_tools()
+        self.setup(line, '1', '', '', 'q')
+        self.assertIn('dev names the test tools it needs', self.output)
+        self.assertIs(self.saved()['preferences'][project_tools.LATER], False)
+        self.assertEqual(self.saved()['preferences'].get('setup_skipped_tests'), [])
+
+    def line_of_test_tools(self):
+        self.setup('q')
+        return re.search(r'(\d)  Test tools', self.output)[1]
+
+    def test_the_plan_records_what_it_settled(self):
+        self.add_web()
+        self.broken['browser'] = 'Error: https://cdn.example.com/x.zip 403'
+        self.setup('', 'q')
+        row = project_tools.read(self.root)['browser']
+        self.assertEqual((row['status'], row['told']), ('failed', True))
+        self.assertIn('cdn.example.com refused the download', row['reason'])
+        self.assertNotIn('database', project_tools.read(self.root))
 
     def test_without_a_terminal_it_only_reports(self):
         self.add_java()

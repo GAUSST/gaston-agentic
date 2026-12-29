@@ -1,5 +1,14 @@
 # Publishing and updating Gaston
 
+## Next release
+
+Corrections from the setup of projects that start as an empty folder.
+
+- A project that was empty when you ran `dev init` now gets its browser, database and mobile test tools when the applications appear. Until now they were never installed and nothing said so, and the Lead worked without its browser. They are installed in the background if you accept the setup plan, and the Lead tells you the result.
+- Existing projects need no new `dev init`. After the update, the next `dev` names the test tools a project is missing and offers to install them, once.
+- A failed or interrupted installation is reported with its cause, and the next `dev` offers to finish it. Browser checks do not start while the browser is still being installed.
+- `dev` looks for new applications before it checks what is missing. The question about isolated checks on Ubuntu came one start late.
+
 ## v2.10.0
 
 Work in many more kinds of projects can now be accepted, tests that already failed no longer block new work, and a Builder that stops without changing anything says why. Your commands, saved models and reasoning levels stay the same.
