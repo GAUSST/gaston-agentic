@@ -188,6 +188,16 @@ def _provider_session_files(root: Path, home: Path | None = None) -> tuple[list[
     return sorted(set(found)),notes
 
 
+def choose_mode(input_fn, question: str) -> str:
+    """'keep', 'erase' or anything else to cancel. Deleting still needs typed words afterwards."""
+    import terminal_menu
+    if input_fn is input and terminal_menu.available():
+        return terminal_menu.select([('keep', 'Keep', 'remove Gaston, keep this project\'s history and settings'),
+                                     ('erase', 'Erase', 'also delete them, after you type a confirmation'),
+                                     ('cancel', 'Cancel', 'change nothing')], escape='cancel')
+    return input_fn(question).strip().lower()
+
+
 def uninstall(root: Path, *, input_fn=input, output=print) -> bool:
     """Preview and remove only toolkit-owned files; retain project memory by default."""
     root=Path(root).resolve()
@@ -250,7 +260,7 @@ def uninstall(root: Path, *, input_fn=input, output=print) -> bool:
     output('    task history, sessions, custom rules and configuration for future dev init.')
     output('  Erase: additionally delete Gaston-owned local data and exactly verified')
     output('    provider transcripts; shared application documents remain untouched.')
-    selection=input_fn('Mode [keep/erase] (default: keep; anything else cancels): ').strip().lower()
+    selection=choose_mode(input_fn, 'Mode [keep/erase] (default: keep; anything else cancels): ')
     if selection not in ('', 'keep', 'erase'):
         output('Cancelled. No files changed.')
         return False
@@ -265,7 +275,10 @@ def uninstall(root: Path, *, input_fn=input, output=print) -> bool:
         for item in provider_files: output('  KEEP SESSION: '+str(item))
         for rel in state: output('  KEEP DATA: '+rel)
     remove_modified=False
-    if altered:
+    import terminal_menu
+    if altered and input_fn is input and terminal_menu.available():
+        remove_modified=terminal_menu.confirm('Remove modified toolkit files too?', False, indent=2)
+    elif altered:
         while True:
             answer=input_fn('Remove modified toolkit files too? (yes/no) [default: No]: ').strip().lower()
             if answer in ('', 'no', 'n'):

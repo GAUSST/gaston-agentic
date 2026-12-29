@@ -1484,11 +1484,18 @@ def models_command(operation='show', role=None, name=None):
         if operation=='show':
             print('Change models by running dev models interactively.')
         return
-    while True:
+    import terminal_menu
+    choice=None
+    if terminal_menu.available():
+        print('\nChange a model?')
+        choice=terminal_menu.select([('1','Change the Builder'),('2','Change the Lead'),('','Keep them as they are')],
+                                    default='',letters={'b':'1','l':'2','k':''},escape='')
+    while choice is None:
         choice=input('Choose role (1 = Builder, 2 = Engineering Lead) [default: Keep current]: ').strip()
-        if not choice: return
-        if choice in ('1','2'): break
-        print('Invalid role; please choose again.')
+        if choice not in ('','1','2'):
+            print('Invalid role; please choose again.')
+            choice=None
+    if not choice: return
     assigned_role, provider=assigned[int(choice)-1]
     key=f'{provider}_{assigned_role}'
     print(f'\n{provider.capitalize()} {assigned_role} model:')
@@ -2068,6 +2075,9 @@ def ask(label: str, default: str) -> str:
     default_choice = 'yes' if default in ('yes', 'oui') else 'no'
     french = '(oui/non)' in label
     clean_label = label.replace(' (yes/no)', '').replace(' (oui/non)', '').strip()
+    import terminal_menu
+    if terminal_menu.available():
+        return 'yes' if terminal_menu.confirm(clean_label, default_choice == 'yes', lang='fr' if french else 'en', indent=2) else 'no'
     allowed = ('oui/non', 'Oui' if default_choice=='yes' else 'Non') if french else ('yes/no', 'Yes' if default_choice=='yes' else 'No')
     while True:
         suffix = f'[défaut : {allowed[1]}]' if french else f'[default: {allowed[1]}]'

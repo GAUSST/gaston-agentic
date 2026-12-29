@@ -2,6 +2,7 @@
 
 ## Next release
 
+- Questions in the terminal are now menus: move with the up and down arrow keys, press Enter to choose, Esc to go back. This covers `dev init`, `dev models`, `dev update`, `dev uninstall` and the questions `dev` asks when it starts. Deleting data still needs the typed confirmation. Terminals without cursor control keep typed answers.
 - A project that was empty when you ran `dev init` now gets its browser, database and mobile test tools when the applications appear. Until now they were never installed and nothing said so, and the Lead worked without its browser. They are installed in the background if you accept the setup plan, and the Lead tells you the result.
 - Existing projects need no new `dev init`. After the update, the next `dev` names the test tools a project is missing and offers to install them, once.
 - A failed or interrupted installation is reported with its cause, and the next `dev` offers to finish it. Browser checks do not start while the browser is still being installed.

@@ -132,7 +132,8 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
         output('    ' + line)
     output('  Application files, legacy .agentic, external provider transcripts')
     output('  and the globally installed engine/CLI will NOT be removed.')
-    selection = input_fn('Mode [keep/erase] (default: keep; other answers cancel): ').strip().lower()
+    from uninstall import choose_mode
+    selection = choose_mode(input_fn, 'Mode [keep/erase] (default: keep; other answers cancel): ')
     if selection not in ('', 'keep', 'erase'):
         output('Cancelled. No files changed.')
         return False

@@ -356,6 +356,53 @@ class ChangeTests(SetupCase):
         self.assertFalse(self.saved()['preferences']['models_configured'])
 
 
+class MenuTests(SetupCase):
+    """The same plan in a terminal with arrow keys."""
+
+    def pick(self, *answers, **options):
+        """Answer each menu with the label to choose; a set answers a list of switches."""
+        left, self.menus = list(answers), []
+
+        def select(rows, *, escape=None, **_):
+            rows = list(rows)
+            self.menus.append([row[1] for row in rows])
+            wanted = left.pop(0)
+            return escape if wanted == 'Esc' else next(row[0] for row in rows if row[1] == wanted)
+
+        def toggle(rows, chosen, **_):
+            self.menus.append([row[1] for row in rows])
+            return {row[0] for row in rows if row[1] in left.pop(0)} if left else set(chosen)
+        menu = setup_flow.menu
+        with patch.object(menu, 'available', return_value=True), patch.object(menu, 'select', side_effect=select), \
+                patch.object(menu, 'toggle', side_effect=toggle):
+            result = self.setup(**options)
+        self.assertEqual(left, [])
+        return result
+
+    def test_the_first_choice_accepts_the_plan(self):
+        self.assertEqual(self.pick('Set it up', 'Start Gaston'), setup_flow.START)
+        self.assertEqual(self.menus[0], ['Set it up', 'Change something', 'Cancel'])
+        self.assertEqual(self.prompts, [])
+
+    def test_cancelling_saves_nothing(self):
+        self.pick('Cancel')
+        self.assertFalse(self.config_file.exists())
+
+    def test_a_setting_is_changed_and_the_plan_comes_back(self):
+        self.pick('Change something', 'Language', 'Français', 'Configurer', 'Fermer')
+        self.assertEqual(self.saved()['preferences']['setup_language'], 'fr')
+
+    def test_going_back_changes_nothing(self):
+        self.pick('Change something', 'Esc', 'Cancel')
+        self.assertFalse(self.config_file.exists())
+
+    def test_an_old_line_number_never_accepts_the_plan(self):
+        with patch.object(setup_flow.menu, 'select') as select:
+            setup_flow.Setup.pick({'': 'set it up', 'c': 'change', 'q': 'cancel'})
+        self.assertEqual(select.call_args.kwargs['letters']['4'], 'c')
+        self.assertFalse(select.call_args.kwargs['numbers'])
+
+
 class LaterRunTests(SetupCase):
     def test_an_interrupted_setup_remembers_what_it_was_installing(self):
         self.add_java()
