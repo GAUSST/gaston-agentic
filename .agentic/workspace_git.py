@@ -6,13 +6,15 @@ inside the configured workspace are used for safety checks and review evidence.
 from __future__ import annotations
 
 import difflib
+import contextlib
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
-from stack_inventory import in_dependency_copy, is_dependency_copy, is_dependency_folder
+from stack_inventory import dependency_copy_above, in_dependency_copy, is_dependency_copy, is_dependency_folder
 
 EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh', '.env', '.dart_tool', 'node_modules',
             'build', 'dist', '.gradle', '.idea', 'target', '.venv', 'venv'}
@@ -20,12 +22,18 @@ EXCLUDED = {'.git', '.agentic', '.gaston', '.claude', '.agents', '.codex', '.ssh
 # ignored: the same names stay visible once a project has chosen to commit them.
 UNTRACKED_CACHES = {'__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.hypothesis',
                     '.nyc_output', '.next', '.nuxt', '.svelte-kit', '.angular', '.turbo',
-                    '.parcel-cache', 'playwright-report', 'test-results'}
+                    '.parcel-cache', 'playwright-report', 'test-results',
+                    '.cxx', '.kotlin', '.externalNativeBuild', '.phpunit.cache'}
 # Build output, unless a file inside is of a kind that builds do not emit there:
 # app/build/page.tsx is a route and internal/build/plan.go a package.
 OUTPUT_FOLDERS = {'build', 'dist', 'target'}
 HANDWRITTEN = {'.ts', '.tsx', '.jsx', '.vue', '.svelte', '.dart', '.go', '.rb', '.php', '.swift'}
 INLINE_UNTRACKED_BYTES = 15 * 1024 * 1024
+# Environment settings that make Git work on something other than the given folder.
+GIT_REDIRECTS = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+                 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+                 'GIT_NAMESPACE', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+                 'GIT_TEMPLATE_DIR', 'GIT_QUARANTINE_PATH')
 _LARGE_DIGESTS: dict[tuple, str] = {}
 
 
@@ -107,12 +115,169 @@ def git_exclusion_pathspecs(repo: Path) -> list[str]:
                 ':(exclude,glob,icase)**/.env.example/**']
 
 
-def _run(args, *, cwd: Path, timeout=30):
+def _run(args, *, cwd: Path, timeout=30, **options):
     try:
         return subprocess.run(['git', *args], cwd=cwd, capture_output=True,
-                              check=False, timeout=timeout)
+                              check=False, timeout=timeout, **options)
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+@contextlib.contextmanager
+def _rules_only_git(root: Path):
+    """Let Git interpret .gitignore files in a folder that is not a repository.
+
+    Git insists on some repository, so it gets an empty temporary one outside
+    the project. Nothing is written to the project, and the developer's own
+    global ignore list is left out so that every machine sees the same files.
+    """
+    env = {key: value for key, value in os.environ.items() if key not in GIT_REDIRECTS}
+    with tempfile.TemporaryDirectory(prefix='gaston-rules-') as scratch:
+        made = _run(['init', '-q', '--bare', '--template=', scratch], cwd=root, env=env)
+        if made is None or made.returncode:
+            yield None
+            return
+
+        def run(args, **options):
+            return _run(['--git-dir='+scratch, '--work-tree='+str(root), '-c', 'core.excludesFile='+scratch+'/none',
+                         '-c', 'core.quotePath=false', *args], cwd=root, env=env, **options)
+        yield run
+
+
+def ignored_entries(root: Path, unborn=()) -> set[Path]:
+    """Files and folders that a project outside Git ignores through its .gitignore files.
+
+    An ignored folder is returned as one entry. A failure returns fewer entries:
+    the review then sees more files than needed, never fewer.
+    """
+    root = Path(root).resolve()
+    if shutil.which('git') is None:
+        return set()
+    # These are never evidence, so Git does not need to look inside them.
+    skipped = [f'--exclude={name}/' for name in sorted((EXCLUDED | UNTRACKED_CACHES) - OUTPUT_FOLDERS)]
+    listing = ['ls-files', '--others', '--ignored', '--exclude-per-directory=.gitignore', '--directory', '-z', *skipped]
+    found = set()
+
+    def collect(base, result):
+        if result is not None and not result.returncode:
+            found.update(base/os.fsdecode(name).rstrip('/') for name in result.stdout.split(b'\0') if name)
+    with _rules_only_git(root) as run:
+        if run:
+            collect(root, run(listing))
+    for repo in unborn:
+        collect(repo, _run(listing, cwd=repo))
+    # The rules of an outer folder never decide about a repository below it.
+    return {path for path in found if not any(repo.is_relative_to(path) for repo in unborn)}
+
+
+def ignored_names(root: Path, names) -> set[str]:
+    """Which of these workspace-relative paths the project's ignore rules cover.
+
+    Files that are committed, or were in the first snapshot of a project
+    without Git, count as chosen by the project even if a rule covers them.
+    """
+    root = Path(root).resolve()
+    groups: dict[Path | None, list[str]] = {}
+    for name in names:
+        path = root/name
+        if path == root or path.parent.resolve() != path.parent:
+            continue  # Git does not look through links either.
+        folder = path.parent
+        while folder != root and not folder.is_dir():
+            folder = folder.parent
+        groups.setdefault(_nearest_git_folder(folder, root), []).append(name)
+    if not groups or shutil.which('git') is None:
+        return set()
+    ignored = set()
+
+    def ask(base, members, run):
+        by_path = {(root/name).relative_to(base).as_posix(): name for name in members if root/name != base}
+        if not by_path:
+            return
+        result = run(['check-ignore', '--stdin', '-z'], input=b'\0'.join(map(os.fsencode, by_path)))
+        if result is not None and result.returncode == 0:
+            ignored.update(by_path[item] for raw in result.stdout.split(b'\0') if raw
+                           and (item := os.fsdecode(raw)) in by_path)
+    for repo, members in groups.items():
+        if repo is not None:
+            ask(repo, members, lambda args, repo=repo, **options: _run(args, cwd=repo, **options))
+            continue
+        with _rules_only_git(root) as run:
+            if run:
+                ask(root, members, run)
+        import workspace_snapshot as snapshot
+        try:
+            ignored -= set(snapshot.load(root)) if snapshot.enrolled(root) else set()
+        except ValueError:
+            pass
+    return ignored
+
+
+def _holds_committed_files(folder: Path, root: Path) -> bool:
+    repo = _nearest_git_folder(folder, root)
+    if repo is None or folder == repo:
+        return False
+    result = _run(['ls-files', '-z', '--', ':(literal)'+folder.relative_to(repo).as_posix()], cwd=repo)
+    return bool(result is not None and not result.returncode and result.stdout)
+
+
+def installed_packages(root: Path, names) -> set[str]:
+    """Which of these paths belong to downloaded packages that the project does not commit."""
+    root = Path(root).resolve()
+    seen: dict[Path, bool] = {}
+    committed: dict[Path, bool] = {}
+    found = set()
+    for name in names:
+        copy = dependency_copy_above(root, Path(name).parent, seen)
+        if copy is None:
+            continue
+        if copy not in committed:
+            committed[copy] = _holds_committed_files(copy, root)
+        if not committed[copy]:
+            found.add(name)
+    return found
+
+
+def not_project_work(root: Path, names) -> set[str]:
+    """Paths that nobody writes or reviews: installed packages and what the project ignores."""
+    names = {name for name in names if isinstance(name, str) and name and not Path(name).is_absolute()
+             and '..' not in Path(name).parts}
+    return installed_packages(root, names) | ignored_names(root, names)
+
+
+def written_in_output_folder(root: Path, names, *, need_rules=False) -> set[str]:
+    """Source that a project keeps in a folder with a name usually used for build output.
+
+    A name cannot settle this for .js or .mjs files, which builds also emit.
+    It counts when somebody states that they wrote the file and the project
+    does not ignore it. need_rules also asks for a .gitignore to rely on.
+    """
+    from code_quality import is_source
+    root = Path(root).resolve()
+    names = {name for name in names if isinstance(name, str) and is_excluded_path(name) and is_source(name)
+             and not name.endswith('.d.ts') and not private_environment_path(name)
+             and not EXCLUDED.intersection(name.split('/')) - OUTPUT_FOLDERS
+             and not Path(name).is_absolute() and '..' not in name.split('/')
+             and not (root/name).is_symlink()
+             and (not need_rules or any((parent/'.gitignore').is_file() for parent in (root/name).parents
+                                        if parent.is_relative_to(root)))}
+    return names - not_project_work(root, names) if names else set()
+
+
+def same_content_as_before(root: Path, before: dict[str, str], after: dict[str, str]) -> dict[str, str]:
+    """Forget earlier entries that are only out of view now, for example newly ignored.
+
+    Without this, adding a .gitignore would look like a change to every file it covers.
+    """
+    root = Path(root).resolve()
+
+    def unchanged(name, value):
+        path = root/name
+        try:
+            return (entry_digest(path, root) if os.path.lexists(path) else 'deleted') == value
+        except OSError:
+            return False
+    return {name: value for name, value in before.items() if name in after or not unchanged(name, value)}
 
 
 def _nearest_git_folder(folder: Path, root: Path) -> Path | None:
@@ -222,11 +387,7 @@ def _check_git_write_scope(root: Path, directory: Path) -> Path:
     directory=Path(directory).resolve()
     if not directory.is_relative_to(root) or not directory.is_dir():
         raise ValueError('Git setup directory is outside the workspace')
-    overrides=('GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE',
-               'GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES',
-               'GIT_NAMESPACE','GIT_CONFIG_PARAMETERS','GIT_CONFIG_COUNT',
-               'GIT_TEMPLATE_DIR','GIT_QUARANTINE_PATH')
-    if any(os.environ.get(key) for key in overrides):
+    if any(os.environ.get(key) for key in GIT_REDIRECTS):
         raise ValueError('Git environment redirects repository setup; use a normal project terminal')
     if (directory/'.git').is_symlink():
         raise ValueError('Refusing linked Git metadata')
@@ -327,7 +488,12 @@ def prepare_tracking(root,project=None):
     return 'git'
 
 
-def _tracking(root,project=None):
+def _tracking(root,project=None,*,ignored_too=False):
+    """Usable repositories, and the state of whatever they do not cover.
+
+    ignored_too also reads what the project ignores, for proving that nothing
+    at all changed instead of listing what to review.
+    """
     import workspace_snapshot as snapshot
     root=Path(root).resolve()
     repos,unborn,missing=_coverage(root,project)
@@ -338,7 +504,7 @@ def _tracking(root,project=None):
                 if not any(repo.is_relative_to(outer) for outer in repos)}
     if not repos or unborn or missing or snapshot.enrolled(root):
         before=snapshot.load(root)
-        after=snapshot.scan(root,repos,unborn)
+        after=snapshot.scan(root,repos,unborn,known=before,ignored_too=ignored_too)
         return repos,(before,after,{repo.relative_to(root).as_posix():value for repo,value in unborn.items()})
     return repos,None
 
@@ -417,9 +583,10 @@ def _untracked(repo: Path, covered=()) -> list[tuple[bytes, Path]] | None:
     if result is None or result.returncode:
         return None
     items = []
-    for name in sorted(x for x in result.stdout.split(b'\0') if x):
-        if is_untracked_noise(os.fsdecode(name)):
-            continue
+    listed = [os.fsdecode(x) for x in sorted(result.stdout.split(b'\0')) if x]
+    listed = [name for name in listed if not is_untracked_noise(name)]
+    packages = installed_packages(repo, listed)
+    for name in (os.fsencode(name) for name in listed if name not in packages):
         target = repo / os.fsdecode(name)
         # Git lists a nested repository as one directory instead of its files.
         if not target.is_symlink() and target.is_dir():
@@ -512,7 +679,7 @@ def lead_rollback_snapshot(root: Path, scope: list[str]) -> dict:
     """
     root = Path(root).resolve()
     paths = [root / name for name in scope]
-    repos,local=_tracking(root)
+    repos,local=_tracking(root,ignored_too=True)
     if (not paths or any(not path.resolve().is_relative_to(root) for path in paths)
             or (local is None and any(not any(path.is_relative_to(repo) for repo in repos) for path in paths))):
         raise ValueError('Cannot prove rollback without a baseline covering the full Lead scope')
