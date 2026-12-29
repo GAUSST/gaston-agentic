@@ -69,6 +69,9 @@ def _settle_finished_work(root: Path, data: Path) -> None:
 
 def _assert_no_active_workers(root: Path, data: Path) -> None:
     _settle_finished_work(root, data)
+    import project_tools
+    if project_tools.running(root):
+        raise RuntimeError('Gaston is still installing test tools for this project; try again in a few minutes')
     local = data / 'local'
     active = local / 'native-hooks' / 'active'
     locks = local / 'locks'

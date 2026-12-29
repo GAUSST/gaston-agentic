@@ -321,6 +321,15 @@ def refresh_workspace_checks(cfg: dict, *, persist: bool = False) -> dict:
     return updated
 
 
+def refresh_at_start(cfg: dict) -> dict:
+    """Look at the project again, save what changed and mention removed checks."""
+    with slow_step('looking for the applications in this project'):
+        updated = refresh_workspace_checks(cfg, persist=True)
+        removed = workspace_checks.removed_copy_checks(ROOT, cfg, updated)
+    if removed: print(workspace_checks.removal_notice(removed), flush=True)
+    return updated
+
+
 def task_path(task_id: str):
     if not task_id or not all(c.isalnum() or c in '-_' for c in task_id):
         fail('Task IDs may contain only letters, digits, hyphens, and underscores')
@@ -2089,6 +2098,8 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
                  'claude_builder':'','claude_reviewer':''},
       'preferences': {'builder':'codex','reviewer':'claude', 'mobile_e2e':'maestro'},
       'policy_files':DEFAULT_POLICIES.copy(), 'checks':[]}
+    import project_tools
+    project_tools.wait(ROOT, language or current.get('preferences', {}).get('setup_language') or 'en')
     with SESSIONS.lead_gate():
         import project_move
         project_move.reconcile(ROOT, interactive=not non_interactive,
@@ -2630,7 +2641,8 @@ def create_codex_lead_session(model: str) -> bool:
         return bool(created)
 
 
-def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
+def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None, *, refreshed: bool=False):
+    """refreshed: this start already looked for the project's applications."""
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
     if role is None:
@@ -2640,11 +2652,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     if role=='reviewer':
         settle_open_chats()
     try:
-        with slow_step('looking for the applications in this project'):
-            saved=cfg
-            cfg=refresh_workspace_checks(cfg,persist=True)
-            removed=workspace_checks.removed_copy_checks(ROOT,saved,cfg)
-        if removed: print(workspace_checks.removal_notice(removed),flush=True)
+        if not refreshed:cfg=refresh_at_start(cfg)
         with slow_step('checking the Git repositories and changed files'):
             workspace_git.prepare_tracking(ROOT,cfg.get('project'))
     except (OSError,ValueError,RuntimeError) as exc:
@@ -3185,13 +3193,19 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError) as exc:
             print('Gaston UI tooling setup incomplete: '+str(exc))
         from native_hooks import refresh_central_provider_hooks
+        import project_tools
         import readiness
         refresh_central_provider_hooks(ROOT)
-        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=cfg.get('preferences',{}).get('setup_language') or 'en')
+        lang=cfg.get('preferences',{}).get('setup_language') or 'en'
+        project_tools.wait(ROOT, lang)
+        # The steps below depend on the applications the project has now, not at the last start.
+        cfg=refresh_at_start(cfg)
+        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=lang)
+        project_tools.report_finished(ROOT, lang)
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
         fail('Engineering Lead is not configured. Run dev init.')
-    chat_command(lead,role='reviewer')
+    chat_command(lead,role='reviewer',**({'refreshed':True} if central_mode() else {}))
 
 if __name__ == '__main__':
     try:

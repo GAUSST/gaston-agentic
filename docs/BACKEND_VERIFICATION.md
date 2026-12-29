@@ -8,7 +8,7 @@ For a technology-independent overview and framework-specific managed/native boun
 
 `./dev init` detects a Java backend by Maven/Gradle files, then configures `backend_verify` for a Maven `verify` or Gradle `test` run. These commands execute in the project, when its build tools are installed. They say nothing about PostgreSQL integration coverage unless the app build itself includes those tests.
 
-`dev init` can, once you accept its plan, register Playwright MCP for the Engineering Lead and prepare an isolated Playwright Test harness. The test harness is created under `.gaston/local/playwright-tests/` (local/ignored). **No fabricated tests** are created. Once real `.spec.js/.spec.ts` tests exist, `web_e2e` is automatically included in the verification steps. The Builder and Engineering Lead run meaningful tests through the normal development/review workflow; no developer test command is needed. Set `PLAYWRIGHT_BASE_URL` for a local or sandbox app.
+`dev init`, or a later `dev` when the web app was added after setup, can, once you accept, register Playwright MCP for the Engineering Lead and prepare an isolated Playwright Test harness. The test harness is created under `.gaston/local/playwright-tests/` (local/ignored). **No fabricated tests** are created. Once real `.spec.js/.spec.ts` tests exist, `web_e2e` is automatically included in the verification steps. The Builder and Engineering Lead run meaningful tests through the normal development/review workflow; no developer test command is needed. Set `PLAYWRIGHT_BASE_URL` for a local or sandbox app.
 
 Maestro remains responsible for **native mobile** E2E. Playwright tests may cover browser-based UI or sandbox API flows, not native Flutter screens.
 
