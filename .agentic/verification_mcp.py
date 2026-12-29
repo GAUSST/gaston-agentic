@@ -395,7 +395,8 @@ def status():
                     playwright_workspace=str(folder.relative_to(ROOT)) if folder else None,
                     chromium_installed=bool(folder and playwright_tools.chromium_installed(ROOT)),
                     maestro_binary=maestro_binary(),
-                    configured_avds=avd_names(), connected_emulators=connected_emulators())
+                    configured_avds=avd_names(), connected_emulators=connected_emulators(),
+                    test_tools=__import__('project_tools').status(ROOT))
 
 
 def browser_diagnose():
@@ -3372,6 +3373,8 @@ def handle(request, *, cancel_event=None, progress=None):
                 out=response('blocked',reason='This MCP instance no longer belongs to the active Engineering Lead.')
             elif central_mode() and name in CENTRAL_DISABLED_TOOLS:
                 out=response('blocked',reason=CENTRAL_EVOLUTION_REASON)
+            elif LIVE_SERVER and (refused:=__import__('project_tools').refusal(ROOT,name,args)):
+                out=response('blocked',blocker='test_tools_installing',reason=refused)
             elif name=='wait_for_builder' and cancel_event is not None:
                 out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
             elif name=='run_performance_benchmark' and cancel_event is not None:
@@ -3422,6 +3425,14 @@ def handle(request, *, cancel_event=None, progress=None):
                 pass  # Never conceal the actual operation result.
         out=compact_tool_response(name,out,args)
         if LIVE_SERVER and _authorized_delegate():
+            try:
+                import project_tools
+                # New applications appear with an implementation, whoever wrote it.
+                if name in ('wait_for_builder','complete_lead_implementation') and out.get('status')!='blocked':project_tools.check(ROOT)
+                changed=project_tools.news(ROOT)
+                if changed:out={**out,'test_tools':changed}
+            except (OSError,ValueError,RuntimeError,TypeError,KeyError) as exc:
+                print('Test tools not checked: '+str(exc),file=sys.stderr)  # Never conceal the actual operation result.
             try:
                 import evidence_efficiency
                 evidence_efficiency.record_tool_telemetry(ROOT,name,args.get('task_id'),time.monotonic()-tool_started,out)

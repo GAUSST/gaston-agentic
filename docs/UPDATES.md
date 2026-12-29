@@ -2,6 +2,12 @@
 
 ## Next release
 
+- Questions in the terminal are now menus: move with the up and down arrow keys, press Enter to choose, Esc to go back. This covers `dev init`, `dev models`, `dev update`, `dev uninstall` and the questions `dev` asks when it starts. Deleting data still needs the typed confirmation. Terminals without cursor control keep typed answers.
+- On Ubuntu, `dev uninstall` now removes Gaston's permission for isolated checks itself, after a yes, instead of printing the commands. It does so only when no other project of your account uses Gaston, and otherwise names the project that still does.
+- A project that was empty when you ran `dev init` now gets its browser, database and mobile test tools when the applications appear. Until now they were never installed and nothing said so, and the Lead worked without its browser. They are installed in the background if you accept the setup plan, and the Lead tells you the result.
+- Existing projects need no new `dev init`. After the update, the next `dev` names the test tools a project is missing and offers to install them, once.
+- A failed or interrupted installation is reported with its cause, and the next `dev` offers to finish it. Browser checks do not start while the browser is still being installed.
+- `dev` looks for new applications before it checks what is missing. The question about isolated checks on Ubuntu came one start late.
 - In a project without Git, Gaston now follows your `.gitignore` files. Test reports, build output and other ignored files are no longer listed as changes to review. A file that was there from the start stays visible, even if a rule covers it later. Existing projects follow the new rules the next time you start `dev`.
 - Packages installed by Composer, Bundler, CocoaPods, Go or Elixir are no longer treated as the Builder's own code. Until now, one Laravel project could ask the Lead to review 7,000 files, and the task could never be closed. Such a task can now be finished. Packages that you commit to Git are still shown when they change.
 - Hard-linked files, which a normal Android build, pnpm and uv create, no longer stop the Builder. A socket, a pipe or a file that another program is writing no longer does either.
