@@ -76,7 +76,7 @@ Répéter jusqu’à satisfaction des critères ou décision du développeur. Un
 | `dev sessions` | Consulter les sessions, fournisseurs et activités récentes. |
 | `dev models` | Modifier les modèles et le raisonnement. |
 | `dev init` | Reprendre ou modifier la configuration du projet. |
-| `dev uninstall` | Retirer Gaston du projet après confirmation ; conserver ou effacer son contexte. Le code applicatif est préservé. |
+| `dev uninstall` | Retirer Gaston du projet après confirmation ; conserver ou effacer son contexte. Le code applicatif est préservé. Sous Linux, avec le dernier projet, Gaston propose aussi de retirer son autorisation pour les vérifications isolées. |
 
 ## Mise à jour
 

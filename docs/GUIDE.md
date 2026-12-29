@@ -309,7 +309,8 @@ profile gaston-isolation /usr/local/libexec/gaston-isolation flags=(attach_disco
 and loads it with `sudo apparmor_parser -r /etc/apparmor.d/gaston-isolation`. It is loaded again at
 every start of the machine.
 
-To remove it:
+`dev uninstall` offers to remove it when no other project of your account uses Gaston.
+To remove it by hand:
 
 ```bash
 sudo apparmor_parser -R /etc/apparmor.d/gaston-isolation
@@ -361,6 +362,8 @@ previous version when available. See [release details](UPDATES.md).
 `dev uninstall` previews the operation. Keeping project context is the default;
 explicit erase requires additional confirmation. It does not delete unrelated
 application source, independently installed tools, or persistent database data.
+On Linux, uninstalling the last project also offers to remove Gaston's permission for
+isolated checks. It is shared by every project, so it stays while another one uses Gaston.
 Close managed sessions before uninstalling.
 
 ## Trust and scope

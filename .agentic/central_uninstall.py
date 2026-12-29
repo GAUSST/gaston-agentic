@@ -172,8 +172,11 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
         except OSError:
             pass
         output('Gaston project adapter removed. Project context preserved.')
-    from linux_userns import uninstall_notice
-    notice = uninstall_notice()
-    if notice:
-        output(notice)
+    from linux_userns import clean_up
+    from setup_wizard import yesno
+    try:
+        clean_up(root, interactive=input_fn is input, ask=yesno, output=output)
+    except (EOFError, KeyboardInterrupt):
+        # The project itself is done. What remains is named again at the next uninstall.
+        output('\nWhat Gaston set up on this machine for isolated checks stays.')
     return True
