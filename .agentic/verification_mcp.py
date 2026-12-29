@@ -151,7 +151,7 @@ _ui_review_schema={'type':'object','properties':{
     'required':['surfaces','findings'],'additionalProperties':False}
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
 _code_review_fields={'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str}
-_schema('review_work_slice','After reading every changed file, supply code_review here instead of separate task_code_review and record_code_review calls. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
+_schema('review_work_slice','After reading every changed file, supply code_review, documentation_reviews (one entry for each changed document, plus __integration__ when there are any) and documentation_gaps (open problems, or []) in this one call, instead of separate task_code_review and record_code_review calls. A refusal names everything that is still missing. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. For UI changes supply ui_review with actual observed surface/state/viewport, local evidence or explicit gap, and material findings.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
 _schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
 # Final checkpoint can record the same current-surface visual attestation.
@@ -1786,11 +1786,8 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
             return response('blocked',reason=f'Deleted path still exists: {item}')
     if len(set(deleted_paths)) != len(deleted_paths):
         return response('blocked',reason='Duplicate deleted paths')
-    try:docs= documentation_review.record(folder,documentation_reviews,documentation_gaps)
-    except (ValueError,OSError) as exc:return response('blocked',reason=str(exc))
-    if docs['status']=='incomplete':return response('blocked',reason='Review final documentation and resolve gaps before acceptance',documentation_review=docs)
-    quality=code_quality.report(folder)
-    if quality['status']=='incomplete':return response('blocked',reason='Complete current source code review before acceptance',code_review=quality)
+    problems,detail=_open_review_work(folder,documentation_reviews,documentation_gaps)
+    if problems:return _review_blocked(problems,detail)
     if ui_review is not None:
         try:
             visual=__import__('ui_quality').review_record(ROOT,folder,ui_review,acceptance_audit.revision_fingerprint(folder))
@@ -2670,6 +2667,46 @@ def complete_lead_implementation(args):
     return response('ready',task_id=folder.name,next_step='Review actual changes and documents. For planned slices use review_work_slice; verify the combined implementation when all work is complete. No acceptance inferred from edits.')
 
 
+def _named(paths,limit=20):
+    return ', '.join(paths[:limit])+(f' and {len(paths)-limit} more' if len(paths)>limit else '')
+
+
+def _open_review_work(folder,documents,gaps):
+    """Record the document review, then name everything that is still open at once.
+
+    A refusal that names one requirement at a time costs a round trip for each.
+    """
+    problems,detail=[],{}
+    supplied=set(documents) if isinstance(documents,dict) else set()
+    try:doc=documentation_review.record(folder,documents,gaps)
+    except (ValueError,OSError) as exc:
+        problems.append('documentation: '+str(exc))
+        doc=documentation_review.report(folder)
+        doc['missing_documents']=[name for name in doc['missing_documents'] if name not in supplied]
+        doc['integration_review_required']=doc['integration_review_required'] and documentation_review.INTEGRATION_KEY not in supplied
+    if doc['missing_documents']:
+        problems.append('documentation_reviews needs what you found in each of: '+_named(doc['missing_documents']))
+    if doc['integration_review_required']:
+        problems.append(f"documentation_reviews needs {documentation_review.INTEGRATION_KEY}: whether these documents and the current code agree")
+    if doc['unresolved_gaps']:
+        problems.append('documentation_gaps still lists open problems. Have them corrected, review again, then pass []')
+    if problems and gaps is None and not any('documentation_gaps' in text for text in problems):
+        problems.append('documentation_gaps is missing: pass the open problems, or [] when there are none')
+    if problems:detail['documentation_review']=doc
+    quality=code_quality.report(folder)
+    if quality['status']=='incomplete':
+        missing=quality.get('missing_files') or []
+        if missing:problems.append(f'code_review does not cover {len(missing)} changed source file'+('s: ' if len(missing)>1 else ': ')+_named(missing))
+        if quality.get('open_findings'):problems.append('code_review still has open findings. Have them corrected, then record the review with findings [] and a resolution')
+        detail['code_review']=quality
+    return problems,detail
+
+
+def _review_blocked(problems,detail):
+    return response('blocked',reason='Nothing is accepted yet. Supply everything in still_needed in one call.',
+                    still_needed=problems,**detail)
+
+
 def review_work_slice(args):
     """Implementation review only; no mandatory interim acceptance campaign."""
     import eng,acceptance_audit
@@ -2682,17 +2719,19 @@ def review_work_slice(args):
     if state.get('stage') in ('lead_implementing','lead_takeover_required') or orch.active_builders(ROOT) or build.get('status')!='done' or build.get('questions'):raise ValueError('Finish implementation before review')
     if not args.get('review_notes') or not str(args['review_notes']).strip():raise ValueError('Actual code review findings required')
     if not build.get('changed_files'):raise ValueError('No changed implementation files to review')
+    problems,detail=[],{}
     if args.get('code_review') is not None:
         if not isinstance(args['code_review'],dict):raise ValueError('code_review must contain the source review fields')
         recorded=_code_review('record',{**args['code_review'],'task_id':f.name})
-        if recorded.get('status')=='blocked':return recorded
-    doc= documentation_review.record(f,args.get('documentation_reviews'),args.get('documentation_gaps'))
-    if doc['status']=='incomplete':return response('blocked',reason='Resolve documentation or material findings',documentation_review=doc)
-    quality=code_quality.report(f)
-    if quality['status']=='incomplete':return response('blocked',reason='Review current source clarity, difficult logic, maintainability and correctness; resolve findings',code_review=quality)
+        if recorded.get('status')=='blocked':problems.append('code_review: '+recorded['reason'])
+    more,found=_open_review_work(f,args.get('documentation_reviews'),args.get('documentation_gaps'))
+    problems+=more;detail.update(found)
     evidence=acceptance_audit.current(f)
     failures=acceptance_audit.unresolved_failures(evidence)
-    if failures:return response('blocked',reason='Resolve known current test failures; do not start another full suite',failed_checks=failures)
+    if failures:
+        problems.append('Current test failures must be resolved first; do not start another full suite.')
+        detail['failed_checks']=failures
+    if problems:return _review_blocked(problems,detail)
     revision=acceptance_audit.revision_fingerprint(f)
     if not revision:return response('blocked',reason='Cannot bind implementation review to current changed inputs')
     import ui_quality
@@ -2739,7 +2778,7 @@ def checkpoint_requirements(plan, items):
 
 
 def prepare_checkpoint_acceptance(args):
-    import eng
+    import eng,workspace_git
     pid=args.get('plan_id');plan=orch.get_plan(ROOT,pid);report=orch.plan_status(ROOT,pid)
     if not report.get('all_items_resolved',report['all_items_done']):return response('blocked',reason='Complete every replacement Lead investigation and implementation slice first',work_plan=report)
     if orch.active_builders(ROOT):raise ValueError('No integrated acceptance while a Builder is active')
@@ -2755,6 +2794,8 @@ def prepare_checkpoint_acceptance(args):
     paths=set()
     for tid in ids:paths.update(orch.read_record(project_state(ROOT)/'runs'/tid/'build.json').get('changed_files',[]))
     for item in report['items']:paths.update(item.get('retired_changed_paths',[]))
+    # Slices reviewed under an earlier release can still list packages and test reports.
+    paths-=workspace_git.not_project_work(ROOT,paths)
     if not paths:raise ValueError('No recorded changed files for integrated verification')
     reviewed_docs=set();required_checks=set();verification_areas=set();risk='normal'
     for source_id in ids:
@@ -3233,7 +3274,7 @@ def compact_tool_response(name,out,args):
         goal=plan.get('goal') if isinstance(plan,dict) else None
         if not isinstance(goal,str) or len(goal)<=GOAL_ECHO_CHARS or name=='prepare_checkpoint_acceptance':return plan
         return {**plan,'goal':f'{goal[:GOAL_ECHO_CHARS]}... [shortened from {len(goal)} characters; work_plan_status(detailed=true) returns the full request]'}
-    result=dict(out)
+    result=_short_lists(dict(out))
     if name=='wait_for_builder':
         for key in ('metrics','implementation_outcome'):
             if isinstance(result.get(key),dict):result[key]=_without_empty(result[key])
@@ -3253,6 +3294,29 @@ def compact_tool_response(name,out,args):
             review.pop('missing_files',None);review['all_required_files_missing_review']=True
         result['review']=review
     return result
+
+LISTED_NAMES=300
+
+
+def _short_lists(value):
+    """Cap long lists of names, and say how many are left out.
+
+    A provider refuses an oversized result as a whole. Review lists shrink as
+    files are recorded, so the next call shows the following names.
+    """
+    if isinstance(value,list):return [_short_lists(item) for item in value]
+    if not isinstance(value,dict):return value
+    result={}
+    for key,item in value.items():
+        if isinstance(item,list) and len(item)>LISTED_NAMES and all(isinstance(name,str) for name in item):
+            result[key]=item[:LISTED_NAMES];result[key+'_not_shown']=len(item)-LISTED_NAMES
+        elif key=='reused_source_reviews' and isinstance(item,dict) and len(item)>20:
+            # One entry per file repeats the same few tasks; the record keeps them all.
+            tasks=[row.get('task_id') for row in item.values() if isinstance(row,dict)]
+            result[key]={'files':len(item),'by_task':{task:tasks.count(task) for task in dict.fromkeys(tasks)}}
+        else:result[key]=_short_lists(item)
+    return result
+
 
 def handle(request, *, cancel_event=None, progress=None):
     method=request.get('method')

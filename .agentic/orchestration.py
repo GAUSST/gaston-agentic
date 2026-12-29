@@ -195,8 +195,8 @@ def relative_path(root, name):
 
 def _source_in_output_folder(root, relative, scope):
     """Agree with the review evidence: what it can show may be edited."""
-    from workspace_git import is_excluded_path, tree_entries
-    if not is_excluded_path(relative):return True
+    from workspace_git import is_excluded_path, tree_entries, written_in_output_folder
+    if not is_excluded_path(relative) or written_in_output_folder(root,[relative],need_rules=True):return True
     folder=root/relative
     return scope and folder.is_dir() and not folder.is_symlink() and any(True for _ in tree_entries(folder,root))
 
@@ -347,7 +347,13 @@ def plan_status(root,key):
         result.append({**v,'status':statuses[k],'ready':ready,'dependency_ready':ready,
                        'executable':ready and not blockers,'execution_blockers':blockers})
     resolved=all(x in ('done','superseded') for x in statuses.values())
-    return {'status':'ready','plan_id':key,'goal':plan['goal'],'items':result,'all_items_done':all(x=='done' for x in statuses.values()),'all_items_resolved':resolved,'checkpoint_task_id':plan.get('checkpoint_task_id'),'checkpoint_stage':read_record(project_state(root)/'runs'/plan.get('checkpoint_task_id','_')/'state.json').get('stage') if plan.get('checkpoint_task_id') else None,'active_builder_tasks':running,'active_verification':verification,'note':'Superseded items are auditable retirements, not completed work. Every replacement item must still be completed before integrated checkpoint acceptance. Run executable independent Lead items while Builder works; dependency-ready items may be blocked. Use wait_for_builder once no independent work is executable. Done slices do not certify the combined result.'}
+    checkpoint=read_record(project_state(root)/'runs'/plan['checkpoint_task_id']/'state.json') if plan.get('checkpoint_task_id') else {}
+    certified=resolved and bool(checkpoint.get('lead_verified') and checkpoint.get('stage')=='ready_for_human_release_review')
+    if certified or not any(v.get('task_id') for v in items.values()):final=None
+    elif not resolved:final='Not certified. Unfinished items: '+', '.join(k for k,x in statuses.items() if x not in ('done','superseded'))
+    elif checkpoint:final='Not certified. Finish the final acceptance: task_acceptance_report, then finalize_delegated_task for '+plan['checkpoint_task_id']
+    else:final='Not certified. Every item is done; call prepare_checkpoint_acceptance to verify the combined result before reporting the work as finished.'
+    return {'status':'ready','plan_id':key,'goal':plan['goal'],'items':result,'all_items_done':all(x=='done' for x in statuses.values()),'all_items_resolved':resolved,'combined_result_certified':certified,**({'final_acceptance':final} if final else {}),'checkpoint_task_id':plan.get('checkpoint_task_id'),'checkpoint_stage':read_record(project_state(root)/'runs'/plan.get('checkpoint_task_id','_')/'state.json').get('stage') if plan.get('checkpoint_task_id') else None,'active_builder_tasks':running,'active_verification':verification,'note':'Superseded items are auditable retirements, not completed work. Every replacement item must still be completed before integrated checkpoint acceptance. Run executable independent Lead items while Builder works; dependency-ready items may be blocked. Use wait_for_builder once no independent work is executable. Done slices do not certify the combined result.'}
 
 
 def select_item(root, key, name, owner, kind):
@@ -479,6 +485,38 @@ def lead_paths(folder):
     return set(value.get('files',{}))
 
 
+# Written while programs run. No review can learn anything from their origin.
+RUNTIME_OUTPUT=re.compile(r'(?i)\.(?:log|pid)(?:[.-](?:\d[\d-]*|gz|zip|old|bak))*$')
+# Notes, pictures and data. A decision about one of these lasts: what wrote it
+# once writes it again. Source and configuration are judged after every run.
+NOTES={'.md','.rst','.adoc','.txt','.pdf','.png','.jpg','.jpeg','.gif','.webp','.csv','.tsv','.log'}
+
+
+def _origins_file(root):return project_state(root)/'local/outside-origins.json'
+
+
+def remember_origin(root,names,origin):
+    """Note who works on files outside a Builder's scope: the Lead, or another program."""
+    path=_origins_file(root)
+    if path.is_symlink():return
+    record=read_record(path);files=record.get('files')
+    if not isinstance(files,dict):files={}
+    now=time.time()
+    files.update({name:{'origin':origin,'recorded_at':now} for name in names})
+    newest=sorted(files,key=lambda name:files[name].get('recorded_at',0),reverse=True)[:2000]
+    put(path,{'files':{name:files[name] for name in sorted(newest)}})
+
+
+def known_origin(name,origins,begun):
+    """Who made a change that the Builder did not report, if that is already settled."""
+    if RUNTIME_OUTPUT.search(PurePosixPath(name).name):return 'runtime_output'
+    entry=origins.get(name)
+    if not isinstance(entry,dict) or entry.get('origin') not in ('lead','external'):return None
+    if PurePosixPath(name).suffix.lower() in NOTES:return entry['origin']
+    stamp=entry.get('recorded_at')
+    return 'lead' if entry['origin']=='lead' and isinstance(stamp,(int,float)) and stamp>=begun else None
+
+
 def guard_native_lead_edits(root,names):
     """Check actual resource conflicts and remember pre-edit hashes, not edits.
 
@@ -491,6 +529,7 @@ def guard_native_lead_edits(root,names):
     for worker in active_builders(root):
         if not worker.get('scope') or overlaps(names,worker['scope']):
             raise ValueError('Native edit overlaps active Builder '+worker['task_id'])
+    remember_origin(root,names,'lead')
     folders=[]
     for folder in (project_state(root)/'runs').glob('*'):
         if not folder.is_dir() or folder.is_symlink():continue
@@ -733,13 +772,17 @@ def extend_item_scope(root,plan,item,paths,*,reason):
     return item['paths']
 
 
+# Raised when the rules for which changed files count as the project's own change.
+PATHS_POLICY=2
+
+
 def normalize_private_scope_state(root,folder):
     """Remove false scope blockers from reserved Gaston paths in older task records.
 
     This is a narrow compatibility repair, not task acceptance: it never removes
     application paths, runs tests, sets lead_verified, or closes a task.
     """
-    from workspace_git import is_excluded_path
+    from workspace_git import is_excluded_path, not_project_work, written_in_output_folder
     folder=Path(folder)
     state=read_record(folder/'state.json')
     if state.get('stage') in RUNNING:
@@ -755,13 +798,21 @@ def normalize_private_scope_state(root,folder):
     if not build:
         return False
 
+    # Source that the Builder or Lead wrote in build/ was checked when recorded.
+    written=set(build.get('output_folder_sources') or [])|written_in_output_folder(root,lead_paths(folder))
+    foreign=set()
+    if build.get('paths_policy')!=PATHS_POLICY and state.get('stage') not in ('slice_reviewed','ready_for_human_release_review','superseded','abandoned'):
+        # Recorded by a release that listed installed packages and ignored files.
+        foreign=not_project_work(root,[name for key in ('changed_files','revision_changed_files') for name in build.get(key) or []])
+        if foreign:build['paths_policy']=PATHS_POLICY
+
     removed=set()
     def filter_paths(value):
         if not isinstance(value,list):
             return value
         kept=[]
         for name in value:
-            if isinstance(name,str) and is_excluded_path(name):
+            if isinstance(name,str) and (name in foreign or name not in written and is_excluded_path(name)):
                 removed.add(name)
             else:
                 kept.append(name)
@@ -829,7 +880,7 @@ def normalize_private_scope_state(root,folder):
     audit=read_record(audit_path)
     events=audit.get('events',[]) if isinstance(audit.get('events'),list) else []
     events.append({'policy':'reserved-private-paths-v1','removed_paths':sorted(removed),
-                   'reason':'Reserved Gaston/runtime state is not application scope or Builder output.',
+                   'reason':'Private or generated files, installed packages and files the project ignores are not reviewed as Builder work.',
                    'recorded_at':time.time(),'restored_prior_stage':restored})
     put(audit_path,{'events':events})
     return True
@@ -1019,18 +1070,18 @@ def validate_task_scope(root,folder):
     if scope:_scope_conflicts(root,scope,folder.name)
 
 
-def scope_observation(root,folder,before,after,scope,reported):
+def scope_observation(root,folder,before,after,scope,reported,*,written=()):
     """Compare application paths only; Gaston's own state is never app-scope work."""
     from workspace_git import is_excluded_path
     clean_reported={name for name in (reported or [])
-                    if isinstance(name,str) and not is_excluded_path(name)}
+                    if isinstance(name,str) and (name in written or not is_excluded_path(name))}
     clean_before=({name:value for name,value in before.items()
                    if isinstance(name,str) and not is_excluded_path(name)}
                   if isinstance(before,dict) else before)
     clean_after=({name:value for name,value in after.items()
                   if isinstance(name,str) and not is_excluded_path(name)}
                  if isinstance(after,dict) else after)
-    pending=set(clean_reported);observed=[];known=[]
+    pending=set(clean_reported);observed=[];known=[];settled={}
     if isinstance(clean_before,dict) and isinstance(clean_after,dict) and scope:
         observed=sorted(name for name in set(clean_before)|set(clean_after)
                         if clean_before.get(name)!=clean_after.get(name) and not within(name,scope))
@@ -1040,10 +1091,15 @@ def scope_observation(root,folder,before,after,scope,reported):
             if run.is_symlink() or not run.is_dir():continue
             for name,entry in read_record(run/'lead-edits.json').get('files',{}).items():
                 if name in observed and isinstance(entry,dict) and isinstance(entry.get('edited_at'),(int,float)) and entry['edited_at']>=begun and entry.get('after_sha256') and entry['after_sha256']==clean_after.get(name):known.append(name)
-        pending.update(set(observed)-set(known))
+        origins=read_record(_origins_file(root)).get('files')
+        for name in set(observed)-set(known)-clean_reported:
+            origin=known_origin(name,origins if isinstance(origins,dict) else {},begun)
+            if origin:settled[name]=origin
+        pending.update(set(observed)-set(known)-set(settled))
     record={'attempt':read_record(folder/'worker.json').get('attempt'),
             'observed_outside_scope':observed,'matching_lead_ledger':sorted(set(known)),
             'reported_outside_scope':sorted(clean_reported),'pending_paths':sorted(pending),
+            'settled_outside_scope':dict(sorted(settled.items())),
             'git_observation_available':isinstance(clean_after,dict),'recorded_at':time.time(),
             'note':'Unattributed application changes alone are not proof of Builder misconduct; private Gaston/runtime state is excluded.'}
     put(folder/'scope-observation.json',record)
@@ -1069,6 +1125,7 @@ def reconcile_scope(root,tid,decisions):
     if extensions:
         extend_task_scope(root,tid,extensions,'Lead independently inspected and attributed the actual task changes')
     prior_status=build.get('scope_prior_status','blocked');questions=build.get('scope_prior_questions') or []
+    remember_origin(root,[name for name,entry in decisions.items() if entry['attribution']=='external'],'external')
     put(folder/'scope-reconciliation.json',{'decisions':decisions,'observation':read_record(folder/'scope-observation.json'),'recorded_at':time.time()})
     built={**build,'status':prior_status,'questions':questions,'changed_files':canonical_change_paths(changed|lead_paths(folder)),'scope_review_required':[],'out_of_scope_reported':[]}
     put(folder/'build.json',built)

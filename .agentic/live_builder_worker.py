@@ -18,6 +18,8 @@ import orchestration as orch
 import task_runtime
 
 
+# More paths than this no longer help the Builder and only fill its context.
+PROMPT_PATHS=200
 # A shell started with an empty command string, as Codex and PowerShell log it.
 EMPTY_COMMAND=re.compile(r"""(?:-l?c|-command)\s+(?:''|"")\s*$""",re.I)
 
@@ -55,7 +57,9 @@ def no_work_message(outcome):
 
 def changed_paths(root, rd, previous, reported=(), *, after=None):
     """Keep whole task scope across revisions; include application Git edits only."""
-    is_private=eng.workspace_git.is_excluded_path
+    # What the Builder or Lead says it wrote in build/ is source, not output.
+    written=written_sources(root,rd,previous,reported)
+    is_private=lambda p:p not in written and eng.workspace_git.is_excluded_path(p)
     paths={p for p in (previous.get('changed_files',[]) or [])
            if isinstance(p,str) and not is_private(p)}
     for value in (reported or []):
@@ -66,6 +70,7 @@ def changed_paths(root, rd, previous, reported=(), *, after=None):
     try:
         before=eng.load_json(rd/'preexisting-changes.json').get('files',{})
         if after is None:after=eng.workspace_git.existing_changes(root,eng.load_config().get('project'))
+        before=eng.workspace_git.same_content_as_before(root,before,after)
         observed={p for p in set(before)|set(after)
                   if not is_private(p) and before.get(p)!=after.get(p)}
         task=orch.read_record(rd/'task.json');scope=task.get('write_scope') or []
@@ -83,7 +88,17 @@ def changed_paths(root, rd, previous, reported=(), *, after=None):
             name=orch.relative_path(root,value)
             if not is_private(name):normalized.add(name)
         except (ValueError,TypeError):continue
-    return sorted(normalized)
+    # Test reports and installed packages change with every run. Listing them
+    # would ask for their review and expire the evidence of the run itself.
+    return sorted(normalized-eng.workspace_git.not_project_work(root,normalized))
+
+
+def written_sources(root, rd, previous, reported=()):
+    """Source in a folder named build, dist or target, known from who wrote it."""
+    stated=set(previous.get('output_folder_sources') or [])|orch.lead_paths(rd)
+    stated.update(p for p in reported or [] if isinstance(p,str))
+    return eng.workspace_git.written_in_output_folder(root,stated)
+
 
 def codex_log_observations(path):
     """Summarize structured native events without copying prompts or tool output."""
@@ -118,7 +133,8 @@ def codex_log_observations(path):
             'note':'Recognized JSON event counts only. Zero observed events do not establish permissions or the absence of native activity.'}
 
 
-def implementation_outcome(rd, built, before, after, scope, *, provider, revision, attempt, elapsed):
+def implementation_outcome(rd, built, before, after, scope, *, provider, revision, attempt, elapsed,
+                           observation_error=None, written=()):
     """Record this attempt's observed delta separately from cumulative task files.
 
     A structured response is not proof of implementation. Scope-less tasks can
@@ -127,7 +143,7 @@ def implementation_outcome(rd, built, before, after, scope, *, provider, revisio
     """
     observable=isinstance(before,dict) and isinstance(after,dict)
     reported=[p for p in (built.get('changed_files') or []) if isinstance(p,str)
-              and not eng.workspace_git.is_excluded_path(p)]
+              and (p in written or not eng.workspace_git.is_excluded_path(p))]
     observed=None
     if observable:
         observed=sorted(p for p in set(before)|set(after)
@@ -165,6 +181,9 @@ def implementation_outcome(rd, built, before, after, scope, *, provider, revisio
             'provider_log':log_name,
             'native_log_observations':codex_log_observations(rd/log_name) if provider=='codex' else None,
             'note':'A no-change response may be a genuine already-satisfied request, a model no-op, or a blocker; inspect the provider evidence and actual requirement before deciding. Native Lead edits are not proof of Builder work.'}
+    if not observable:
+        record['observation_error']=observation_error or 'The changed files could not be listed.'
+        record['note']='Gaston could not compare the files before and after this attempt. Only what the Builder reported is listed: check the actual files. '+record['note']
     if classification in ('no_change','no_reported_implementation_with_observed_delta'):
         record['developer_message']=no_work_message(record)
     orch.put(rd/f'builder-outcome-{revision}-{attempt}.json',record)
@@ -207,7 +226,7 @@ def interrupted(task_id, exc):
     quota=not deadline and not signal_exit and not session_blocked and bool(re.search(r'usage limit|rate.limit|insufficient.quota|usage_limit_reached|quota exceeded|out of credits',log,re.I))
     reason='Provider usage/quota limit reached; partial edits preserved; retry this task after access is restored' if quota else task_runtime.interruption_reason(exc)
     built={**prior,'status':'blocked','changed_files':changed_paths(eng.ROOT,rd,prior),'questions':[],
-           'summary':reason,'interrupted':True}
+           'summary':reason,'interrupted':True,'paths_policy':orch.PATHS_POLICY}
     eng.write_json(rd/'build.json',orch.merge_lead_paths(rd,built))
     revision=eng.load_json(rd/'revision-request.json').get('number',0) if (rd/'revision-request.json').is_file() else 0
     blocker='provider_quota' if quota else 'worker_interrupted'
@@ -282,7 +301,8 @@ def process(task_id):
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
                      + eng.BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' Follow the engineering and interface guidance in your Gaston Builder role instructions. '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
-                     + '\nPreviously changed paths: '+json.dumps(prior_paths,ensure_ascii=False)
+                     + '\nPreviously changed paths: '+json.dumps(prior_paths[:PROMPT_PATHS],ensure_ascii=False)
+                     + (f' and {len(prior_paths)-PROMPT_PATHS} more, listed in the prior structured result' if len(prior_paths)>PROMPT_PATHS else '')
                      + ('\nContinuation: ' if revision.get('continuation')=='clarification' else '\nCurrent correction and observed failure: ')+revision['feedback'])
         if (previous.get('builder_outcome') or {}).get('classification') in ('no_change','no_reported_implementation_with_observed_delta'):
             task_prompt+='\nThe previous attempt ended without reporting implementation. Read the complete original task and specification snapshots now. Make the authorized edits and focused self-tests, rather than repeating discovery alone. If genuinely blocked, identify the exact attempted operation, concrete error or missing prerequisite and why it prevents progress. If already satisfied, cite specific source and test evidence. Do not run empty shell commands.'
@@ -316,12 +336,17 @@ def process(task_id):
             if value is None:os.environ.pop(key,None)
             else:os.environ[key]=value
     reported=built.get('changed_files',[]) or [];scope=task.get('write_scope') or []
-    outside=sorted(p for p in reported if isinstance(p,str) and not eng.workspace_git.is_excluded_path(p) and scope and not orch.within(p,scope) and p not in orch.lead_paths(rd))
+    written=written_sources(eng.ROOT,rd,previous,reported)
+    outside={p for p in reported if isinstance(p,str) and (p in written or not eng.workspace_git.is_excluded_path(p)) and scope and not orch.within(p,scope) and p not in orch.lead_paths(rd)}
+    outside=sorted(outside-eng.workspace_git.not_project_work(eng.ROOT,outside))
+    observation_error=None
     try:after=eng.workspace_git.existing_changes(eng.ROOT,cfg.get('project'))
-    except (OSError,ValueError):after=None
+    except (OSError,ValueError) as exc:after=None;observation_error=str(exc)
+    else:prior_files=eng.workspace_git.same_content_as_before(eng.ROOT,prior_files,after)
     outcome=implementation_outcome(rd,built,prior_files,after,scope,
                     provider=builder,revision=revision.get('number',0) if revision else 0,
-                    attempt=attempt,elapsed=time.monotonic()-invoked)
+                    attempt=attempt,elapsed=time.monotonic()-invoked,
+                    observation_error=observation_error,written=written)
     # A blocked response with no claimed files cannot attribute concurrent
     # in-scope edits to the Builder. Preserve the paths as observation, not
     # implementation credit, across subsequent cumulative reports.
@@ -333,7 +358,7 @@ def process(task_id):
     if unclaimed or (rd/'unattributed-scope-paths.json').exists():
         orch.put(rd/'unattributed-scope-paths.json',{'paths':sorted(unclaimed)})
     built={**built,'revision_changed_files':reported,'changed_files':changed_paths(eng.ROOT,rd,previous,reported,after=after),
-           'builder_outcome':outcome}
+           'builder_outcome':outcome,'paths_policy':orch.PATHS_POLICY,'output_folder_sources':sorted(written)}
     # No reported or observed changes in this specific attempt cannot close a
     # new implementation or correction. Prior task changes do not count twice.
     if outcome['classification'] in ('no_change','no_reported_implementation_with_observed_delta'):
@@ -353,7 +378,9 @@ def process(task_id):
                 # valid proof of compilation. The independent Lead must still
                 # execute real current tests before accepting the implementation.
                 built['compile_preflight_advisory']=blockers
-    observation=orch.scope_observation(eng.ROOT,rd,prior_files,after,scope,outside)
+    observation=orch.scope_observation(eng.ROOT,rd,prior_files,after,scope,outside,written=written)
+    if observation['settled_outside_scope']:built['outside_scope_not_from_builder']=observation['settled_outside_scope']
+    else:built.pop('outside_scope_not_from_builder',None)
     if observation['pending_paths']:
         prior_questions=list(built.get('questions') or [])
         scope_question='Scope reconciliation needed: '+', '.join(observation['pending_paths'])

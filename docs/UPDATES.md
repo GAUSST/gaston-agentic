@@ -1,5 +1,18 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- In a project without Git, Gaston now follows your `.gitignore` files. Test reports, build output and other ignored files are no longer listed as changes to review. A file that was there from the start stays visible, even if a rule covers it later. Existing projects follow the new rules the next time you start `dev`.
+- Packages installed by Composer, Bundler, CocoaPods, Go or Elixir are no longer treated as the Builder's own code. Until now, one Laravel project could ask the Lead to review 7,000 files, and the task could never be closed. Such a task can now be finished. Packages that you commit to Git are still shown when they change.
+- Hard-linked files, which a normal Android build, pnpm and uv create, no longer stop the Builder. A socket, a pipe or a file that another program is writing no longer does either.
+- Logs that other programs write into the project no longer pause a task. The Lead's own report is recognized, and a decision about a note or a picture is asked only once.
+- When a review is refused, the answer names everything that is still missing, instead of one thing at a time.
+- Source files kept in a folder named `build` are now reviewed when the Builder says it wrote them, and the editing tools accept them unless `.gitignore` covers them. `.mjs`, `.cjs` and similar files are reviewed like other source.
+- When Gaston cannot compare the files before and after a run, it now says why.
+- The work plan says whether the combined result is certified, and what is left to do if it is not.
+- Very long lists of files are shortened, so that a result stays readable, and a correction no longer sends thousands of file names to the Builder.
+- `public/index.php` is no longer counted as a second PHP project beside the application it belongs to.
+
 ## v2.10.0
 
 Work in many more kinds of projects can now be accepted, tests that already failed no longer block new work, and a Builder that stops without changing anything says why. Your commands, saved models and reasoning levels stay the same.
