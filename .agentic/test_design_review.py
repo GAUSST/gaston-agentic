@@ -97,6 +97,18 @@ class DesignReviewTests(unittest.TestCase):
         self.write('shot.png', 'other pixels')
         self.assertTrue(design_review.open_work(self.root, folder, None, 'r1'))
 
+    def test_a_judgement_expires_when_the_direction_changes(self):
+        ui_quality.design_context(self.root, 'web', DIRECTION)
+        folder = self.task('new-screen', [self.write('web/App.tsx', JSX)])
+        design_review.record(self.root, folder, self.review(), 'r1')
+        ui_quality.design_context(self.root, 'web', DIRECTION)
+        ui_quality.design_context(self.root, 'other', DIRECTION)
+        self.assertEqual(design_review.open_work(self.root, folder, None, 'r1'), [])
+        ui_quality.design_context(self.root, 'web', {'colour': {'rule': 'Warm sand', 'source': 'Developer request'}})
+        self.assertTrue(design_review.open_work(self.root, folder, None, 'r1'))
+        design_review.record(self.root, folder, self.review(), 'r1')
+        self.assertEqual(design_review.open_work(self.root, folder, None, 'r1'), [])
+
     def test_a_refused_review_keeps_the_good_one(self):
         folder = self.task('new-screen', [self.write('web/App.tsx', JSX)])
         design_review.record(self.root, folder, self.review(), 'r1')

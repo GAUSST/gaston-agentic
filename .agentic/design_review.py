@@ -7,6 +7,7 @@ report that judgement separately from test results.
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import json
 import re
 import time
@@ -103,6 +104,13 @@ def _directions(root, names) -> dict[str, str | None]:
     return result
 
 
+def _judged_against(root, names) -> dict[str, str]:
+    """Identify the exact decisions behind a judgement, so that a later change is noticed."""
+    data = _designs(root)
+    return {name: hashlib.sha256(json.dumps([key, data[key]], sort_keys=True).encode()).hexdigest() if key is not None else ''
+            for name, key in _directions(root, names).items()}
+
+
 def _named(names, limit=6):
     return ', '.join(names[:limit])+(f' and {len(names)-limit} more' if len(names) > limit else '')
 
@@ -113,6 +121,10 @@ def is_current(root, prior, revision):
     if prior.get('status') == 'no_visual_change':
         return True
     if prior.get('status') not in ('reviewed', 'evidence_gaps'):
+        return False
+    # Good enough for the old direction says nothing about a new one.
+    judged = prior.get('judged_against', {})
+    if judged != _judged_against(root, judged):
         return False
     return all(ui_quality.review_is_current(root, {**prior, 'status': 'reviewed', 'surfaces': [surface]}, revision)
                for surface in prior.get('surfaces', []) if surface.get('evidence_hashes'))
@@ -193,6 +205,7 @@ def record(root, folder, review, revision):
         result['change'] = review.get('change')
         if judged:
             result['quality'] = judged
+            result['judged_against'] = _judged_against(root, screens(root, folder))
             if any(item['decision'] == 'send_back' for item in judged['weakest']):
                 result['status'] = 'changes_required'
     ui_quality._write(Path(folder)/'ui-review.json', (json.dumps(result, indent=2)+'\n').encode())
