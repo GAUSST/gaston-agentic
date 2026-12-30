@@ -36,7 +36,7 @@ def valid_focused_checks(value):
     return True
 
 
-def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=(), unaffected_clients=None, focused_checks=None) -> dict:
+def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_documents=(), unaffected_clients=None, focused_checks=None, local_checks=False) -> dict:
     root=Path(root).resolve()
     refreshed,_=workspace_checks.refresh(root,cfg)
     changes=build.get('changed_files',[])
@@ -162,6 +162,7 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
                 import managed_backend
                 managed_backend.descriptor(root/rel)
             except (OSError,ValueError,AttributeError,TypeError):missing.add(gate)
+    from web_acceptance import local_scripts
     slice_only=bool(task.get('work_plan_id') and not task.get('checkpoint_acceptance'))
     web_roots=projects.get('web',[])
     all_roots=all_component_roots
@@ -214,8 +215,17 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         if rel not in direct_web:continue
         if slice_only:
             add('web_verify'+('' if i==0 else f'__{i}'),rel,['npm','run','project-local-checks'])
-        elif not any(c['name'].startswith('web_e2e') and (c['cwd']==rel or suites.get(c['cwd'])==rel) for c in checks):
+            continue
+        if local_checks and local_scripts(root/rel):add('web_verify'+('' if i==0 else f'__{i}'),rel,local_scripts(root/rel))
+        if not any(c['name'].startswith('web_e2e') and (c['cwd']==rel or suites.get(c['cwd'])==rel) for c in checks):
             missing.add('web_e2e:'+rel)
+    if local_checks and not slice_only:
+        # Linting and types see every occurrence of a mistake. Other stacks run
+        # their tests on their own; these checks have no gate anywhere else.
+        import project_checks
+        others=[r['path'] for r in native_affected]+[r for r in java if any(owns(p,r) for p in material_paths)]
+        for i,rel in enumerate(dict.fromkeys(others)):
+            if rel not in web_roots and project_checks.applies(root,rel):add(f'web_verify__own{i}',rel,list(project_checks.commands(root,rel)))
     # Require real client gates even if the project has not authored tests yet.
     for kind,gate in (('flutter','flutter_tests'),):
         for i,rel in enumerate(projects.get(kind,[])):
@@ -256,10 +266,9 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         if not scope or scope['project']!=check['cwd'] or name in explicit_checks:continue
         gate=next((s for s in refreshed.get('checks',[]) if s.get('name')==name and s.get('cwd','.')==check['cwd']),{})
         if name.split('__',1)[0]=='web_verify':
-            if not slice_only or check['cwd'] not in direct_web:continue
+            if not slice_only and not local_checks or check['cwd'] not in direct_web:continue
             if gate and (gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always')):continue
             try:
-                from web_acceptance import local_scripts
                 available=local_scripts(root/check['cwd'])
             except (OSError,ValueError,TypeError,AttributeError):continue
             if any(item.get('local_check') not in available for item in scope['selections']):continue

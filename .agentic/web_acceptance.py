@@ -43,50 +43,70 @@ def _project(root, project):
     return folder
 
 
+def _unit_script(folder):
+    """The script with the unit tests; never a substitute for browser tests."""
+    scripts=json.loads((folder/'package.json').read_text(encoding='utf-8')).get('scripts') or {}
+    if not isinstance(scripts,dict):return None,''
+    name=next((n for n in ('test:unit','test:ci','test') if isinstance(scripts.get(n),str) and scripts[n].strip()
+               and not re.search(r'\b(?:playwright|cypress|maestro)\b|no test specified',scripts[n])),None)
+    return name,scripts.get(name,'')
+
+
 def local_scripts(folder):
-    data = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
-    scripts = data.get('scripts') or {}
-    if not isinstance(scripts, dict):
-        return []
-    # Explicitly unit-oriented scripts first; never substitute browser E2E.
-    test = next((name for name in ('test:unit','test:ci','test') if isinstance(scripts.get(name),str)
-                 and scripts[name].strip() and not re.search(r'\b(?:playwright|cypress|maestro)\b',scripts[name])), None)
-    checks = [name for name in ('typecheck','lint','format:check','build')
-              if isinstance(scripts.get(name), str) and scripts[name].strip()]
-    if not test or not checks:
-        return []
-    return [*checks[:3], test, *[name for name in checks[3:] if name != test]] if len(checks)>3 else checks+[test]
+    """What a web project checks by itself, in the order it runs."""
+    import project_checks
+    checks=list(project_checks.commands(folder.parent,folder.name)) if (folder/'package.json').is_file() else []
+    test=_unit_script(folder)[0] if (folder/'package.json').is_file() else None
+    return [n for n in checks if n!='build']+([test] if test else [])+[n for n in checks if n=='build']
 
 
-def run_local(root, project, *, execute, local_check=None):
+def run_local(root, project, *, execute, local_check=None, timeout=600):
+    """Lint, types, unit tests and build of one project.
+
+    All of them run also after one failed, so that one round shows all that is wrong.
+    """
+    import project_checks
+    root=Path(root).resolve();unit,script=None,''
     try:
-        folder = _project(root, project)
-        names = local_scripts(folder)
-        npm = shutil.which('npm')
-        if not npm or not names:
-            raise ValueError('Require installed npm and project unit test plus typecheck/lint/build scripts')
-        if workspace_checks.installed_package(root, folder, '') is None:
-            raise ValueError('Project dependencies are missing; prepare them explicitly')
+        if not isinstance(project,str) or Path(project).is_absolute() or '..' in Path(project).parts:raise ValueError('Select an existing project')
+        web=project in workspace_checks.browser_test_folders(root)
+        folder=(root/project).resolve()
+        if not web and not project_checks.applies(root,project):raise ValueError('Select an existing web project, or one with its own lint, type or build check')
+        if not folder.is_relative_to(root):raise ValueError('Project escapes workspace')
+        chosen=project_checks.commands(root,project)
+        if web and (folder/'package.json').is_file():unit,script=_unit_script(folder)
+        npm=shutil.which('npm')
+        if web:names=local_scripts(folder)
+        else:names=list(chosen)
+        if not names:raise ValueError('This project has no unit test, lint, type or build script')
+        if any(chosen.get(n,['npm'])[0]=='npm' for n in names):
+            if not npm:raise ValueError('Require installed npm')
+            if workspace_checks.installed_package(root, folder, '') is None and _needs_packages(folder):
+                raise ValueError('Project dependencies are missing; prepare them explicitly')
         if local_check is not None:
             if not isinstance(local_check,str) or local_check not in names:
                 raise ValueError('Select an exact discovered project-local check: '+', '.join(names))
             names=[local_check]
-        scripts = json.loads((folder/'package.json').read_text(encoding='utf-8'))['scripts']
     except (OSError, ValueError, TypeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
-    results = {}
+    results={};outcomes={};empty=None
     for name in names:
-        args = [npm,'run',name]
-        if name.startswith('test') and re.fullmatch(r'vitest(?:\s+watch)?', scripts[name].strip()):
+        args=[npm,'run',name] if name==unit or chosen[name][0]=='npm' else chosen[name]
+        if name==unit and re.fullmatch(r'vitest(?:\s+watch)?', script.strip()):
             args += ['--','run']
-        result = execute(args, cwd=folder, env=_environment(), timeout=600)
-        results[name] = result
-        if result.get('exit_code') != 0:
-            return {'status':'blocked' if result.get('exit_code') is None else 'fail',
-                    'project':project,'checks':results,'reason':'Project script failed: '+name}
-        if name.startswith('test') and re.search(r'no tests (?:found|to run)|(?<![\d.,])0 tests passed',result.get('stdout','')+'\n'+result.get('stderr',''),re.I):
-            return {'status':'blocked','project':project,'checks':results,'reason':'No actual unit tests executed'}
-    return {'status':'pass','project':project,'checks':results,'note':'Executed selected current project scripts; not browser acceptance'}
+        results[name]=result=execute(args, cwd=folder, env=_environment(), timeout=timeout)
+        if result.get('exit_code') is not None:project_checks.add(outcomes,root,name,result)
+        if name==unit and result.get('exit_code')==0 and re.search(r'no tests (?:found|to run)|(?<![\d.,])0 tests passed',result.get('stdout','')+'\n'+result.get('stderr',''),re.I):
+            empty=name
+    if empty:
+        return {'status':'blocked','project':project,'checks':results,'reason':'No actual unit tests executed'}
+    done=project_checks.finished(root,project,results,outcomes)
+    return {**done,**({'note':'Executed selected current project scripts; not browser acceptance'} if done['status']=='pass' else {})}
+
+
+def _needs_packages(folder):
+    from stack_inventory import package
+    return bool(package(folder/'package.json')[0])
 
 
 def _backend_for(root, folder):

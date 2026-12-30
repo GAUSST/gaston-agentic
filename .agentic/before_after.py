@@ -21,6 +21,7 @@ EXPLAINED='test-changes.json'
 # Waiting longer than this before every piece of work costs more than it tells.
 BUDGET_SECONDS=180
 SHOWN=20
+KINDS=('backend','native_unit','native_integration','web_verify')
 
 
 def _read(path):
@@ -48,7 +49,7 @@ def _source(root):
 
 def complete(kind,parameters):
     """Only a whole suite says something about tests that did not run."""
-    return kind in ('backend','native_unit','native_integration') and parameters.get('test_filter') is None
+    return kind in KINDS and parameters.get('test_filter') is None and parameters.get('local_check') is None
 
 
 def access(result):
@@ -103,6 +104,15 @@ def targets(root,scope):
         if project in native:
             checks=native_stack.contracts(root,project,native[project]['technologies'])
             found+=[(kind,project,check) for kind,check in checks.items()]
+    # What a project checks by itself: its web unit tests, linting, types and build.
+    import project_checks,workspace_checks
+    web=set(workspace_checks.web_projects(root))
+    own={*web,*(f for f in folders if project_checks.applies(root,f))}
+    def nearest(path):return max((f for f in {*own,*folders} if f=='.' or path==f or path.startswith(f+'/')),key=lambda f:0 if f=='.' else len(f),default=None)
+    wanted=({nearest(p) for p in paths}|{f for f in own for p in paths if f.startswith(p+'/') or p=='.'})&own if scope else own
+    from web_acceptance import local_scripts
+    for project in sorted(wanted):
+        if project_checks.applies(root,project) or project in web and local_scripts(root/project):found.append(('web_verify',project,None))
     return found
 
 
@@ -110,6 +120,16 @@ def _run(root,kind,project,check,seconds,docker):
     if kind=='backend':
         import backend_runner
         return backend_runner.run(root,project,goal='test',timeout=seconds,allow_docker=docker)
+    if kind=='web_verify':
+        import web_acceptance
+        deadline=time.monotonic()+seconds
+        def execute(argv,*,cwd,env,timeout):
+            left=deadline-time.monotonic()
+            if left<5:return {'exit_code':None,'reason':'no time left before the work starts'}
+            return web_acceptance.execute_owned(argv,cwd=cwd,env=env,timeout=left,log_dir=project_state(root)/'local/verification-logs')
+        result=web_acceptance.run_local(root,project,execute=execute)
+        # Half a comparison would call old problems new.
+        return result if result['status']!='blocked' else {**result,'outcomes_file':None}
     import network_isolation
     return network_isolation.run_worker('native_tests',root,project,
         options={'argv':check['argv'],'reports':check['reports'],'timeout_seconds':seconds},timeout=seconds+30,allow_docker=docker)
@@ -166,7 +186,7 @@ def judge(folder,entry):
     """Read a recorded check in the light of the tests before this work."""
     evidence=entry.get('evidence') or {}
     name=evidence.get('outcomes_file')
-    if not isinstance(name,str) or Path(name).name!=name or entry.get('kind') not in ('backend','native_unit','native_integration'):
+    if not isinstance(name,str) or Path(name).name!=name or entry.get('kind') not in KINDS:
         return entry
     parameters=entry.get('parameters') or {}
     after=_read(folder/'test-outcomes'/name)
@@ -188,7 +208,7 @@ def judge(folder,entry):
                           counts={k:len(v) for k,v in changes.items()},unexplained_tests=unexplained[:SHOWN],
                           unexplained_count=len(unexplained))
         if (result=='fail' and changes['already_failing'] and not changes['new_failures']
-                and not evidence.get('broken_outside_tests') and any(o.get('pass') for o in after.values())):
+                and not evidence.get('broken_outside_tests') and (entry['kind']=='web_verify' or any(o.get('pass') for o in after.values()))):
             result='pass';comparison['only_known_failures']=True
         if result=='pass' and unexplained:result='blocked'
     else:

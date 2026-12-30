@@ -2122,7 +2122,7 @@ def task_verification_plan(task_id, unaffected_clients=None, focused_checks=None
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
-    import eng, verification_brief, acceptance_audit
+    import eng, verification_brief, acceptance_audit, completion
     task=eng.load_json(folder/'task.json')
     build=_sync_lead_build(folder)
     if not build:return response('blocked',reason='No implementation file changes to plan from')
@@ -2130,7 +2130,7 @@ def task_verification_plan(task_id, unaffected_clients=None, focused_checks=None
     def produce(clients,focus):
         return verification_brief.produce(ROOT,task,build,cfg,
                 review_only_documents=acceptance_audit.declared_review_documents(folder),
-                unaffected_clients=clients,focused_checks=focus)
+                unaffected_clients=clients,focused_checks=focus,local_checks=completion.required(folder))
     if unaffected_clients is None and focused_checks is None:
         prior=acceptance_audit.current_client_review(folder,cfg)
         result=produce(prior.get('clients',{}),prior.get('focused_checks',{}))
@@ -2404,7 +2404,8 @@ def _run_reserved_acceptance(task_id,kind,project,test_filter,relative_path,forc
         **({'docker_fixture_contract':docker_fixture_contract} if docker_fixture_contract is not None else {}))
     elif kind=='web_verify':
         import web_acceptance
-        result=web_acceptance.run_local(ROOT,project,execute=execute,**({'local_check':local_check} if local_check is not None else {}))
+        result=_remembered(kind,project,complete=local_check is None,
+            run=lambda:web_acceptance.run_local(ROOT,project,execute=execute,**({'local_check':local_check} if local_check is not None else {})))
     elif kind in ('flutter_tests','flutter_analyze'):
         import workspace_checks
         _,discovered=workspace_checks.discover(ROOT,{})
@@ -2500,7 +2501,7 @@ def task_acceptance_report(task_id):
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     folder=_task_folder(task_id)
     if not folder:return response('blocked',reason='Unknown task')
-    import task_runtime,acceptance_audit,eng,verification_brief
+    import task_runtime,acceptance_audit,eng,verification_brief,completion
     task=task_runtime.read_record(folder/'task.json')
     build=_sync_lead_build(folder)
     if not build:return response('blocked',reason='No implementation output yet')
@@ -2509,7 +2510,8 @@ def task_acceptance_report(task_id):
         return response('blocked',reason='Workspace configuration unavailable; cannot infer cross-component coverage')
     impact=acceptance_audit.current_client_review(folder,cfg)
     plan=verification_brief.produce(ROOT,task,build,cfg,review_only_documents=acceptance_audit.declared_review_documents(folder),
-                                    unaffected_clients=impact.get('clients',{}),focused_checks=impact.get('focused_checks',{}))
+                                    unaffected_clients=impact.get('clients',{}),focused_checks=impact.get('focused_checks',{}),
+                                    local_checks=completion.required(folder))
     with redirect_stdout(sys.stderr):eng.write_json(folder/'verification-plan-lead.json',plan)
     results,summary=acceptance_audit.assess(folder,plan)
     summary['pending_calls']=acceptance_audit.pending_calls(task_id,plan,summary)
@@ -2521,7 +2523,6 @@ def task_acceptance_report(task_id):
     summary['code_review']=quality
     if (docs['status']=='incomplete' or quality['status']=='incomplete' or (plan.get('document_review_only') and docs['status']!='pass')) and summary['status']!='fail':
         summary.update(status='incomplete',coverage='partial')
-    import completion
     finished=completion.report(ROOT,folder,final=not _requires_integrated_checkpoint(folder),evidence=results) if completion.required(folder) else {'status':'not_required'}
     if finished['status']!='not_required':summary['completion']=finished
     if finished['status']=='incomplete' and summary['status']!='fail':summary.update(status='incomplete',coverage='partial')
