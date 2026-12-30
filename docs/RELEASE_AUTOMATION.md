@@ -35,4 +35,10 @@ If all attempts run out, open the failed validation run and choose **Re-run fail
 
 A newer commit on a branch or pull request cancels that branch's older validation run. Runs on main are never cancelled this way.
 
+## Trying every release
+
+Validation also runs a trial of the version before it is published (Linux). After a release is published, `published-release-trial.yml` repeats it on Linux, macOS and Windows with the release itself. `.github/release_trial/trial.py` does what a developer does: it installs the previous release, runs `dev update`, goes back and updates again, and it answers `dev init` in a real terminal as a new user. A stand-in for Claude Code then does small real work in several projects. Some of that work is deliberately faulty, and the trial fails when Gaston accepts it, refuses good work, or crashes on odd input. It calls no model and can neither publish nor merge.
+
+To repeat a failed trial, use the seed from its log: `python .github/release_trial/trial.py --new <tag> --old <tag> --seed <seed>`. Add `--source <checkout>` instead of the tags to try a correction. Logs of every step are attached to the run.
+
 These repository-only files are intentionally outside the install manifest: old clients enforce a fixed allowed-path list, and the publication workflow is not part of the installed runtime.

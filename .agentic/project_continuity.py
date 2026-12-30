@@ -230,7 +230,7 @@ def _validate(data):
         _clean_text(item['title'], 'milestone title', 240)
         _clean_text(item['scope'], 'milestone scope', 3000)
         _clean_text(item['source'], 'milestone source', 500)
-        if item['status'] not in _STATES:
+        if not isinstance(item['status'], str) or item['status'] not in _STATES:
             raise ValueError('Invalid milestone status')
     if next_id not in ids:
         raise ValueError('The next milestone must be explicitly recorded')

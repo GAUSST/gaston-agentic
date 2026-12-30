@@ -3439,6 +3439,24 @@ def _short_lists(value):
     return result
 
 
+_JSON_KINDS={'string':str,'array':list,'object':dict,'boolean':bool,'integer':int,'number':(int,float),'null':type(None)}
+
+
+def _input_problem(name,args):
+    """Name the fields that do not fit the tool's own schema, or return None."""
+    schema=next((tool['inputSchema'] for tool in TOOLS if tool['name']==name),{})
+    fields=schema.get('properties') or {}
+    problems=['missing: '+field for field in schema.get('required') or [] if field not in args]
+    if schema.get('additionalProperties') is False:
+        problems+=['unknown: '+str(field)[:80] for field in args if field not in fields]
+    for field,value in args.items():
+        kinds=(fields.get(field) or {}).get('type')
+        kinds=[kinds] if isinstance(kinds,str) else kinds or []
+        if kinds and not any(isinstance(value,_JSON_KINDS[kind]) and (kind=='boolean' or not isinstance(value,bool)) for kind in kinds):
+            problems.append(f"{field} must be {' or '.join(kinds)}")
+    return '; '.join(problems) or None
+
+
 def handle(request, *, cancel_event=None, progress=None):
     method=request.get('method')
     if method=='initialize':
@@ -3500,8 +3518,11 @@ def handle(request, *, cancel_event=None, progress=None):
                 except (OSError,ValueError,TypeError,KeyError):
                     pass  # Learning telemetry must never override real verification outcomes.
         except Exception as exc:
-            out=response('blocked',reason=f'Verification tool error: {type(exc).__name__}: {exc}')
-            if _authorized_delegate():
+            # A forgotten field is the caller's to correct, not a defect of Gaston to investigate.
+            problem=_input_problem(name,args)
+            out=response('blocked',reason=f'{name} cannot use this input. Correct it and call again: {problem}' if problem
+                         else f'Verification tool error: {type(exc).__name__}: {exc}')
+            if not problem and _authorized_delegate():
                 try:
                     import runtime_recovery
                     incident=runtime_recovery.record_internal_error(ROOT,name,exc,task_id=args.get('task_id'))

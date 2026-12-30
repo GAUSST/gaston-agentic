@@ -409,6 +409,40 @@ class ReviewInOneAnswer(Project):
             code_quality.record(self.folder, None, [], summary='Clear.', reviewed_paths=['web/a.ts', 'web/typo.ts'])
 
 
+class InputThatDoesNotFit(unittest.TestCase):
+    def call(self, name, **arguments):
+        import runtime_recovery
+        with patch.object(vm, '_authorized_delegate', return_value=True), patch.object(runtime_recovery, 'record_internal_error', return_value={'incident_id': 'x'}) as incident:
+            answer = vm.handle({'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}})
+        return json.loads(answer['content'][0]['text']), incident.called
+
+    def test_a_forgotten_field_is_named_and_is_no_defect_of_gaston(self):
+        answer, incident = self.call('accept_without_check', reason='No browser tests')
+        self.assertEqual(answer['status'], 'blocked')
+        for part in ('missing: task_id', 'missing: gates'):
+            self.assertIn(part, answer['reason'])
+        self.assertNotIn('TypeError', answer['reason'])
+        self.assertFalse(incident)
+
+    def test_unknown_and_mistyped_fields_are_named(self):
+        answer, incident = self.call('estimate_capacity_workload', peak_active_users='many', requests_per_user_minute=1, headroom_percent=20, notes='x')
+        self.assertIn('unknown: notes', answer['reason'])
+        self.assertIn('peak_active_users must be integer', answer['reason'])
+        self.assertFalse(incident)
+
+    def test_a_list_as_milestone_status_is_refused_in_words(self):
+        import project_continuity
+        milestone = {'id': 'm1', 'title': 'T', 'scope': 'S', 'source': 'B', 'status': []}
+        with self.assertRaisesRegex(ValueError, 'milestone status'):
+            project_continuity._validate({'schema_version': 1, 'milestones': [milestone], 'approved_decisions': [], 'next_milestone_id': 'm1', 'approval': 'developer_confirmed'})
+
+    def test_a_defect_behind_correct_input_is_still_recorded(self):
+        with patch.dict(vm.CALLS, environment_status=lambda args: {}['gone']):
+            answer, incident = self.call('environment_status')
+        self.assertIn('KeyError', answer['reason'])
+        self.assertTrue(incident)
+
+
 class LongLists(unittest.TestCase):
     def test_a_result_stays_readable_and_counts_what_it_leaves_out(self):
         names = [f'api/file{i}.php' for i in range(7000)]

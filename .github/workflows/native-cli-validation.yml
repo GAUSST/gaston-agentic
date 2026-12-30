@@ -307,6 +307,14 @@ jobs:
       - name: Unassigned runner retry rules
         if: runner.os == 'Linux'
         run: python -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - name: Use this version like a developer, before it is published
+        # published-release-trial.yml repeats this on the release, with the update to it.
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        timeout-minutes: 8
+        run: |
+          python -m unittest discover -s .github/release_trial -p 'test_*.py' -v
+          python -m pip install pyte==0.8.2 ptyprocess==0.7.0
+          python .github/release_trial/trial.py --source . --fuzz-seconds 20
       - name: Guided setup, interrupted setup and updated projects
         run: |
           python -m unittest discover -s .agentic -p 'test_setup_*.py' -v

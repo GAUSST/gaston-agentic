@@ -1,5 +1,10 @@
 # Publishing and updating Gaston
 
+## Next release
+
+- When the Lead forgets a field in one of Gaston's tools, the answer now names the field. Before, five tools answered with a Python error and recorded it as a defect of Gaston to investigate.
+- Every release is now tried the way a developer uses it, on Linux, macOS and Windows, before and after it is published.
+
 ## v3.1.0
 
 Work is accepted only when nothing is left open, Gaston uses your finished web app like a person before it says done, and up to three Builders can work at once. Your commands, saved models and reasoning levels stay the same.

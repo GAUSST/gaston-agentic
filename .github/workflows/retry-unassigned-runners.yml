@@ -1,7 +1,7 @@
 name: Retry validation jobs that got no machine
 on:
   workflow_run:
-    workflows: ["Gaston native CLI validation"]
+    workflows: ["Gaston native CLI validation", "Try the published release"]
     types: [completed]
 
 permissions:
