@@ -53,7 +53,8 @@ There is no special prompt format. For example:
 The Lead then follows the same cycle for each piece of work:
 
 1. **Plan:** read the code and requirements, and agree what "done" means.
-2. **Build:** give the Builder a scoped task. Small fixes stay with the Lead.
+2. **Build:** give the Builder a scoped task. Small fixes stay with the Lead. Work in
+   separate applications can go to up to three Builders at once.
 3. **Check:** review the actual changes and run the relevant tests.
 4. **Correct:** send defects back to the Builder, then check again.
 5. **Report:** say what changed, what was proven and what is still unverified.

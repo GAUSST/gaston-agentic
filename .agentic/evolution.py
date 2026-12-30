@@ -428,10 +428,10 @@ def idle(root):
     _require_legacy_toolkit()
     # Reconcile proven abandoned leases; preserve unknown or active owners.
     local=Path(root)/'.agentic/local'
-    from session_store import Store
+    from session_store import ROLES, Store
     store_session=Store(root)
     for provider in ('codex','claude'):
-        for role in ('builder','reviewer'):
+        for role in ROLES:
             if store_session.active(provider,role):return False
     import runtime_recovery
     runtime_recovery.recover(root)

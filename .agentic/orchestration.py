@@ -40,6 +40,7 @@ def mutation_guard(root):
             finally:_GUARD_STATE.roots=held
 
 SAFE_ID=re.compile(r'[a-z0-9][a-z0-9-]{0,79}\Z')
+SAFE_TASK=re.compile(r'[a-z0-9-]{8,120}\Z')
 # Names such as credentials_screen.dart describe a feature. Files of these kinds
 # hold code; configuration, data and unknown kinds keep the stricter reading.
 SOURCE_EXT={'.java','.kt','.kts','.scala','.groovy','.clj','.py','.pyi','.rb','.erb','.php','.twig','.go','.rs','.swift',
@@ -333,11 +334,15 @@ def plan_status(root,key):
     verification=active(root)
     plan=get_plan(root,key);items=plan['items'];statuses={k:item_status(root,v) for k,v in items.items()}
     result=[]
+    import parallel_builders
     for k,v in items.items():
         ready=all(statuses[x]=='done' for x in v['depends_on']) and statuses[k]=='pending'
         blockers=[]
-        if running and (v.get('requires_idle_workspace',False) or v['owner']=='builder'):
+        if running and v.get('requires_idle_workspace',False):
             blockers.append('active_builder')
+        elif running and ready and v['owner']=='builder':
+            refused=parallel_builders.refusal(root,v['paths'],running=running)
+            if refused:blockers.append(refused['blocker'])
         if running and v['owner']=='lead' and v['kind']=='implement' and any(not r.get('scope') or overlaps(v['paths'],r['scope']) for r in running):
             blockers.append('overlapping_builder_scope')
         if verification and v.get('requires_idle_workspace',False):
@@ -346,6 +351,8 @@ def plan_status(root,key):
             blockers.append('overlapping_verification_scope')
         result.append({**v,'status':statuses[k],'ready':ready,'dependency_ready':ready,
                        'executable':ready and not blockers,'execution_blockers':blockers})
+    builder_items=[x for x in result if x['executable'] and x['owner']=='builder']
+    together=parallel_builders.start_together(root,builder_items,running) if builder_items else []
     resolved=all(x in ('done','superseded') for x in statuses.values())
     checkpoint=read_record(project_state(root)/'runs'/plan['checkpoint_task_id']/'state.json') if plan.get('checkpoint_task_id') else {}
     certified=resolved and bool(checkpoint.get('lead_verified') and checkpoint.get('stage')=='ready_for_human_release_review')
@@ -353,7 +360,7 @@ def plan_status(root,key):
     elif not resolved:final='Not certified. Unfinished items: '+', '.join(k for k,x in statuses.items() if x not in ('done','superseded'))
     elif checkpoint:final='Not certified. Finish the final acceptance: task_acceptance_report, then finalize_delegated_task for '+plan['checkpoint_task_id']
     else:final='Not certified. Every item is done; call prepare_checkpoint_acceptance to verify the combined result before reporting the work as finished.'
-    return {'status':'ready','plan_id':key,'goal':plan['goal'],'items':result,'all_items_done':all(x=='done' for x in statuses.values()),'all_items_resolved':resolved,'combined_result_certified':certified,**({'final_acceptance':final} if final else {}),'checkpoint_task_id':plan.get('checkpoint_task_id'),'checkpoint_stage':read_record(project_state(root)/'runs'/plan.get('checkpoint_task_id','_')/'state.json').get('stage') if plan.get('checkpoint_task_id') else None,'active_builder_tasks':running,'active_verification':verification,'note':'Superseded items are auditable retirements, not completed work. Every replacement item must still be completed before integrated checkpoint acceptance. Run executable independent Lead items while Builder works; dependency-ready items may be blocked. Use wait_for_builder once no independent work is executable. Done slices do not certify the combined result.'}
+    return {'status':'ready','plan_id':key,'goal':plan['goal'],'items':result,'all_items_done':all(x=='done' for x in statuses.values()),'all_items_resolved':resolved,'combined_result_certified':certified,**({'final_acceptance':final} if final else {}),'checkpoint_task_id':plan.get('checkpoint_task_id'),'checkpoint_stage':read_record(project_state(root)/'runs'/plan.get('checkpoint_task_id','_')/'state.json').get('stage') if plan.get('checkpoint_task_id') else None,'active_builder_tasks':running,**({'builders_can_start_together':together} if len(together)>1 or together and running else {}),'active_verification':verification,'note':'Superseded items are auditable retirements, not completed work. Every replacement item must still be completed before integrated checkpoint acceptance. Run executable independent Lead items while Builder works; dependency-ready items may be blocked. Use wait_for_builder once no independent work is executable. Done slices do not certify the combined result.'}
 
 
 def select_item(root, key, name, owner, kind):
@@ -1082,7 +1089,7 @@ def validate_task_scope(root,folder):
     if scope:_scope_conflicts(root,scope,folder.name)
 
 
-def scope_observation(root,folder,before,after,scope,reported,*,written=()):
+def scope_observation(root,folder,before,after,scope,reported,*,written=(),others=None):
     """Compare application paths only; Gaston's own state is never app-scope work."""
     from workspace_git import is_excluded_path
     clean_reported={name for name in (reported or [])
@@ -1107,6 +1114,7 @@ def scope_observation(root,folder,before,after,scope,reported,*,written=()):
         for name in set(observed)-set(known)-clean_reported:
             origin=known_origin(name,origins if isinstance(origins,dict) else {})
             if origin:settled[name]=origin
+        settled.update({name:'other_builder:'+tid for name,tid in (others or {}).items() if name in observed})
         pending.update(set(observed)-set(known)-set(settled))
     record={'attempt':read_record(folder/'worker.json').get('attempt'),
             'observed_outside_scope':observed,'matching_lead_ledger':sorted(set(known)),

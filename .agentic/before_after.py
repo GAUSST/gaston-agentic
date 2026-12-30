@@ -62,9 +62,10 @@ def remember(root,kind,project,result,source):
     name=result.get('outcomes_file')
     if not name or not source:return
     path=_latest(root)
-    rows=_read(path)
-    rows[_key(kind,project)]={'outcomes_file':name,'source':source,'recorded_at':time.time(),'seconds':result.get('seconds'),'access':access(result)}
-    orch.put(path,rows)
+    with orch.mutation_guard(root):  # Two Builders can get here at the same moment.
+        rows=_read(path)
+        rows[_key(kind,project)]={'outcomes_file':name,'source':source,'recorded_at':time.time(),'seconds':result.get('seconds'),'access':access(result)}
+        orch.put(path,rows)
 
 
 def _related(folder):
@@ -201,7 +202,10 @@ def judge(folder,entry):
 
 def advice(entry):
     """What to do about a check that the comparison holds back."""
-    comparison=(entry.get('evidence') or {}).get('comparison') or {}
+    evidence=entry.get('evidence') or {}
+    comparison=evidence.get('comparison') or {}
+    if entry.get('result')=='fail' and evidence.get('native_tests') and not any(evidence.get(x) for x in ('tests','failures','broken_outside_tests')):
+        return 'The command stopped before any test ran. Read its output in evidence and correct the command or its setup.'
     if comparison.get('unexplained_count') and not comparison.get('new_failures'):
         return ('Some tests passed before this work and no longer run. Restore them, or record why each one is gone '
                 'with explain_test_changes.')

@@ -78,8 +78,8 @@ TOOLS = [
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'feedback':{'type':'string','description':'Complete reviewed implementation defects and requested edits'},'specification_files':{'type':'array','items':{'type':'string'},'description':'Optional additional workspace-relative specification documents'},'risk':{'type':'string','enum':['normal','high']}},'required':['task_id','feedback'],'additionalProperties':False}},
     {'name':'verify_delegated_backend_task','description':'Record independent backend test results and code review, reusing current results when available. A backend pass alone never finalizes a task with incomplete required gates. Run other gates and finalize separately.',
      'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'project':{'type':'string'},'test_filter':{'type':'string'},'reviewed':{'type':'boolean','description':'True only after independently inspecting the Builder diff and finding no defects'},'review_notes':{'type':'string','description':'Factual independent review findings'},'reviewed_files':{'type':'array','items':{'type':'string'},'description':'Exact workspace-relative implementation files independently inspected by Lead; required if Builder reported blocked after writing code'},'documentation_reviews':{'type':'object','additionalProperties':{'type':'string'},'description':'Exact changed or relevant documentation path -> factual review findings. Unchanged documents are reused by content hash; include reserved key __integration__ with a fresh cross-file impact review for the current implementation revision.'},'documentation_gaps':{'type':'array','items':{'type':'string'},'description':'All unresolved material implementation or documentation findings, including missing required updates; [] only after actual review. Resolve in-scope gaps with same-task Builder revision before acceptance. Track genuinely deferred non-blocking work, with owner/checkpoint and rationale; obtain explicit approval for material risk.'}},'required':['task_id','project','test_filter','reviewed','review_notes'],'additionalProperties':False}},
-    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. If a Codex script cell yields first, resume it with the longest yield_time_ms, not short repeated waits. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. Does not start tests or repair.',
-     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'}},'required':['task_id'],'additionalProperties':False}},
+    {'name':'wait_for_builder','description':'Register ONE completion wait after delegation or revision (up to 100 minutes, covering the Builder deadline). An existing live subscription for the same task is shared, and every attached request receives the actual outcome. If already waiting, continue independent work or let the original subscription finish; do not poll. Check executable independent Lead work first. An explicit call always subscribes to actual Builder completion, even if dependency-ready items remain. The native client may manage its own background execution. If a Codex script cell yields first, resume it with the longest yield_time_ms, not short repeated waits. Never create a Bash watcher, sleep loop or background shell. Do not end with a progress-only response instead of this call. When several Builders work, pass all their IDs in task_ids: the call returns as soon as one finishes, names it in task_id and lists the others in still_to_collect. Does not start tests or repair.',
+     'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'task_ids':{'type':'array','items':{'type':'string'},'description':'Every Builder task still to be collected; returns the first one that finishes'}},'additionalProperties':False}},
      {'name':'run_task_acceptance_check','description':'Run task-linked tests. Backend and managed API dependency resolution are offline by default. Online dependency access requires explicit approval for this exact check. Scoped Docker is available only through Gaston’s isolated cached-image gateway; host Docker sockets and host networking are never exposed. timeout_seconds controls the bounded check duration (default 600, maximum 3600 for browser checks and 1200 for backend checks). kind=web_verify executes project unit/typecheck/lint/build scripts; kind=web executes browser acceptance with the exact planned test_filter/browser_project when focused; kind=api launches the isolated Spring Boot app and loopback assertions; kind=mobile runs a supported Flutter or declared React Native Android APK and Maestro checks. Missing prerequisites are blocked, never passed. Reuse unchanged evidence.',
       'inputSchema':{'type':'object','properties':{'task_id':{'type':'string'},'kind':{'type':'string','enum':['backend','api','web','web_verify','mobile','flutter_tests','flutter_analyze']},'project':{'type':'string'},'test_filter':{'type':'string'},'browser_project':{'type':'string','description':'Exact configured Playwright project for a task-linked web check'},'local_check':{'type':'string','description':'Exact discovered project-local npm check for web_verify only; omit for all configured checks'},'relative_path':{'type':'string'},'allow_network':{'type':'boolean','description':'Run this backend, API or (native Windows only) browser check without isolation and with network access; requires explicit developer approval'},'explicit_developer_approval':{'type':'boolean','description':'True only after the developer explicitly approved network access for this exact check'},'approval_quote':{'type':'string','description':'Verbatim developer approval; never invent or infer it'},'allow_docker':{'type':'boolean','description':'Use the scoped isolated Docker gateway for cached images only; host Docker sockets and host networking are never exposed'},'docker_approval_quote':{'type':'string','description':'Verbatim approval if requested by the current Lead; do not invent'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':MAX_BROWSER_TIMEOUT_SECONDS,'description':'Bounded verification timeout in seconds (default 600; browser maximum 3600, other checks maximum 1200)'}},'required':['task_id','kind'],'additionalProperties':False}},
     {'name':'task_acceptance_report','description':'Compare real current evidence against the relevant plan. pending_calls contains exact tool names and arguments for missing/failed checks; use those, do not restart passing checks.',
@@ -124,7 +124,7 @@ _item_schema={'type':'object','properties':{'id':{'type':'string'},'owner':{'typ
 _str={'type':'string'};_strings={'type':'array','items':_str}
 def _schema(name,description,properties,required):
     TOOLS.append({'name':name,'description':description,'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False}})
-_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh results and actual passing cases. reports are project-relative JUnit, TRX, Jest or RSpec files, results:<name> for a file the command writes to {results}, or stdout:go, stdout:cargo, stdout:tap or stdout:minitest. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
+_schema('run_native_project_tests','Run an existing trusted project test command offline (native argv, no shell expansion) with fresh results and actual passing cases. reports are project-relative JUnit, TRX, Jest or RSpec files, results:<name> for a file the command writes into the private folder {results} (argv --junitxml={results}/unit.xml with reports results:unit.xml), or stdout:go, stdout:cargo, stdout:tap or stdout:minitest. Provider permission applies; not a filesystem sandbox. Task linkage for backend evidence or exact declared native_unit/native_integration full suites; web unit checks are standalone diagnostics; full_suite=true only after confirming full intended test coverage. No browser/device or generic HTTP acceptance inferred; native_integration must exercise actual application behavior. Cached scoped Docker is available. Never pass credentials.',{'project':_str,'argv':_strings,'reports':_strings,'timeout_seconds':{'type':'integer','minimum':1,'maximum':1200},'allow_docker':{'type':'boolean'},'task_id':_str,'kind':{'type':'string','enum':['backend','web_verify','native_unit','native_integration']},'test_filter':_str,'full_suite':{'type':'boolean'}},['project','argv','reports'])
 _schema('plan_work','Preserve the full authorized developer request in goal, including every explicit point and constraint. Decompose into small coherent implementation slices and independent Lead inspections, mapping every requested feature to concrete acceptance criteria. Record real dependencies and narrow workspace-relative write paths. Inspection belongs to Lead. Set requires_idle_workspace=true for runtime acceptance and other exclusive checks. Do executable independent work while Builder implements. Avoid a single broad checkpoint delegation.',{'goal':_str,'items':{'type':'array','items':_item_schema}},['goal','items'])
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
@@ -185,7 +185,7 @@ _evo_edit={'type':'object','properties':{'path':_str,'before_sha256':{'type':['s
 _schema('stage_evolution','Stage a toolkit-only improvement without editing live files. Use exact current SHA256, concrete root cause, and a new unittest regression. Prefer small exact replacements over full-file text for existing files; fix all affected call sites. For bugs reproduce a failure on the old source and pass on the candidate; no baseline test weakening. Review candidate source and regression with the four quality dimensions first. Protected recovery/validation files require a manual release.',{'title':_str,'root_cause':_str,'edits':{'type':'array','items':_evo_edit},'regression_test':_str,'kind':{'type':'string','enum':['bug','improvement']},'expected_benefit':_str,'incident_id':_str,'source_reviews':{'type':'object','additionalProperties':_quality_notes,'description':'Exact edited source paths plus key regression_test: clarity, difficult_logic, maintainability and correctness. Resolve material findings before staging.'}},['title','root_cause','edits','regression_test','source_reviews'])
 _schema('validate_evolution','Run real baseline reproduction, candidate regression, unchanged full compatibility suites, package audit, and startup checks in disposable copies. Executes trusted local candidate code; provider-native approval applies. Not an OS sandbox; no provider credentials inherited. Long-running, register one wait; inspect failure logs.',{'candidate_id':_str},['candidate_id'])
 _schema('runtime_recovery_status','Inspect Builder launch prerequisites, native recovery and durable toolkit repair incidents. Serena is required during fresh setup; a later outage is not a Builder runtime blocker. Recover only proven abandoned worker records. No model call, process termination or task restart.',{},[])
-_schema('resume_builder','Resume an interrupted Builder task with original specification and correction count, or continue current fully answered Builder clarifications within the already authorized task. Interrupted manual resume requires developer request; scheduled quota callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
+_schema('resume_builder','Resume an interrupted Builder task with original specification and correction count, or continue current fully answered Builder clarifications within the already authorized task. Resume a Builder whose worker stopped unexpectedly right away. After a provider quota stop, resume when the developer asks; the scheduled quota callback must pass approved recovery_token. Never restart cancelled or live work.',{'task_id':_str,'recovery_token':_str},['task_id'])
 _schema('quota_recovery_decision','ONLY after asking developer whether to schedule one-time recovery for the current quota interruption. Record explicit yes/no; if approved provide verified future timezone-aware ISO retry timestamp. On approval schedules exactly one local deterministic Builder-only wakeup; no provider-native cron or Lead fork.',{'task_id':_str,'approved':{'type':'boolean'},'user_request':_str,'retry_at':_str},['task_id','approved','user_request'])
 _schema('record_quota_recovery_job','Legacy record lookup only; new recoveries are scheduled directly by quota_recovery_decision. Never create a provider-native job.',{'task_id':_str,'recovery_token':_str,'job_id':_str},['task_id','recovery_token','job_id'])
 _schema('declare_review_only_documents','Before verification, declare exact scoped docs/*.md or .rst prose paths inspected as not read by application/build/tests or requirements. Only these paths may retain backend/source review evidence after an editorial change. Other docs and all API checks remain strict.',{'task_id':_str,'paths':_strings,'reason':_str},['task_id','paths','reason'])
@@ -226,7 +226,7 @@ _schema('request_network_approval','Prepare a human-readable request for explici
             'required':['operation','project','goal']}}},['checks'])
 for _tool in TOOLS:
     if _tool['name']=='delegate_to_builder':
-        _tool['description']='Delegate ONE narrow implementation slice after Lead preflight; use plan_id/item_id for substantial work or exact paths and criteria for a single small Builder task. Lead owns investigations, test setup, small changes and review. Do not hand off a whole multi-part checkpoint. Continue independent Lead work concurrently.'
+        _tool['description']='Delegate ONE narrow implementation slice after Lead preflight; use plan_id/item_id for substantial work or exact paths and criteria for a single small Builder task. Several Builders can work at once when their items are in different applications and neither needs the other first: work_plan_status lists them in builders_can_start_together, and each gets its own call. Two items in one application run one after the other. Lead owns investigations, test setup, small changes and review. Do not hand off a whole multi-part checkpoint. Continue independent Lead work concurrently.'
         _tool['inputSchema']['properties'].update(plan_id=_str,item_id=_str,paths=_strings,preflight={'type':'string','description':'Specific Lead-inspected files, decisions, constraints and existing test/runner contracts; identify independent work to retain'})
         _tool['inputSchema']['required']=['goal','preflight']
     if _tool['name'] in ('run_backend_tests','run_task_acceptance_check','run_project_web_tests'):
@@ -1272,6 +1272,22 @@ def _builder_worker_env():
     return env
 
 
+def _builder_refusal(folder_or_paths, *, exclude=None):
+    """Two Builders may work together only where they cannot disturb each other."""
+    import parallel_builders
+    paths=folder_or_paths if isinstance(folder_or_paths,list) else orch.read_record(folder_or_paths/'task.json').get('write_scope')
+    refused=parallel_builders.refusal(ROOT,paths,exclude=exclude)
+    return response('blocked',**refused) if refused else None
+
+
+def _next_wait(task_id):
+    """The exact wait for this Builder and any other whose result is still to be collected."""
+    import wait_guard
+    ids=[task_id,*(folder.name for folder,_ in wait_guard.pending(ROOT,os.environ.get('GASTON_SESSION_LEASE')) if folder.name!=task_id)]
+    if len(ids)==1:return f'wait_for_builder with task_id="{task_id}"'
+    return 'wait_for_builder with task_ids='+json.dumps(ids)+' (it returns as soon as one of them finishes)'
+
+
 def _mark_builder_queued(folder, **fields):
     """Publish the queue owner before spawning; a crash in that gap is recoverable."""
     import eng
@@ -1309,8 +1325,11 @@ def _launch_builder(folder, *, revision=0):
             # Preserve the exact old attempt even when its task and revision are reused.
             orch.put(folder/'worker-attempts'/f"{uuid.uuid4().hex}.json", prior)
         attempt = uuid.uuid4().hex
-        launch = {'attempt':attempt, 'started_at':started_at, 'launcher':{'pid':os.getpid(), 'host':socket.gethostname(), **process_identity(os.getpid())}}
+        import parallel_builders
+        slot = parallel_builders.choose_slot(ROOT, folder)
+        launch = {'attempt':attempt, 'started_at':started_at, 'slot':slot, 'launcher':{'pid':os.getpid(), 'host':socket.gethostname(), **process_identity(os.getpid())}}
         orch.put(folder/'worker-launch.json', launch)
+        parallel_builders.record_start(ROOT, folder)
         with (folder/'worker.log').open('ab') as out:
             try:
                 proc = subprocess.Popen([sys.executable, str(runtime_script('live_builder_worker.py')), folder.name, attempt],
@@ -1340,8 +1359,10 @@ def _resume_builder(args):
         return request_builder_revision(folder.name,'Continue the original authorized implementation using the recorded Lead clarification answers. Complete it without a redundant confirmation.',_clarification=True)
     if state.get('stage') != 'blocked' or not state.get('resumable') or state.get('blocker') not in ('provider_quota','worker_interrupted','worker_start_failed','session_start_blocked'):
         return response('blocked', reason='Only a recorded interrupted/resumable task or current answered clarification can resume')
-    if orch.active_builders(ROOT) or orch.read_record(folder/'takeover.json'):
-        return response('blocked', reason='A Builder is active or Lead owns the repair')
+    if orch.read_record(folder/'takeover.json'):
+        return response('blocked', reason='Lead owns the repair')
+    refused = _builder_refusal(folder)
+    if refused:return refused
     import recovery_consent
     scheduled=None
     if 'recovery_token' in args:
@@ -1355,7 +1376,8 @@ def _resume_builder(args):
     store = Store(ROOT)
     provider = store._configured_roles()[0]
     try:
-        recovered = store.reconcile(provider, 'builder')
+        import parallel_builders
+        recovered = store.reconcile(provider, parallel_builders.slot(folder))
     except (RuntimeError, OSError) as exc:
         return response('blocked', reason=str(exc), task_id=folder.name, resumable=True)
     try:orch.validate_task_scope(ROOT,folder)
@@ -1442,7 +1464,6 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
     # readiness or credentials in a requirement is not a production operation.
     try:spec_paths=_spec_paths(specification_files)
     except (OSError,ValueError) as exc:return response('blocked',reason=str(exc))
-    if orch.active_builders(ROOT):return response('blocked',reason='One Builder at a time in this shared workspace. Continue independent Lead work.',active_builder_tasks=orch.active_builders(ROOT))
     plan=item=None
     if plan_id is not None:
         try:plan,item=orch.select_item(ROOT,plan_id,item_id,'builder','implement')
@@ -1452,6 +1473,8 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
         acceptance_criteria=planned_slice_requirements(plan,item,goal.strip(),acceptance_criteria)
         try:orch._scope_conflicts(ROOT,item['paths'])
         except ValueError as exc:return response('blocked',reason=str(exc))
+    refused=_builder_refusal(item['paths'] if item else [])
+    if refused:return refused
     with redirect_stdout(sys.stderr):
         task_id=eng.new_task(goal.strip(),accept=acceptance_criteria or None)
         folder=eng.run_dir(task_id)
@@ -1469,8 +1492,10 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
     pid = _launch_builder(folder)
     if pid is None:
         return response('blocked',task_id=task_id,reason='Could not start the Builder worker; resume same task after diagnosing environment')
+    work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None
+    more=(work_plan or {}).get('builders_can_start_together')
     return response('queued',task_id=task_id,worker_pid=pid,
-                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step='Perform independent ready Lead inspections and disjoint test setup now; call wait_for_builder with this task ID exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice.',work_plan=orch.plan_status(ROOT,plan_id) if plan_id else None)
+                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,next_step=('These items do not collide with this work, so give each to its own Builder now, unless it needs this result first: '+', '.join(more)+'. Each answer names the wait for all Builders at work; use only the last one. ' if more else '')+'Perform independent ready Lead inspections and disjoint test setup now; call '+_next_wait(task_id)+' exactly once; never use a shell watcher or end the turn before collecting the outcome. Review then verify this slice.',work_plan=work_plan)
 
 
 def _builder_test_correction_paths(folder, paths):
@@ -1527,7 +1552,8 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
         return response('blocked',reason='Builder already running')
     if state.get('stage') in ('lead_takeover_required','lead_implementing') or orch.read_record(folder/'takeover.json'):
         return response('blocked',reason='Lead owns this correction now; use lead_edit_files and complete_lead_implementation, then verify')
-    if orch.active_builders(ROOT):return response('blocked',reason='Another Builder is active in this shared workspace; continue Lead work')
+    refused=_builder_refusal(folder,exclude=task_id)
+    if refused:return refused
     if not (folder/'build.json').is_file():
         if state.get('stage')!='blocked' or not (folder/'worker-finished.json').is_file():
             return response('blocked',reason='No prior completed or interrupted Builder attempt')
@@ -1566,7 +1592,7 @@ def request_builder_revision(task_id, feedback, specification_files=None, risk='
     if pid is None:
         return response('blocked',task_id=task_id,reason='Could not start correction worker; same task preserved')
     return response('queued',task_id=task_id,revision=number,worker_pid=pid,
-                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,correction_round=correction,next_step='Complete independent Lead work; call wait_for_builder with this task ID, not Bash or sleep; collect the outcome, independently review and verify the focused correction')
+                    toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,correction_round=correction,next_step='Complete independent Lead work; call '+_next_wait(task_id)+', not Bash or sleep; collect the outcome, independently review and verify the focused correction')
 
 
 def _executed_backend(result):
@@ -1928,6 +1954,11 @@ def _task_folder(task_id):
     return folder
 
 
+def _builder_active(folder):
+    """Whether this task's own Builder still works. Others do not hold up its review."""
+    return any(row['task_id']==folder.name for row in orch.active_builders(ROOT))
+
+
 def _retry_known_startup_failure(folder):
     """One safe retry for a pre-provider lease refusal, not an interrupted edit."""
     with orch.mutation_guard(ROOT):
@@ -2029,6 +2060,39 @@ def wait_for_builder(task_id, timeout_seconds=BUILDER_WAIT_SECONDS, *, cancel_ev
     if waited.get('builder_finished') and waited.get('status')=='ready' and not waited.get('questions'):
         waited['review']=_pending_review(folder)
     return {**waited,'task_id':task_id,'toolkit_release':TOOLKIT_RELEASE,'toolkit_build':TOOLKIT_BUILD,'metrics':task_runtime.task_metrics(folder)}
+
+
+def _wait_call(args, **options):
+    if args.get('task_ids'):
+        named=[*([args['task_id']] if args.get('task_id') else []),*args['task_ids']] if isinstance(args['task_ids'],list) else args['task_ids']
+        return _wait_for_first_builder(named,**options)
+    return wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),**options)
+
+
+def _wait_for_first_builder(task_ids, *, cancel_event=None, progress=None):
+    """Collect whichever Builder finishes first; the others keep working."""
+    if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
+    if not isinstance(task_ids,list) or not task_ids or len(task_ids)>16:return response('blocked',reason='Name the Builder tasks in task_ids')
+    folders=[_task_folder(tid) for tid in dict.fromkeys(tid if isinstance(tid,str) else None for tid in task_ids)]
+    if None in folders:return response('blocked',reason='Unknown task in task_ids')
+    import runtime_recovery,task_runtime,wait_guard
+    runtime_recovery.recover(ROOT)
+    lease=os.environ.get('GASTON_SESSION_LEASE')
+    open_work=[folder for folder in folders if not wait_guard.collected(folder,lease)] or folders[:1]
+    if len(open_work)==1:first=open_work[0]
+    else:
+        for folder in open_work:_retry_known_startup_failure(folder)
+        attempts={folder:wait_guard.attach(folder,lease) for folder in open_work}
+        first=None
+        try:first=task_runtime.wait_first(open_work,cancel_event=cancel_event,progress=progress)
+        finally:
+            for folder,attempt in attempts.items():
+                if folder!=first:wait_guard.finish(folder,lease,attempt,{'status':'other_builder_finished' if first else 'cancelled'})
+        if first is None:return response('cancelled',builder_finished=False,reason='Completion subscription cancelled; no Builder was stopped')
+    out=wait_for_builder(first.name,cancel_event=cancel_event,progress=progress)
+    left=[folder.name for folder in open_work if folder!=first]
+    if left:out.update(still_to_collect=left,next_step='Handle this result now, start any item listed in builders_can_start_together, then call wait_for_builder with task_ids='+json.dumps(left)+' plus any newly started task.')
+    return out
 
 
 def get_task_metrics(task_id):
@@ -2388,7 +2452,7 @@ def _sync_lead_build(folder):
         merged=orch.merge_lead_paths(folder,prior)
         if not orch.lead_paths(folder) and 'lead_changed_files' not in prior:
             merged.pop('lead_changed_files',None)
-        if merged!=prior and not any(x['task_id']==folder.name for x in orch.active_builders(ROOT)):
+        if merged!=prior and not _builder_active(folder):
             orch.put(folder/'build.json',merged)
     return orch.read_record(folder/'build.json')
 
@@ -2599,7 +2663,7 @@ def take_over_builder_task(args):
     state=orch.read_record(folder/'state.json');task=orch.read_record(folder/'task.json');build=orch.read_record(folder/'build.json')
     if build.get('scope_review_required'):raise ValueError('Reconcile pending scope observations before takeover')
     if task.get('owner')=='lead' or state.get('lead_verified') or state.get('stage')=='slice_reviewed':raise ValueError('Task already owned by Lead or accepted; open a new scoped remediation item if needed')
-    if orch.active_builders(ROOT) or not build:raise ValueError('Wait for active Builder to settle; preserve its work')
+    if _builder_active(folder) or not build:raise ValueError('Wait for active Builder to settle; preserve its work')
     reason=args.get('reason')
     if not isinstance(reason,str) or not reason.strip():raise ValueError('Record the inspected root cause and why this is a focused Lead repair')
     paths=orch.normalize_scope(ROOT,args.get('paths'))
@@ -2668,7 +2732,7 @@ def lead_edit_files(args):
     out=orch.apply_edits(ROOT,folder,args.get('edits'),purpose)
     task=orch.read_record(folder/'task.json');state=orch.read_record(folder/'state.json')
     # The worker merges the ledger at finish. Avoid overwriting its live result.
-    if not any(x['task_id']==folder.name for x in orch.active_builders(ROOT)):
+    if not _builder_active(folder):
         prior=orch.read_record(folder/'build.json')
         orch.put(folder/'build.json',orch.merge_lead_paths(folder,prior))
     if state.get('stage')=='lead_takeover_required' or task.get('owner')=='lead' and state.get('stage')!='lead_implementing':
@@ -2685,7 +2749,7 @@ def complete_lead_implementation(args):
     orch.capture_native_lead_edits(ROOT,folder)
     if not orch.lead_paths(folder):raise ValueError('No observed Lead edits; inspect actual scoped changes first')
     if not isinstance(args.get('summary'),str) or not args['summary'].strip():raise ValueError('Describe completed implementation and self-review')
-    if any(x['task_id']==folder.name for x in orch.active_builders(ROOT)):raise ValueError('Builder still active')
+    if _builder_active(folder):raise ValueError('Builder still active')
     prior=orch.read_record(folder/'build.json')
     if prior.get('scope_review_required'):raise ValueError('Reconcile pending scope observations before completing implementation')
     built=orch.merge_lead_paths(folder,{**prior,'status':'done','questions':[],'interrupted':False,'implementation_owner':'lead','summary':args['summary'],'takeover':bool(state.get('takeover') or state.get('stage')=='lead_takeover_required')})
@@ -2743,7 +2807,7 @@ def review_work_slice(args):
     if not task.get('work_plan_id') or task.get('checkpoint_acceptance'):raise ValueError('Only planned implementation slices may be provisionally reviewed')
     if not _checkpoint_current(f):raise ValueError('Task superseded; review the replacement')
     if build.get('scope_review_required'):raise ValueError('Reconcile pending scope observations before slice review')
-    if state.get('stage') in ('lead_implementing','lead_takeover_required') or orch.active_builders(ROOT) or build.get('status')!='done' or build.get('questions'):raise ValueError('Finish implementation before review')
+    if state.get('stage') in ('lead_implementing','lead_takeover_required') or _builder_active(f) or build.get('status')!='done' or build.get('questions'):raise ValueError('Finish implementation before review')
     if not args.get('review_notes') or not str(args['review_notes']).strip():raise ValueError('Actual code review findings required')
     if not build.get('changed_files'):raise ValueError('No changed implementation files to review')
     problems,detail=[],{}
@@ -2853,7 +2917,7 @@ def _code_review(action,args):
     if not folder:return response('blocked',reason='Unknown task')
     build=_sync_lead_build(folder)
     if action=='status':return response('ready',task_id=folder.name,review=code_quality.report(folder),changed_source_files=code_quality.source_paths(folder))
-    if (build.get('status')!='done' or build.get('questions') or orch.active_builders(ROOT)):
+    if (build.get('status')!='done' or build.get('questions') or _builder_active(folder)):
         return response('blocked',reason='Finish implementation before recording source review')
     state=orch.read_record(folder/'state.json')
     if state.get('stage') in ('lead_implementing','lead_takeover_required'):
@@ -3045,7 +3109,8 @@ def run_native_project_tests(project,argv,reports,timeout_seconds=600,allow_dock
         try:declared=native_stack.contracts(ROOT,project).get(kind)
         except (OSError,ValueError,TypeError) as exc:return response('blocked',reason=str(exc))
         if not full_suite or test_filter is not None or declared!={'argv':argv,'reports':reports,'timeout_seconds':timeout_seconds}:
-            return response('blocked',reason='Native acceptance requires the exact declared full-suite contract')
+            return response('blocked',reason=native_stack.problem(ROOT,project) or (f'{kind} is not declared for {project}. Declare it in {native_stack.DESCRIPTOR} there: '+native_stack.FORMAT if not declared
+                            else 'Native acceptance requires full_suite=true, no test_filter and exactly the values in declared'),**({'declared':declared} if declared else {}))
     if full_suite and test_filter is not None:return response('blocked',reason='A focused selection is not a full suite')
     if allow_docker:
         denied=_grant_docker('native_tests',project,'',task_id=task_id,goal='test',test_filter=test_filter)
@@ -3238,7 +3303,7 @@ CALLS={
        'run_task_acceptance_check':lambda args:run_task_acceptance_check(args.get('task_id'),args.get('kind'),args.get('project'),args.get('test_filter'),args.get('relative_path'),args.get('force',False),args.get('allow_network',False),args.get('explicit_developer_approval',False),args.get('approval_quote',''),allow_docker=args.get('allow_docker',False),docker_approval_quote=args.get('docker_approval_quote',''),timeout_seconds=args.get('timeout_seconds',600),docker_fixture_contract=args.get('docker_fixture_contract'),browser_project=args.get('browser_project'),local_check=args.get('local_check')),
        'task_acceptance_report':lambda args:task_acceptance_report(args.get('task_id')),
        'task_verification_plan':lambda args:task_verification_plan(args.get('task_id'),args.get('unaffected_clients'),args.get('focused_checks')),
-       'wait_for_builder':lambda args:wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS)),
+       'wait_for_builder':lambda args:_wait_call(args),
        'task_metrics':lambda args:get_task_metrics(args.get('task_id')),
        'delegate_to_builder':lambda args:_orchestrate('delegate',args),
        'delegation_status':lambda args:delegation_status(args.get('task_id')),
@@ -3381,7 +3446,7 @@ def handle(request, *, cancel_event=None, progress=None):
             elif LIVE_SERVER and (refused:=__import__('project_tools').refusal(ROOT,name,args)):
                 out=response('blocked',blocker='test_tools_installing',reason=refused)
             elif name=='wait_for_builder' and cancel_event is not None:
-                out=wait_for_builder(args.get('task_id'),args.get('timeout_seconds',BUILDER_WAIT_SECONDS),cancel_event=cancel_event,progress=progress)
+                out=_wait_call(args,cancel_event=cancel_event,progress=progress)
             elif name=='run_performance_benchmark' and cancel_event is not None:
                 out=_performance_benchmark(args,cancel_event=cancel_event)
             elif name=='run_native_project_tests' and cancel_event is not None:
@@ -3621,6 +3686,7 @@ def main():
                     is_builder_wait=req.get('params',{}).get('name')=='wait_for_builder'
                     args=req.get('params',{}).get('arguments')
                     task_key=args.get('task_id') if is_builder_wait and isinstance(args,dict) else None
+                    if is_builder_wait and isinstance(args,dict) and args.get('task_ids'):task_key=None
                     if not isinstance(task_key,str) or not re.fullmatch(r'[a-z0-9-]{8,120}',task_key):task_key=None
                     if task_key is not None:
                         with waits_lock:

@@ -143,6 +143,19 @@ def descriptor(root, project):
     return result
 
 
+FORMAT=('{"version":1,"checks":{"native_unit":{"argv":["npm","run","test:unit"],"reports":["reports/unit.xml"],"timeout_seconds":120}}}; '
+        'native_integration has the same fields. Reports in a private folder: use {results}/unit.xml in argv and results:unit.xml in reports')
+
+
+def problem(root, project):
+    """Why the project's own declaration does not count, or None."""
+    try:
+        descriptor(root,project)
+    except (OSError,ValueError,TypeError) as exc:
+        return f'{(Path(project)/DESCRIPTOR).as_posix()} exists but is ignored: {exc}. Expected: {FORMAT}'
+    return None
+
+
 def gates(root, project):
     try:
         return descriptor(root,project)
