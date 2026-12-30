@@ -33,7 +33,7 @@ WAIT_SECONDS = 900      # How long `dev` waits for a running installation.
 AUTOMATIC_ATTEMPTS = 2  # An installation that keeps being cut off waits for `dev`.
 NAMES = {'browser': ('browser tests', 'tests navigateur'), 'database': ('database tests', 'tests de base de données'),
          'mobile': ('mobile tests', 'tests mobiles')}
-BROWSER_CHECKS = {'run_web_smoke', 'run_project_web_tests', 'inspect_web_application', 'browser_diagnose'}
+BROWSER_CHECKS = {'run_web_smoke', 'run_project_web_tests', 'inspect_web_application', 'explore_web_application', 'browser_diagnose'}
 
 
 def _local(root) -> Path:

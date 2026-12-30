@@ -411,7 +411,8 @@ def _contract(root, project, routes, widths, height, visible):
     return folder,node,vite,module,backend,setup,api_env
 
 
-def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_page=False):
+def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_page=False,explorer=None):
+    """Start the application and inspect its look, or run explorer's script on it instead."""
     root=Path(root).resolve()
     routes=['/'] if routes is None else routes
     widths=[1440,820,390] if widths is None else widths
@@ -481,14 +482,21 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
                     time.sleep(.2)
                 if not ready or frontend.poll() is not None:
                     result['reason']='Owned local application did not become ready; inspect private frontend.log'
+                    said=(output/'frontend.log').read_text(encoding='utf-8',errors='replace')[:20000]
+                    cause=next((line.strip() for line in re.sub(r'\x1b\[[\d;]*m','',said).splitlines() if re.search(r'(?i)\berror\b',line)),'')
+                    if cause:result['reason']+=': '+cause[:300]
                     return result
                 cfg={'module':str(module.resolve()),'base':base,'api':api,'setup':str(setup) if setup else None,
                      'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output),
                      'fullPage':full_page,'motionProbe':MOTION_PROBE,'readySelector':ready_selector,'axe':str(axe) if axe else None}
+                if explorer:cfg.update({k:v for k,v in explorer.items() if k!='script'})
                 with (output/'browser.log').open('wb') as blog:
-                    browser=subprocess.Popen([node,'-e',SCRIPT,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
-                    code=browser.wait(timeout=360)
+                    browser=subprocess.Popen([node,'-e',explorer['script'] if explorer else SCRIPT,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
+                    code=browser.wait(timeout=explorer['seconds']+240 if explorer else 360)
                 report=json.loads((output/'report.json').read_text(encoding='utf-8'))
+                if explorer:
+                    result.update(status='pass',exploration=report)
+                    return result
                 captures=report.get('results',[])
                 complete=len(captures)==len(routes)*len(widths) and all(
                     re.fullmatch(r'route-\d+-\d+\.png',x.get('file','')) and (output/x['file']).is_file() and (output/x['file']).stat().st_size>0 for x in captures)

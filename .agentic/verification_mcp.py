@@ -129,6 +129,7 @@ _schema('plan_work','Preserve the full authorized developer request in goal, inc
 _schema('extend_work_plan','Add concrete newly discovered remediation slices to an unaccepted plan; preserve all existing work and dependencies.',{'plan_id':_str,'items':{'type':'array','items':_item_schema}},['plan_id','items'])
 _schema('defer_work_item','Mark an existing pending Lead item as requiring an idle workspace after an actual execution blocker. Does not close the item, alter dependencies or mark evidence passed.',{'plan_id':_str,'item_id':_str,'reason':_str},['plan_id','item_id','reason'])
 _schema('supersede_work_item','Retire a pending or stopped unaccepted obsolete item with an auditable replacement and reason. Preserve partial edits, task history and unresolved review paths. Rewire pending dependents; never mark old work done.',{'plan_id':_str,'item_id':_str,'replacement_item_id':_str,'reason':_str},['plan_id','item_id','replacement_item_id','reason'])
+_schema('explore_web_application','Use the actual local Vite or static web application like a person: open every page it can reach, then click, type unusual values, go back and reload by chance, on desktop and phone widths. Reports unhandled and console errors, server failures, broken links and pictures, programming values in text, empty or frozen pages, sideways scrolling, typed text that runs as code, changes sent twice and pages that disappeared, each with the shortest steps found and a picture. Repeats earlier problems first. Needs no test code. Uses the isolated backend if configured; without one, changes are not sent. Also renews the map of pages and controls that the Builder receives. Run it on finished screens.',{'project':_str,'routes':{**_strings,'maxItems':8},'seconds':{'type':'integer','minimum':15,'maximum':600,'description':'Default 60. Use more for a large application.'},'seed':{'type':'integer','minimum':0,'description':'Repeat an earlier run.'},'visible':{'type':'boolean'}},['project'])
 _schema('inspect_web_application','Launch the actual local Vite or standalone static HTML application and associated isolated backend if configured; capture private screenshots at responsive widths, with layout and optional axe diagnostics and project-owned authentication/state fixture. Use full_page for full-page captures. Also films and measures motion while opening and scrolling, with normal and reduced motion. Inspect actual images and motion frames; capture success does not establish UI quality or formal E2E acceptance. No user environment exports or application dependency installs.',{'project':_str,'routes':_strings,'widths':{'type':'array','items':{'type':'integer'}},'height':{'type':'integer'},'visible':{'type':'boolean'},'full_page':{'type':'boolean'}},['project'])
 _schema('verification_reservation_status','Inspect the current managed verification reservation and process ownership; do not poll repeatedly.',{},[])
 _schema('recover_verification_reservation','Clear an interrupted reservation only after developer explicitly confirms all owned test processes have terminated. Never terminate arbitrary processes or mark evidence passed.',{'developer_confirmed':{'type':'boolean'}},['developer_confirmed'])
@@ -454,6 +455,12 @@ def inspect_web_application(project,routes=None,widths=None,height=900,visible=F
     if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
     import visual_web
     return _standalone_verification('visual_web',project,lambda:visual_web.run(ROOT,project,routes=routes,widths=widths,height=height,visible=visible,full_page=full_page))
+
+
+def explore_web_application(project,routes=None,seconds=60,seed=None,visible=False):
+    if not _authorized_delegate():return response('blocked',reason='Lead MCP authorization missing')
+    import web_explorer
+    return _standalone_verification('visual_web',project,lambda:web_explorer.run(ROOT,project,routes=routes,seconds=seconds,seed=seed,visible=visible))
 
 
 def run_project_web_tests(project=None,visible=False,*,allow_docker=False,docker_approval_quote='',_docker_grant=None,test_filter=None,browser_project=None,timeout_seconds=600,docker_fixture_contract=None):
@@ -3267,6 +3274,7 @@ CALLS={
        'compare_performance_benchmarks':lambda args:__import__('performance_engineering').compare(ROOT,**args),
        'browser_diagnose':lambda args:browser_diagnose(),
        'run_web_smoke':lambda args:run_web_smoke(args.get('visible',False)),
+       'explore_web_application':lambda args:explore_web_application(args.get('project'),args.get('routes'),args.get('seconds',60),args.get('seed'),args.get('visible',False)),
        'inspect_web_application':lambda args:inspect_web_application(args.get('project'),args.get('routes'),args.get('widths'),args.get('height',900),args.get('visible',False),args.get('full_page',False)),
        'run_project_web_tests':_standalone_web_call,
        'start_existing_emulator':lambda args:start_existing_emulator(args.get('name','')),
@@ -3296,7 +3304,7 @@ def compact_tool_response(name,out,args):
     if not isinstance(out,dict):return out
     compact_tools={
         'run_task_acceptance_check','verify_delegated_backend_task','run_backend_tests',
-        'run_project_web_tests','inspect_web_application','run_maestro_tests',
+        'run_project_web_tests','inspect_web_application','explore_web_application','run_maestro_tests',
         'run_http_smoke','run_local_api_checks','run_web_smoke',
     }
     if name in compact_tools:
@@ -3485,7 +3493,7 @@ def verification_reply_deadline(req):
         kind=args.get('kind')
     else:
         kind={'run_project_web_tests':'web','run_backend_tests':'backend',
-              'run_native_project_tests':'native','inspect_web_application':'visual_web'}.get(name)
+              'run_native_project_tests':'native','inspect_web_application':'visual_web','explore_web_application':'visual_web'}.get(name)
     limit=args.get('timeout_seconds',600)
     if type(limit) is not int or limit<1 or limit>MAX_BROWSER_TIMEOUT_SECONDS:return None
     if kind=='web':return limit+540
@@ -3630,7 +3638,7 @@ def main():
                         elif entry:entry.set()
                     continue
                 if 'id' not in req:continue
-                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application','run_performance_benchmark'):
+                if req.get('method')=='tools/call' and OFFLINE_MCP_ALIASES.get(req.get('params',{}).get('name'),req.get('params',{}).get('name')) in ('wait_for_builder','validate_evolution','run_native_project_tests','run_task_acceptance_check','run_project_web_tests','run_backend_tests','inspect_web_application','explore_web_application','run_performance_benchmark'):
                     event=Event()
                     is_builder_wait=req.get('params',{}).get('name')=='wait_for_builder'
                     args=req.get('params',{}).get('arguments')

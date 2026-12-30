@@ -94,7 +94,7 @@ def changed_paths(root, rd, previous, reported=(), *, after=None):
 
 
 CORRECTION_GUIDANCE=('For each defect in this correction, make the same mistake impossible or make it fail a check: first choose a design or type '
-    'that rules it out, otherwise a lint rule, otherwise a test. See a new test fail on the defect before you fix it. Look for the same mistake '
+    'that rules it out, otherwise a lint rule whose message names the cause and the right way, otherwise a test. Forbid only what is always wrong. See a new test fail on the defect before you fix it. Look for the same mistake '
     'elsewhere in the project and correct it too. Name each check in your summary as path::test name. ')
 
 

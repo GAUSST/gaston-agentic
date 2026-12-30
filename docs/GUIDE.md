@@ -148,6 +148,25 @@ must remain visible. See [backend and native test configuration](BACKEND_VERIFIC
 for executable contracts and evidence rules. The [compatibility table](#technology-compatibility)
 explains which test adapters are built in.
 
+Work is accepted only when nothing is left open without a decision:
+
+- What the Builder reports as a risk, unfinished code, skipped tests, switched-off
+  checks, comments that excuse a shortcut and "known limits" sections are finished
+  first. The Lead names to you what truly has to stay open, with the reason.
+- Each requirement points to a test that passed and shows the change. The Lead tells
+  you which ones it could only inspect.
+- Each correction leaves a check behind, so that the same mistake cannot return.
+- Changed screens of a local Vite or static website are used the way people do: Gaston
+  opens the pages, clicks, types unusual values, goes back and reloads. Problems come
+  with their steps and a picture, and the next run repeats those steps first. Without
+  a backend started for the check, changes are not sent, so your data stays untouched.
+  This finds problems; it does not prove that there are none.
+
+This applies to work that starts after the update. Gaston gives results in the
+conversation and writes no report files. Its old `SUMMARY.md` files and old browser
+recordings in its private folder are removed at the next `dev`; your own documents
+are never touched.
+
 For capacity questions, tell the Lead your expected users, peak load and response time
 goals. Load tests run only on request, against a local test service, never
 production. Results apply to the measured workload; Gaston states its assumptions and

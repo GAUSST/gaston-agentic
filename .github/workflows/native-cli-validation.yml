@@ -234,10 +234,11 @@ jobs:
           fi
           command -v Xvfb xauth ffmpeg ffplay
       - name: Real Vite and Chromium integration
-        timeout-minutes: 3
+        timeout-minutes: 5
         if: runner.os == 'Linux' && matrix.python-version == '3.11'
         run: |
           GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic xvfb-run -a python -m unittest discover -s .agentic -p 'test_central_visual_web.py' -v
+          GASTON_LIVE_WEB_MODULES="$RUNNER_TEMP/gaston-live-web/node_modules" PYTHONPATH=.agentic python -m unittest discover -s .agentic -p 'test_web_explorer.py' -v
       - name: Real isolated PostgreSQL backend, API and browser fixture
         timeout-minutes: 5
         if: runner.os == 'Linux' && matrix.python-version == '3.11'

@@ -725,6 +725,7 @@ CODEX_LEAD_PARITY_V1=frozenset({
     'delegation_status',
     'environment_status',
     'explain_test_changes',
+    'explore_web_application',
     'extend_task_scope',
     'extend_work_plan',
     'finalize_delegated_task',
@@ -848,7 +849,9 @@ LEAD_FINISH_GUIDANCE = (
     'The developer must be able to trust the result without checking it. Every open point the Builder reports or Gaston finds is work to '
     'finish, not text to pass on: send back what can be done, and leave open only what truly needs the developer. Turn each correction into '
     'a lasting check: a design or type that rules the mistake out, a lint rule, or a test. For a new application set up strict type and lint '
-    'rules that fail its checks, before the features. For state, money and concurrency ask for property-based tests with generated inputs. '
+    'rules that fail its checks, before the features, with the boundaries between its parts as import rules. For state, money and concurrency ask for property-based tests with generated inputs. '
+    'When screens of a web application changed, use explore_web_application on the finished work: it clicks and types like a person, keeps the steps to each problem '
+    'and a map of its pages and controls in local/app-maps, which later work builds on. '
     'Prove each requirement with a passing test; observe it in the running product when no test can show it. '
     'Give results in the conversation, first what works, then the few points left open. Do not create Markdown reports, status files, plans '
     'or handoff documents in the project unless the developer asks for one; Gaston keeps plans and evidence itself. '
@@ -1765,7 +1768,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'Report only actual changed files. ' + FINISH_GUIDANCE +
       'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. For a blocked result, state the exact failed operation, concrete error or missing prerequisite; do not return an unexplained no-op. If already satisfied, cite concrete source and test evidence. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'When the work is finished, end with JSON conforming to the provided schema.\n\nTASK:\n'
-      + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2) + __import__('ui_quality').design_brief(ROOT,task.get('write_scope',[]))
+      + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2) + __import__('ui_quality').design_brief(ROOT,task.get('write_scope',[])) + __import__('web_explorer').map_text(ROOT,task.get('write_scope',[]))
       + ('\nLEAD REQUESTED CORRECTION:\n' + repair if repair else '')
     )
 

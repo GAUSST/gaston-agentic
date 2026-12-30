@@ -58,6 +58,8 @@ WHAT={
     'stated_limit':'A document describes this limit instead of removing it.',
     'new_document':'A new document that the request does not name.',
     'correction':'A correction that needs a lasting check.',
+    'app_problem':'Found by using the application.',
+    'not_explored':'Nobody has used the application since its last change.',
 }
 HOW=('Settle every point with open_points={id:{result,note,proof}}. First have the work finished: a point found in a file disappears once the '
      'file is corrected. result=done needs proof. result=fine means there is nothing to finish; note says why, for a correction why no '
@@ -121,8 +123,8 @@ def points_in(name,text):
     return list(_code_points(name,text)) if is_source(name) else []
 
 
-def _project_files(root):
-    """Source and documents of the project, without packages, output and private state."""
+def project_files(root,everything=False):
+    """Source and documents of the project, or all of its files, without packages, output and private state."""
     import workspace_snapshot
     from code_quality import is_source
     from stack_inventory import is_dependency_copy
@@ -135,7 +137,7 @@ def _project_files(root):
             dirs[:]=[];continue
         for name in names:
             relative=(inside/name).as_posix()
-            if not workspace_snapshot.excluded(relative) and (is_source(name) or Path(name).suffix.lower() in DOCUMENTS):yield relative
+            if not workspace_snapshot.excluded(relative) and (everything or is_source(name) or Path(name).suffix.lower() in DOCUMENTS):yield relative
         if time.monotonic()>deadline:raise TimeoutError
 
 
@@ -143,12 +145,13 @@ def remember(root,folder):
     """Record what was already open, so that a task only answers for its own work."""
     root=Path(root).resolve();known={};names=[];complete=True
     try:
-        for name in _project_files(root):
+        for name in project_files(root):
             names.append(name)
             found=Counter(p['id'] for p in points_in(name,_text(root/name)))
             if found:known[name]=dict(found)
     except (OSError,TimeoutError):complete=False
-    orch.put(Path(folder)/BEFORE,{'recorded_at':time.time(),'complete':complete,'points':known,'files':names})
+    import web_explorer
+    orch.put(Path(folder)/BEFORE,{'recorded_at':time.time(),'complete':complete,'points':known,'files':names,'app_problems':web_explorer.known_problems(root)})
 
 
 def _tasks(folder):
@@ -219,16 +222,46 @@ def corrections(folder):
     return [_point('correction',f"{folder.name} revision {r.get('number')}",r['feedback']) for r in sorted(rows,key=lambda r:r.get('number') or 0)]
 
 
-def points(root,folder):
+def _app_points(root,folder,before):
+    """What using the web applications that this work changed has shown."""
+    import design_review,web_explorer,workspace_checks
+    from code_quality import is_source
+    screens={name for name in _changed(folder) if design_review.is_screen(root,name)}
+    # Logic can break a page as well. Around an application at the top, any other code may lie.
+    logic={name for name in _changed(folder) if is_source(name) and not is_test(name)}
+    if not screens and not logic:return []
+    projects=workspace_checks.web_projects(root)
+    found=[]
+    for project in sorted({p for name in screens|logic if (p:=web_explorer.owner(root,name,projects)) and (p!='.' or name in screens)}):
+        if not web_explorer.available(root,project):continue
+        row=web_explorer.record(root,project);source=web_explorer.fingerprint(root,project)
+        if row.get('source')!=source:
+            # The decision not to explore belongs to this source only.
+            found.append({**_point('not_explored',project,f'Run explore_web_application(project="{project}") on the finished work.'),'id':_identity('not_explored',project,source)})
+            continue
+        old=set(before.get('app_problems',{}).get(project,[]))
+        for problem in row.get('problems',[]):
+            if problem['key'] in old:continue
+            found.append({**_point('app_problem',project,web_explorer.KINDS.get(problem['kind'],problem['kind'])+': '+problem['text']+' | '+problem['page']+' | '+', '.join(problem.get('how',[])[-6:])),
+                          'id':_identity('app_problem',project,problem['key'])})
+    return found
+
+
+def points(root,folder,*,application=True):
     root=Path(root).resolve();folder=Path(folder);tasks=_tasks(folder);before=_before(tasks)
     if before is None:return []
     found=_file_points(root,folder,tasks,before)
+    if application:found+=_app_points(root,folder,before)
     for task in tasks:
         if (task/BEFORE).is_file():found+=_remarks(task)+corrections(task)
     return list({p['id']:p for p in found}.values())
 
 
-def _is_test(name):
+def usual_document(name):
+    return Path(name).suffix.lower() in DOCUMENTS and Path(name).stem.lower() in _USUAL_DOCUMENTS
+
+
+def is_test(name):
     file=Path(name).name.lower()
     return orch.test_path(name) or bool(re.search(r'(?:[._-](?:test|spec|tests)\.[a-z]+$)|(?:tests?\.(?:php|cs|swift|scala)$)|\.feature$',file))
 
@@ -274,7 +307,7 @@ def check_proof(root,proof,passing=None,changed=()):
         if (root/name).is_symlink() or not (root/name).resolve().is_relative_to(root) or Path(name).parts[0] in ('.gaston','.agentic','.git'):
             raise ValueError('Proof must be a file of the project: '+name)
         if len(text)<3 or text not in _text(root/name):raise ValueError(f'{name} does not contain: {text or "(nothing given)"}')
-        if not _is_test(name):return 'file'
+        if not is_test(name):return 'file'
         matching=[n for n in names if text.casefold() in n.casefold()]
         if matching:return judged(matching)
         return 'test' if _covers(suites,name,text) else 'unproven test'
@@ -318,7 +351,8 @@ def report(root,folder,*,final=False,evidence=None):
     if not required(folder):return {'status':'not_required'}
     tasks=_tasks(folder);rows=_settled(tasks);waiting=[];left=[];fine=0;passing=None
     if final:passing=_passing(folder,acceptance_audit.current(folder) if evidence is None else evidence)
-    for point in points(root,folder):
+    # An application is used once it is whole, not after each slice.
+    for point in points(root,folder,application=final):
         row=rows.get(point['id']);why=_open_point(root,point,row,passing)
         if why:waiting.append({**point,'needs':WHAT[point['kind']]+(' '+why if row else '')})
         elif row['result']=='left_open':left.append({'text':point['text'],'where':point['where'],'note':row['note']})
@@ -371,7 +405,7 @@ def record(root,folder,decisions=None,proofs=None):
             wrong.append(f'{key}: note must say why this is {value["result"]}');continue
         if value['result']=='done':
             if point['kind'] not in ('builder_remark','correction'):
-                wrong.append(f"{key}: still in {point['where']}. Correct the file; the point then disappears");continue
+                wrong.append(f'{key}: still in {point['where']}. '+('Run it; ' if point['kind']=='not_explored' else 'Correct it and explore again; ' if point['kind']=='app_problem' else 'Correct the file; ')+'the point then disappears');continue
             if not isinstance(proof,list) or not proof:
                 wrong.append(f'{key}: done needs proof');continue
             try:
