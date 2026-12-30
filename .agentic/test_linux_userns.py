@@ -279,6 +279,14 @@ class CleanUpTests(unittest.TestCase):
         self.assertEqual((result, self.asked, self.machine.calls), ('kept', [], []))
         self.assertIn(str(other), said)
 
+    def test_a_project_below_a_hidden_folder_keeps_it(self):
+        self.project(self.home/'.worktrees/other')
+        self.assertEqual(self.clean(True)[0], 'kept')
+
+    def test_copies_inside_gastons_own_state_do_not_count(self):
+        self.project(self.home/'.gaston/local/candidate')
+        self.assertEqual(self.clean(True)[0], 'removed')
+
     def test_projects_elsewhere_are_known_from_the_assistants(self):
         for name, text in (('.claude.json', '{"projects": {"%s": {}}}'), ('.codex/config.toml', '[projects."%s"]\ntrust_level = "trusted"\n')):
             with self.subTest(source=name):

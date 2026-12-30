@@ -262,8 +262,11 @@ def _folders_of_assistants():
         pass
 
 
-# Packages and build output hold thousands of folders and no projects of their own.
-SKIPPED_FOLDERS = frozenset({'node_modules', 'vendor', 'venv', 'site-packages', '__pycache__', 'build', 'dist', 'target', 'Pods'})
+# Packages, caches, build output and Gaston's own state hold thousands of folders and no
+# projects of their own. Other hidden folders are searched: worktrees often live in one.
+SKIPPED_FOLDERS = frozenset({'node_modules', 'vendor', 'venv', 'site-packages', '__pycache__', 'build', 'dist', 'target', 'Pods',
+                             '.git', '.gaston', '.agentic', '.venv', '.tox', '.cache', '.npm', '.pnpm-store', '.nvm', '.gradle', '.m2',
+                             '.cargo', '.rustup', '.pub-cache', '.android', '.Trash'})
 
 
 def other_projects(root: Path, *, seconds: float = 5) -> tuple[list[Path], bool]:
@@ -292,8 +295,8 @@ def other_projects(root: Path, *, seconds: float = 5) -> tuple[list[Path], bool]
                 if folder.resolve() != root and _uses_gaston(folder):
                     return [folder], True
                 with os.scandir(folder) as entries:
-                    waiting.extend(Path(entry.path) for entry in entries if not entry.name.startswith('.')
-                                   and entry.name not in SKIPPED_FOLDERS and entry.is_dir(follow_symlinks=False))
+                    waiting.extend(Path(entry.path) for entry in entries
+                                   if entry.name not in SKIPPED_FOLDERS and entry.is_dir(follow_symlinks=False))
             except OSError:
                 complete = False
     return [], complete
