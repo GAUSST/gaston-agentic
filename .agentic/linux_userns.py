@@ -16,12 +16,15 @@ Detection reads the setting itself, never the distribution name or version.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 import terminal_ui as ui
 
@@ -235,6 +238,107 @@ def uninstall_notice() -> str | None:
                        'uses Gaston any more, remove it with: '
                        + '; '.join(shlex.join(('sudo', *command)) for command in REMOVE_PERMISSION))
     return '\n'.join(notices) or None
+
+
+def _uses_gaston(folder: Path) -> bool:
+    # A checkout of Gaston's own source has a launcher too, but no configuration.
+    return (folder/'.gaston/project.json').is_file() or (
+        (folder/'.agentic/launcher.py').is_file() and (folder/'.agentic/config.json').is_file())
+
+
+def _folders_of_assistants():
+    """Folders that Claude Code and Codex were used in, wherever they are."""
+    home = Path.home()
+    configured = os.environ.get('CLAUDE_CONFIG_DIR')
+    try:
+        projects = json.loads(((Path(configured) if configured else home)/'.claude.json').read_text(encoding='utf-8')).get('projects')
+        yield from projects if isinstance(projects, dict) else ()
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        text = (Path(os.environ.get('CODEX_HOME') or home/'.codex')/'config.toml').read_text(encoding='utf-8')
+        yield from (json.loads(name) for name in re.findall(r'^\[projects\.("(?:[^"\\]|\\.)*")\]', text, re.M))
+    except (OSError, ValueError):
+        pass
+
+
+# Packages, caches, build output and Gaston's own state hold thousands of folders and no
+# projects of their own. Other hidden folders are searched: worktrees often live in one.
+SKIPPED_FOLDERS = frozenset({'node_modules', 'vendor', 'venv', 'site-packages', '__pycache__', 'build', 'dist', 'target', 'Pods',
+                             '.git', '.gaston', '.agentic', '.venv', '.tox', '.cache', '.npm', '.pnpm-store', '.nvm', '.gradle', '.m2',
+                             '.cargo', '.rustup', '.pub-cache', '.android', '.Trash'})
+
+
+def other_projects(root: Path, *, seconds: float = 5) -> tuple[list[Path], bool]:
+    """Other projects of this account that use Gaston, and whether every place was looked at.
+
+    There is no list of projects. The assistants' own lists cover other disks;
+    the home folder covers projects they have forgotten. One is enough to know.
+    """
+    root = Path(root).resolve()
+    for name in _folders_of_assistants():
+        try:
+            folder = Path(name).resolve()
+            if folder != root and _uses_gaston(folder):
+                return [folder], True
+        except (OSError, TypeError, ValueError):
+            continue
+    end, waiting, complete = time.monotonic() + seconds, [Path.home()], True
+    while waiting:
+        if time.monotonic() > end:
+            return [], False
+        folders, waiting = waiting, []
+        for folder in folders:
+            if time.monotonic() > end:
+                return [], False
+            try:
+                if folder.resolve() != root and _uses_gaston(folder):
+                    return [folder], True
+                with os.scandir(folder) as entries:
+                    waiting.extend(Path(entry.path) for entry in entries
+                                   if entry.name not in SKIPPED_FOLDERS and entry.is_dir(follow_symlinks=False))
+            except OSError:
+                complete = False
+    return [], complete
+
+
+def clean_up(root: Path, *, interactive: bool, ask, output=print) -> str:
+    """After an uninstall: undo Gaston's changes to this machine when no project needs them.
+
+    Every project shares them, so another project keeps them. sudo runs only
+    after a yes. Without a terminal or sudo the commands are printed instead.
+    """
+    notice = uninstall_notice()
+    if not notice:
+        return 'nothing'
+    others, complete = other_projects(root)
+    if others:
+        output(f'What Gaston set up on this machine for isolated checks stays: {others[0]} still uses Gaston. '
+               'Uninstalling the last project offers to remove it.')
+        return 'kept'
+    if not interactive or not sys.stdin.isatty() or not shutil.which('sudo'):
+        output(notice)
+        return 'manual'
+    restore = OLD_CONFIG_FILE.exists()
+    output('')
+    output('No other project of your account uses Gaston.' if complete else
+           'No other Gaston project was found, but not every folder could be checked.')
+    output('Gaston’s changes to this machine can go too:')
+    if PROFILE_FILE.exists() or LAUNCHER.exists():
+        output(f'  - its permission for isolated checks ({PROFILE_FILE} and {LAUNCHER})')
+    if restore:
+        output(f'  - {OLD_CONFIG_FILE}, which turns off an Ubuntu protection; the protection comes back on')
+    if not ask('Remove them now? (sudo may ask for your password)', default=complete, interactive=True):
+        output(notice)
+        return 'declined'
+    # One password check first, so a refused password is not asked for by every command.
+    if _sudo('-v'):
+        _remove_permission()
+        if restore and _sudo('sysctl', '-w', SETTING + '=1'):
+            _sudo('rm', '-f', str(OLD_CONFIG_FILE))
+    remaining = uninstall_notice()
+    output('That did not work. ' + remaining if remaining else 'Gaston’s changes to this machine are removed.')
+    return 'failed' if remaining else 'removed'
 
 
 def _write(path: Path, text: str, mode: str) -> bool:

@@ -39,8 +39,12 @@ creates the adapter only; run interactive setup before starting the agents.
 On a machine without Claude Code or Codex, setup first asks which one you have an
 account for, offers its official installer and opens its own sign-in. One is enough.
 
-Press Enter to accept the whole plan, type a number to change one line, or `q` to
-leave without saving anything. Saved models and reasoning levels are never changed
+Move with the up and down arrow keys and press Enter to choose. The marker starts on
+"Set it up", so one Enter accepts the whole plan. "Change something" lists the lines of
+the plan, and Esc goes back. In lists with switches, Space turns a line on or off.
+"Cancel" leaves without saving anything. `dev models`, `dev uninstall` and the other
+questions work the same way. A terminal that cannot move its cursor, such as one with
+`TERM=dumb`, gets the same questions with typed answers. Saved models and reasoning levels are never changed
 for you: one that is no longer available has to be chosen again.
 
 After Enter, Gaston first asks what only you can answer: a missing system package, a
@@ -50,6 +54,14 @@ without questions. The output of each command goes to `.gaston/local/setup.log`.
 If a test tool cannot be installed, for example because a company network refuses the
 download, setup names the cause and Gaston still opens. The checks that need the tool
 are reported as blocked, never as passed, until you run `dev init` again.
+
+A project can also start as an empty folder. There is nothing to test yet, so setup
+installs no test tools and says so. When the Lead or Builder adds a web app, a mobile
+app or a database, Gaston installs the matching tools in the background, and the Lead
+tells you when they are ready or why they failed. Browser checks wait until the
+installation is finished. The Lead's own browser joins at the next `dev`, which also
+offers another try after a failure. To decide each time yourself, open the "Test
+tools" line of the plan and switch off "for applications added later".
 
 Extras are off unless you add them: a local development database, pgAdmin or MySQL
 Workbench, and accessibility checks. Running `dev init` again on a project that is
@@ -300,7 +312,8 @@ profile gaston-isolation /usr/local/libexec/gaston-isolation flags=(attach_disco
 and loads it with `sudo apparmor_parser -r /etc/apparmor.d/gaston-isolation`. It is loaded again at
 every start of the machine.
 
-To remove it:
+`dev uninstall` offers to remove it when no other project of your account uses Gaston.
+To remove it by hand:
 
 ```bash
 sudo apparmor_parser -R /etc/apparmor.d/gaston-isolation
@@ -316,6 +329,7 @@ one of them cannot be completed on that machine.
 |---|---|
 | Setup interrupted | If the project already worked, plain `dev` rechecks the saved setup, opens, and names what is still not installed. Otherwise run `dev init` again: accepted choices are saved, and only what is missing is listed. |
 | A tool could not be installed | Setup names the cause; details are in `.gaston/local/setup.log`. Choose "try again", or run `dev init` later. |
+| Browser, database or mobile tests are blocked because a tool is missing | Close the conversation and run `dev`: it names the missing tool and offers to install it. The log of an installation in the background is `.gaston/local/test-tools.log`. |
 | Missing provider or unsupported model | Sign in through the relevant native CLI; select an accessible exact model with `dev models`. |
 | Serena missing on a fresh setup | Run `dev init` again to retry the private installation, or provide an existing compatible CLI, then resume setup. |
 | Serena stops responding during work | Diagnose its actual MCP startup/call evidence; use native source tools while it is unavailable. Do not treat this as a Builder failure. |
@@ -331,7 +345,8 @@ needs your answer, `dev update` names it and the next `dev` asks about it once:
 
 - the Ubuntu setting for isolated checks;
 - your approval of Gaston's hooks in Codex, once for each project;
-- Serena, if the project was set up before it became standard.
+- Serena, if the project was set up before it became standard;
+- test tools for applications the project gained after its setup.
 
 Nothing changes without a yes, and Gaston keeps working after a no. Run `dev init` to
 be asked again.
@@ -350,6 +365,8 @@ previous version when available. See [release details](UPDATES.md).
 `dev uninstall` previews the operation. Keeping project context is the default;
 explicit erase requires additional confirmation. It does not delete unrelated
 application source, independently installed tools, or persistent database data.
+On Linux, uninstalling the last project also offers to remove Gaston's permission for
+isolated checks. It is shared by every project, so it stays while another one uses Gaston.
 Close managed sessions before uninstalling.
 
 ## Trust and scope

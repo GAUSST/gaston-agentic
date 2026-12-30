@@ -12,6 +12,7 @@ from unittest.mock import patch
 import linux_userns
 import model_menu
 import network_isolation
+import project_tools
 import setup_flow
 import setup_wizard
 import terminal_ui
@@ -246,10 +247,35 @@ class FirstRunTests(SetupCase):
         self.assertIn('45 × ', self.output)
         self.assertRegex(self.output, r'site00, site01, site02, \+42 more')
 
-    def test_an_empty_folder_has_no_database_or_test_questions(self):
+    def test_an_empty_folder_says_that_test_tools_follow_with_the_applications(self):
         self.setup('', 'q')
         self.assertNotIn('Database', self.output)
-        self.assertNotIn('Test tools', self.output)
+        self.assertIn('Test tools        added when an application needs them', self.output)
+        self.assertIn('No test tools were needed yet', self.output)
+        self.assertIn('Gaston installs its test tools in the background', ' '.join(self.output.split()))
+        self.assertEqual(self.installs, ['serena'])
+        self.assertIs(self.saved()['preferences'][project_tools.LATER], True)
+        self.assertEqual(project_tools.read(self.root), {})  # Nothing is settled for later applications.
+
+    def test_later_test_tools_can_be_switched_off(self):
+        line = self.line_of_test_tools()
+        self.setup(line, '1', '', '', 'q')
+        self.assertIn('dev names the test tools it needs', self.output)
+        self.assertIs(self.saved()['preferences'][project_tools.LATER], False)
+        self.assertEqual(self.saved()['preferences'].get('setup_skipped_tests'), [])
+
+    def line_of_test_tools(self):
+        self.setup('q')
+        return re.search(r'(\d)  Test tools', self.output)[1]
+
+    def test_the_plan_records_what_it_settled(self):
+        self.add_web()
+        self.broken['browser'] = 'Error: https://cdn.example.com/x.zip 403'
+        self.setup('', 'q')
+        row = project_tools.read(self.root)['browser']
+        self.assertEqual((row['status'], row['told']), ('failed', True))
+        self.assertIn('cdn.example.com refused the download', row['reason'])
+        self.assertNotIn('database', project_tools.read(self.root))
 
     def test_without_a_terminal_it_only_reports(self):
         self.add_java()
@@ -328,6 +354,53 @@ class ChangeTests(SetupCase):
         self.assertFalse(self.setup('', '', config=SAVED))
         self.assertEqual(self.saved()['models'], {**self.saved()['models'], **SAVED['models']})
         self.assertFalse(self.saved()['preferences']['models_configured'])
+
+
+class MenuTests(SetupCase):
+    """The same plan in a terminal with arrow keys."""
+
+    def pick(self, *answers, **options):
+        """Answer each menu with the label to choose; a set answers a list of switches."""
+        left, self.menus = list(answers), []
+
+        def select(rows, *, escape=None, **_):
+            rows = list(rows)
+            self.menus.append([row[1] for row in rows])
+            wanted = left.pop(0)
+            return escape if wanted == 'Esc' else next(row[0] for row in rows if row[1] == wanted)
+
+        def toggle(rows, chosen, **_):
+            self.menus.append([row[1] for row in rows])
+            return {row[0] for row in rows if row[1] in left.pop(0)} if left else set(chosen)
+        menu = setup_flow.menu
+        with patch.object(menu, 'available', return_value=True), patch.object(menu, 'select', side_effect=select), \
+                patch.object(menu, 'toggle', side_effect=toggle):
+            result = self.setup(**options)
+        self.assertEqual(left, [])
+        return result
+
+    def test_the_first_choice_accepts_the_plan(self):
+        self.assertEqual(self.pick('Set it up', 'Start Gaston'), setup_flow.START)
+        self.assertEqual(self.menus[0], ['Set it up', 'Change something', 'Cancel'])
+        self.assertEqual(self.prompts, [])
+
+    def test_cancelling_saves_nothing(self):
+        self.pick('Cancel')
+        self.assertFalse(self.config_file.exists())
+
+    def test_a_setting_is_changed_and_the_plan_comes_back(self):
+        self.pick('Change something', 'Language', 'Français', 'Configurer', 'Fermer')
+        self.assertEqual(self.saved()['preferences']['setup_language'], 'fr')
+
+    def test_going_back_changes_nothing(self):
+        self.pick('Change something', 'Esc', 'Cancel')
+        self.assertFalse(self.config_file.exists())
+
+    def test_an_old_line_number_never_accepts_the_plan(self):
+        with patch.object(setup_flow.menu, 'select') as select:
+            setup_flow.Setup.pick({'': 'set it up', 'c': 'change', 'q': 'cancel'})
+        self.assertEqual(select.call_args.kwargs['letters']['4'], 'c')
+        self.assertFalse(select.call_args.kwargs['numbers'])
 
 
 class LaterRunTests(SetupCase):

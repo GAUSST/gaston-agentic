@@ -92,6 +92,55 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(narrow['accessibility']['status'],'not_available')
 
     @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_signs_of_a_basic_look_are_measured(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        page='<!doctype html><meta charset="utf-8"><style>%s</style><body>%s</body>'
+        (site/'index.html').write_text(page % ('li::before{content:"\\2713"}','<h1 style="font-size:18px">Requests</h1><p>Several open requests</p><ul><li>Done</li></ul>'
+            '<button>Sort \u2191</button><select name="house"><option>All</option></select><small style="font-size:10px">tiny</small>'
+            '<img src="/none.png" alt="Lobby" width="80" height="80">'),encoding='utf8')
+        (site/'good.html').write_text(page % ('body{font-family:Arial;font-size:16px}h1{font-size:40px}select,button{appearance:none;border:1px solid #ccc;font:inherit}',
+            '<h1>Requests</h1><p>Several open requests \u2013 5 \u00d7 2, 20 \u20ac</p><button><svg width="16" height="16"><circle cx="8" cy="8" r="7"/></svg> Sort</button>'
+            '<select name="house"><option>All</option></select>'),encoding='utf8')
+        result=visual_web.run(self.root,'plain',routes=['/','/good.html'],widths=[1440])
+        self.assertEqual(len(result['screenshots']),2,result)
+        basic,good=(row['diagnostics']['basicLookSigns'] for row in result['screenshots'])
+        self.assertEqual(set(basic),{'typedCharactersAsIcons','browserDefaultControls','browserDefaultFont','textBelow12px','missingPictures','flatTypeScale'})
+        self.assertEqual(basic['typedCharactersAsIcons']['count'],2)
+        self.assertEqual(good,{})
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_motion_is_filmed_and_measured(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        page='<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16px Arial}section{height:900px}%s</style><body>%s</body>'
+        (site/'index.html').write_text(page % (
+            '@keyframes arrive{from{transform:translateY(40px)}}@keyframes grow{from{width:10px}}@keyframes turn{to{rotate:360deg}}'
+            'h1{animation:arrive .8s}hr{width:200px;animation:grow .5s}i{display:block;width:20px;height:20px;animation:turn 2s linear infinite}.late{opacity:0}',
+            '<h1>Moving fixture</h1><hr><i></i><section></section><p class="late">Never shown to anyone</p><section></section>'),encoding='utf8')
+        (site/'calm.html').write_text(page % (
+            '@media(prefers-reduced-motion:no-preference){@keyframes arrive{from{transform:translateY(40px)}}h1{animation:arrive .8s}}',
+            '<h1>Calm fixture</h1><p>Short page</p>'),encoding='utf8')
+        result=visual_web.run(self.root,'plain',routes=['/','/calm.html'],widths=[800],full_page=True)
+        self.assertEqual(result['status'],'pass',result)
+        busy,calm=result['motion']
+        self.assertEqual((busy['status'],calm['status']),('completed','completed'),result['motion'])
+        self.assertGreaterEqual(busy['opening']['moves']['transform']['longestMs'],800)
+        self.assertEqual(busy['animatesLayout'],['width'])
+        self.assertEqual(busy['movesByItself'],['rotate'])
+        self.assertEqual(busy['hiddenTextAfterScroll'],{'count':1,'examples':['Never shown to anyone']})
+        self.assertIn('transform',busy['withReducedMotion']['moves'])
+        self.assertIn('transform',calm['opening']['moves'])
+        self.assertEqual(calm['withReducedMotion']['moves'],[])
+        self.assertEqual(calm['animatesLayout'],[])
+        self.assertEqual(len(busy['files']),10)
+        self.assertEqual(len(calm['files']),5)
+        for name in busy['files']+calm['files']:
+            self.assertEqual((self.root/name).read_bytes()[:3],b'\xff\xd8\xff')
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
     def test_real_axe_diagnostics_find_unlabelled_button(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         site=self.root/'plain';site.mkdir()

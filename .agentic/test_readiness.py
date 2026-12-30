@@ -15,6 +15,7 @@ import central_update
 import linux_userns
 import native_hooks
 import network_isolation
+import project_tools
 import readiness
 import serena_tools
 import setup_flow
@@ -27,16 +28,16 @@ SETUP_ONLY = {
     'question: Sign in to {agent.capitalize()} now?': 'the provider reports a missing sign-in when dev starts it',
     'ui_quality.reconcile': 'dev update and dev run it too',
     'install_agent': 'dev names a missing provider and stops',
-    'host_setup.install': 'system packages of chosen test tools; a blocked check names them',
-    'host_setup.offer_docker_start': 'part of the database tests chosen during setup',
-    'host_setup.offer_mac_docker_install': 'part of the database tests chosen during setup',
+    'host_setup.install': 'the test_tools step asks for the same packages',
+    'host_setup.offer_docker_start': 'the test_tools step asks the same',
+    'host_setup.offer_mac_docker_install': 'the test_tools step asks the same',
     'host_setup.offer_pgadmin': 'optional desktop program',
     'host_setup.offer_workbench': 'optional desktop program',
     'native_stack.install_dependencies': "the project's own dependencies, which a project in use already manages",
     'self.development_database().provision': 'optional database chosen per project',
-    'self.maestro_setup': 'part of the mobile tests chosen during setup',
-    'self.playwright_setup': 'part of the browser tests chosen during setup',
-    'database_check': 'tests a database engine chosen during setup',
+    'self.maestro_setup': 'the test_tools step runs the same job',
+    'self.playwright_setup': 'the test_tools step runs the same job',
+    'database_check': 'the test_tools step runs the same job',
     'install_native_hooks': 'dev update and dev refresh installed hooks',
     'choose_language': 'saved choice', 'select_database_engine': 'saved choice',
     'model_menu.pick_role_model': 'saved choice', 'model_menu.pick_effort': 'saved choice',
@@ -89,6 +90,7 @@ class Project(unittest.TestCase):
         (self.root/'.codex/hooks.json').write_text('{"version": 1}')
         self.turned_off = False
         self.blocked, self.approved, self.serena, self.asked = True, False, None, []
+        self.browser = False
         for item in (patch.dict(os.environ, {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(self.root),
                                              'GASTON_GLOBAL_HOME': str(self.machine), 'CODEX_HOME': str(base/'codex')}),
                      patch.object(linux_userns, 'restricted', side_effect=lambda: self.blocked),
@@ -100,6 +102,8 @@ class Project(unittest.TestCase):
                      patch('shutil.which', side_effect=lambda name, **_: name),
                      patch.object(serena_tools, 'executable', side_effect=lambda _root: self.serena),
                      patch.object(serena_tools, 'supported', side_effect=bool),
+                     patch('playwright_tools.setup_readiness', side_effect=lambda _root: {'Chromium': self.browser}),
+                     patch('playwright_tools.configure', side_effect=self.install_browser),
                      patch.object(setup_wizard, 'open_codex_hook_review', side_effect=self.review_hooks),
                      patch('session_store.Store.assert_no_unmanaged_native')):
             item.start()
@@ -113,6 +117,10 @@ class Project(unittest.TestCase):
             return 'declined'
         self.blocked = False
         return 'applied'
+
+    def install_browser(self, _root, **options):
+        self.assertTrue(options['approved'])
+        self.browser = True
 
     def review_hooks(self, _root):
         self.approved = True
@@ -147,7 +155,7 @@ class UpdatedProjectTests(Project):
         lines = self.announced()
         self.assertEqual(len(lines), 1 + len(readiness.STEPS), lines)
         self.assertIn('run dev', lines[0])
-        for word in ('Ubuntu', 'Codex', 'Serena'):
+        for word in ('Ubuntu', 'Codex', 'Serena', 'browser tests'):
             self.assertEqual(sum(word in line for line in lines), 1)
         self.assertEqual(self.saved_files(), before)
 
@@ -212,6 +220,7 @@ class UpdatedProjectTests(Project):
         self.start(answer=True)
         self.assertFalse(self.blocked)
         self.assertTrue(self.approved)
+        self.assertTrue(self.browser)
         self.assertFalse((self.machine/readiness.ANSWERS).exists())
 
     def test_nothing_is_asked_without_a_terminal_or_while_a_conversation_is_open(self):
@@ -221,7 +230,7 @@ class UpdatedProjectTests(Project):
         self.assertTrue(self.blocked)
 
     def test_a_ready_machine_sees_nothing(self):
-        self.blocked, self.approved, self.serena = False, True, '/bin/serena'
+        self.blocked, self.approved, self.serena, self.browser = False, True, '/bin/serena', True
         self.assertEqual((self.announced(), self.start()), ([], []))
 
     def test_an_unfinished_project_is_left_to_dev_init(self):
@@ -241,7 +250,11 @@ class SetupCoverageTests(unittest.TestCase):
     def test_setup_and_updates_use_the_same_steps(self):
         source = inspect.getsource(setup_flow.Setup)
         for step in readiness.STEPS:
-            self.assertIn(f'readiness.{step.name}(', source)
+            if step.name != 'test_tools':
+                self.assertIn(f'readiness.{step.name}(', source)
+        # This one works the other way round: it runs the jobs of the setup plan.
+        self.assertIn('setup.inspect_tests()', inspect.getsource(project_tools))
+        self.assertIn('self.inspect_tests()', source)
 
     def test_a_step_added_only_to_setup_is_noticed(self):
         # The shape PR 116 had: a direct offer inside dev init.

@@ -18,14 +18,139 @@ from platform_compat import popen_kwargs, stop_owned
 import web_acceptance as web
 import workspace_checks
 
+# Runs inside the page: notes what the browser animates, how evenly frames arrive and
+# what shifts, without knowing the project's animation library.
+MOTION_PROBE = r"""
+(() => {
+  const m = window.__gastonMotion = {moves:{}, frames:[], shift:0, ends:0, scripted:new Map()};
+  const seen = new WeakSet(), raf = window.requestAnimationFrame.bind(window), skip = ['offset','easing','composite','computedOffset'];
+  let last;
+  try {new PerformanceObserver(list => {for (const e of list.getEntries()) if (!e.hadRecentInput) m.shift += e.value;})
+    .observe({type:'layout-shift', buffered:true});} catch (_) {}
+  new MutationObserver(list => {for (const {target} of list) m.scripted.set(target, (m.scripted.get(target)||0)+1);})
+    .observe(document, {subtree:true, attributes:true, attributeFilter:['style']});
+  const tick = now => {
+    if (last) m.frames.push(now-last);
+    last = now;
+    for (const a of document.getAnimations()) {
+      if (seen.has(a) || !a.effect?.getKeyframes) continue;
+      seen.add(a);
+      const time = a.effect.getTiming(), scroll = a.timeline && !(a.timeline instanceof DocumentTimeline);
+      const names = a.effect.getKeyframes().flatMap(k => Object.keys(k)).filter(name => !skip.includes(name));
+      for (const name of new Set(names.map(name => /color|^fill$|^stroke$/i.test(name) ? 'colour' : name))) {
+        const move = m.moves[name] ??= {count:0, longestMs:0, endless:0, scrollLinked:0};
+        move.count++;
+        if (scroll) move.scrollLinked++;
+        else if (time.iterations === Infinity) move.endless++;
+        else if (Number.isFinite(time.duration)) {
+          move.longestMs = Math.max(move.longestMs, Math.round(time.duration));
+          m.ends = Math.max(m.ends, now+(time.delay||0)+time.duration*time.iterations);
+        }
+      }
+    }
+    raf(tick);
+  };
+  raf(tick);
+})();
+"""
+
 SCRIPT = r"""
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const cfg = JSON.parse(process.argv[1]);
 const { chromium } = require(cfg.module);
+const scrollThrough = async (page, delay, at) => {
+  const height = await page.evaluate(() => document.documentElement.scrollHeight-innerHeight);
+  const steps = Math.min(80, Math.ceil(height/120));
+  await page.mouse.move(Math.round(page.viewportSize().width/2), Math.round(page.viewportSize().height/2));
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.wheel(0, height/steps);
+    await page.waitForTimeout(delay);
+    if (at) await at(i, steps);
+  }
+  return Math.max(0, height);
+};
+const inspectMotion = async (page, context, route, width, prepareCapture) => {
+  const index = cfg.routes.indexOf(route), layout = /^(width|height|top|left|right|bottom|margin|padding|fontSize|lineHeight|letterSpacing|grid|flex|inset)/;
+  await page.setViewportSize({ width, height: cfg.height });
+  await page.addInitScript(cfg.motionProbe);
+  const open = async () => {
+    await page.goto(new URL(route, cfg.base).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForTimeout(2200);
+  };
+  const ready = async () => {
+    if (prepareCapture) await prepareCapture({page, context, route, width, height: cfg.height});
+    if (cfg.readySelector) await page.locator(cfg.readySelector).first().waitFor({state:'visible',timeout:15000});
+  };
+  const read = () => page.evaluate(() => {
+    const m = window.__gastonMotion, frames = m.frames.splice(0);
+    const result = {moves:m.moves, scriptedElements:[...m.scripted.values()].filter(n => n > 4).length,
+      frames:frames.length, lateFrames:frames.filter(ms => ms > 34).length, slowestFrameMs:Math.round(Math.max(0, ...frames)),
+      layoutShift:Math.round(m.shift*1000)/1000, endsMs:Math.round(m.ends)};
+    m.moves = {}; m.scripted.clear(); m.shift = 0; m.ends = 0;
+    return result;
+  });
+  const measure = async reducedMotion => {
+    await page.emulateMedia({reducedMotion});
+    await open();
+    const opening = await read();
+    await ready();
+    await read();
+    const height = await scrollThrough(page, 24);
+    await page.waitForTimeout(700);
+    const {endsMs, ...scrolling} = await read();
+    return {opening, scrolling, height};
+  };
+  const normal = await measure('no-preference');
+  const hiddenText = await page.evaluate(() => {
+    const found = [];
+    for (const el of document.body.querySelectorAll('*')) {
+      const text = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ').trim(), box = el.getBoundingClientRect();
+      if (!text || box.height < 8 || box.width < 8 || getComputedStyle(el).visibility !== 'visible' || el.closest('[inert],[aria-hidden="true"]')) continue;
+      let opacity = 1, off = false;
+      for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        opacity *= Number(style.opacity);
+        off ||= style.pointerEvents === 'none';
+      }
+      if (opacity < .05 && !off) found.push(text.replace(/\s+/g, ' ').slice(0, 60));
+    }
+    return {count:found.length, examples:found.slice(0, 4)};
+  });
+  const calm = await measure('reduce');
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  const files = [], shots = [], session = await context.newCDPSession(page);
+  session.on('Page.screencastFrame', event => {
+    shots.push([event.metadata.timestamp, event.data]);
+    session.send('Page.screencastFrameAck', {sessionId: event.sessionId}).catch(() => {});
+  });
+  await session.send('Page.startScreencast', {format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 1280});
+  await page.goto('about:blank');
+  shots.length = 0;
+  await open();
+  await session.send('Page.stopScreencast');
+  await session.detach();
+  const save = (name, data) => {fs.writeFileSync(cfg.output + '/' + name, data); files.push(name);};
+  for (const at of shots.length ? [0, 300, 700, 1200, 2000] : []) {
+    const frame = shots.filter(shot => shot[0] <= shots[0][0]+at/1000+.001).pop();
+    save('motion-' + index + '-open-' + String(at).padStart(4, '0') + 'ms.jpg', Buffer.from(frame[1], 'base64'));
+  }
+  await ready();
+  if (normal.height > 0) await scrollThrough(page, 24, async (i, steps) => {
+    const part = [1, 2, 3, 4, 5].find(n => i === Math.round(steps*n/6));
+    if (part) save('motion-' + index + '-scroll-' + part + '.jpg', await page.screenshot({type: 'jpeg', quality: 70}));
+  });
+  const all = [normal.opening.moves, normal.scrolling.moves];
+  return {route, width, status:'completed', opening:normal.opening, scrolling:normal.scrolling, hiddenTextAfterScroll:hiddenText,
+    animatesLayout:[...new Set(all.flatMap(Object.keys))].filter(name => layout.test(name)),
+    movesByItself:all.flatMap(Object.entries).filter(([, move]) => move.endless).map(([name]) => name),
+    withReducedMotion:{moves:[...new Set([calm.opening.moves, calm.scrolling.moves].flatMap(Object.keys))].filter(name => !['colour','opacity','boxShadow','visibility','content'].includes(name)),
+      scriptedElements:calm.opening.scriptedElements+calm.scrolling.scriptedElements},
+    files};
+};
 (async () => {
   let browser;
-  const results = [], errors = [], failed = [];
+  const results = [], errors = [], failed = [], motion = [];
   try {
     browser = await chromium.launch({ headless: !cfg.visible });
     const context = await browser.newContext({ serviceWorkers: 'block' });
@@ -35,7 +160,7 @@ const { chromium } = require(cfg.module);
       return origins.has(u.origin) || ['data:', 'blob:'].includes(u.protocol) ? route.continue() : route.abort('blockedbyclient');
     });
     const page = await context.newPage();
-    page.on('pageerror', err => errors.push(String(err).slice(0, 500)));
+    page.on('pageerror', err => {const text=String(err).slice(0, 500); if (!errors.includes(text)) errors.push(text);});
     page.on('requestfailed', req => failed.push({ url: req.url().split('?')[0], reason: req.failure()?.errorText }));
     let prepareCapture;
     if (cfg.setup) {
@@ -68,7 +193,46 @@ const { chromium } = require(cfg.module);
           const describe = el => ({tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), ...(() => {
             const r=el.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)};
           })()});
-          return {viewportWidth:root.clientWidth,documentWidth:root.scrollWidth,
+          // Facts that often make a page look basic. Each may be right in its place.
+          const shown = el => {const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+            return r.width>1 && r.height>1 && s.visibility==='visible' && s.display!=='none' && Number(s.opacity)>0;};
+          const all = [...document.body.querySelectorAll('*')].filter(shown);
+          const signs = {};
+          const note = (name, text) => {const s=signs[name]??={count:0,examples:[]};s.count++;
+            text=String(text).replace(/\s+/g,' ').trim().slice(0,60);
+            if (text && s.examples.length<4 && !s.examples.includes(text)) s.examples.push(text);};
+          const typed = /[\u2190-\u21FF\u2300-\u23FF\u2500-\u25FF\u2600-\u27BF\u2900-\u297F\u2B00-\u2BFF]|\p{Extended_Pictographic}/u;
+          const own = el => [...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.data).join(' ').trim();
+          const sizes = new Map();
+          for (const el of all) {
+            const text = own(el), style = getComputedStyle(el), size = parseFloat(style.fontSize);
+            if (typed.test(text)) note('typedCharactersAsIcons', text);
+            for (const part of ['::before','::after']) {
+              const content = getComputedStyle(el, part).content;
+              if (/^["']/.test(content) && typed.test(content)) note('typedCharactersAsIcons', content);
+            }
+            if (text) {
+              sizes.set(size, (sizes.get(size)||0)+text.length);
+              if (size < 12) note('textBelow12px', text);
+              if (/^\s*(?:"?times|serif\b)/i.test(style.fontFamily)) note('browserDefaultFont', text);
+              if (style.backgroundClip==='text' && style.backgroundImage.includes('gradient')) note('gradientText', text);
+              if (el.scrollWidth>el.clientWidth+1 && /hidden|clip/.test(style.overflowX)) note('cutOffText', text);
+            }
+            const tag = el.tagName;
+            if (tag==='SELECT' && style.appearance!=='none' && style.appearance!=='base-select') note('browserDefaultControls', 'select '+(el.name||el.id));
+            if (tag==='BUTTON' && style.borderTopStyle==='outset') note('browserDefaultControls', 'button '+text);
+            if (tag==='INPUT' && style.borderTopStyle==='inset' && !['checkbox','radio','range','color','file'].includes(el.type)) note('browserDefaultControls', 'input '+(el.name||el.type));
+            if (tag==='IMG' && el.complete) {
+              const box = el.getBoundingClientRect(), name = el.alt||el.currentSrc.split('/').pop();
+              const vector = /\.svg(?:[?#]|$)|^data:image\/svg/.test(el.currentSrc);
+              if (!el.naturalWidth) note('missingPictures', name);
+              else if (!vector && Math.max(box.width/el.naturalWidth, box.height/el.naturalHeight) > 1.1
+                       && ['cover','fill'].includes(style.objectFit)) note('enlargedPictures', name);
+            }
+          }
+          const body = [...sizes].sort((a,b)=>b[1]-a[1])[0]?.[0], largest = Math.max(0,...sizes.keys());
+          if (body && largest < body*1.5) note('flatTypeScale', 'largest '+largest+'px, body '+body+'px');
+          return {basicLookSigns:signs,viewportWidth:root.clientWidth,documentWidth:root.scrollWidth,
             horizontalOverflow:Math.max(0,root.scrollWidth-root.clientWidth),
             visibleControlCount:controls.length,smallControlCount:small.length,
             outsideViewportCount:outside.length,smallControls:small.slice(0,20).map(describe),
@@ -88,17 +252,30 @@ const { chromium } = require(cfg.module);
             });
           } catch (_) {accessibility={status:'failed'};}
         }
+        if (cfg.fullPage) {
+          // Content that appears on scroll would otherwise be missing from the picture.
+          await scrollThrough(page, 40);
+          await page.evaluate(() => scrollTo({top:0, behavior:'instant'}));
+          await page.waitForTimeout(400);
+        }
         const file = 'route-' + cfg.routes.indexOf(route) + '-' + width + '.png';
         await page.screenshot({ path: cfg.output + '/' + file, animations: 'disabled', fullPage: cfg.fullPage, timeout: 15000 });
         results.push({ route, width, height: cfg.height, file, finalPath: new URL(page.url()).pathname, status: response.status(), diagnostics, accessibility });
       }
+    }
+    // The look in motion: measured first, then filmed, because filming slows the page.
+    const width = Math.max(...cfg.widths);
+    for (const route of cfg.routes.slice(0, 2)) {
+      try {
+        motion.push(await inspectMotion(page, context, route, width, prepareCapture));
+      } catch (err) {motion.push({route, width, status:'failed', reason:String(err).slice(0, 300)});}
     }
     await context.close();
   } catch (err) {
     errors.push(String(err).slice(0, 1000));
   } finally {
     if (browser) await browser.close();
-    fs.writeFileSync(cfg.output + '/report.json', JSON.stringify({ results, errors, failed }, null, 2));
+    fs.writeFileSync(cfg.output + '/report.json', JSON.stringify({ results, errors, failed, motion }, null, 2));
   }
   process.exitCode = errors.length || results.length !== cfg.routes.length * cfg.widths.length ? 1 : 0;
 })().catch(e => { console.error(String(e)); process.exitCode = 1; });
@@ -307,10 +484,10 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
                     return result
                 cfg={'module':str(module.resolve()),'base':base,'api':api,'setup':str(setup) if setup else None,
                      'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output),
-                     'fullPage':full_page,'readySelector':ready_selector,'axe':str(axe) if axe else None}
+                     'fullPage':full_page,'motionProbe':MOTION_PROBE,'readySelector':ready_selector,'axe':str(axe) if axe else None}
                 with (output/'browser.log').open('wb') as blog:
                     browser=subprocess.Popen([node,'-e',SCRIPT,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
-                    code=browser.wait(timeout=240)
+                    code=browser.wait(timeout=360)
                 report=json.loads((output/'report.json').read_text(encoding='utf-8'))
                 captures=report.get('results',[])
                 complete=len(captures)==len(routes)*len(widths) and all(
@@ -325,10 +502,16 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
                     summary['diagnostics']={k:v for k,v in capture.get('diagnostics',{}).items()
                                             if k not in ('smallControls','outsideControls')}
                     summaries.append(summary)
-                result.update(status='pass' if code==0 and complete and not report.get('errors') else 'fail',
+                motion=[{**row,'files':[(output/name).relative_to(root).as_posix() for name in row.get('files',[])
+                                        if re.fullmatch(r'motion-\d+-(?:open-\d{4}ms|scroll-\d)\.jpg',name) and (output/name).is_file()]}
+                        for row in report.get('motion',[])]
+                result.update(motion=motion,status='pass' if code==0 and complete and not report.get('errors') else 'fail',
                               screenshots=summaries,diagnostic_report=(output/'report.json').relative_to(root).as_posix(),
                               page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
-                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently.')
+                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently. '
+                                   'basicLookSigns are measured facts: fix each one or say why it is right here. None found does not mean the page looks good. '
+                                   'motion is measured at the widest width on the first two routes, at rest and while scrolling: look at its frames, and explain late frames, layout shift, '
+                                   'animated layout, hidden text and what still moves with reduced motion. Slow frames can also come from this computer.')
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Visual runner failed: '+type(exc).__name__+'; inspect private logs')
         finally:

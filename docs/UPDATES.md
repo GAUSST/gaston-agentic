@@ -1,7 +1,26 @@
 # Publishing and updating Gaston
 
-## Next release
+## v3.0.0
 
+Gaston now aims for premium design on every project, with motion that means something, terminal questions are arrow-key menus, and projects that start empty get their test tools. Your commands, saved models and reasoning levels stay the same.
+
+### After you update
+
+- **Close any open Gaston conversation and start `dev` again** to use the new version. You do not need a new `dev init`.
+- **If a project lacks test tools,** the next `dev` names them and offers to install them, once.
+- **For the best design,** tell the Lead whose level you want to reach: products you like, screenshots, your brand and your own photographs. Your words decide the taste.
+- **Tasks that were already running** keep the design rules they started with.
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). On Ubuntu 24.04 and later, read [v2.9.1](#v291) too.
+
+### Everything that changed
+
+- Questions in the terminal are now menus: move with the up and down arrow keys, press Enter to choose, Esc to go back. This covers `dev init`, `dev models`, `dev update`, `dev uninstall` and the questions `dev` asks when it starts. Deleting data still needs the typed confirmation. Terminals without cursor control keep typed answers.
+- On Ubuntu, `dev uninstall` now removes Gaston's permission for isolated checks itself, after a yes, instead of printing the commands. It does so only when no other project of your account uses Gaston, and otherwise names the project that still does.
+- A project that was empty when you ran `dev init` now gets its browser, database and mobile test tools when the applications appear. Until now they were never installed and nothing said so, and the Lead worked without its browser. They are installed in the background if you accept the setup plan, and the Lead tells you the result.
+- Existing projects need no new `dev init`. After the update, the next `dev` names the test tools a project is missing and offers to install them, once.
+- A failed or interrupted installation is reported with its cause, and the next `dev` offers to finish it. Browser checks do not start while the browser is still being installed.
+- `dev` looks for new applications before it checks what is missing. The question about isolated checks on Ubuntu came one start late.
 - In a project without Git, Gaston now follows your `.gitignore` files. Test reports, build output and other ignored files are no longer listed as changes to review. A file that was there from the start stays visible, even if a rule covers it later. Existing projects follow the new rules the next time you start `dev`.
 - Packages installed by Composer, Bundler, CocoaPods, Go or Elixir are no longer treated as the Builder's own code. Until now, one Laravel project could ask the Lead to review 7,000 files, and the task could never be closed. Such a task can now be finished. Packages that you commit to Git are still shown when they change.
 - Hard-linked files, which a normal Android build, pnpm and uv create, no longer stop the Builder. A socket, a pipe or a file that another program is writing no longer does either.
@@ -15,6 +34,12 @@
 - Design: every project now gets Gaston's design workflow at the next `dev`, also a new empty folder, a backend and a React Native app. Before, a project that started empty never got it.
 - Design: for a new product, the Lead records a design direction before any code and has one key screen built first. It shows you the screenshots and keeps working; tell it if you want something else.
 - Design: when a task changes screens, the Lead must judge how good they look, apart from defects, and name the three weakest points. Screens that look basic go back to the Builder. The task summary gives design its own line, and says so when nobody could see the real screens. This applies to tasks started after the update.
+- Design: the direction must now fit your product and not just look current. The Lead weighs three different directions, looks at real leading products when it can, and settles one memorable element taken from your product's own subject. Websites, working screens and phone apps each get their own rules.
+- Design: web screenshots come with measured signs of a basic look, such as arrows typed as icons, unstyled dropdowns, enlarged pictures or cut-off text. The Lead fixes each one or explains it.
+- Design: each new product gets its own starting points for the opening, story, type, light and main action, dealt by chance, so that your projects do not all begin from the same page. The Lead drops a point that does not suit the product.
+- Design: motion is now part of the plan. A website gets a rehearsed opening and one to three moments where scrolling shows something about your product. A working screen gets quick, quiet answers. People who ask their system for less motion get short fades instead.
+- Design: web inspections also film the page while it opens and while it scrolls. They report what moves, late frames, jumping layout, text that never appears and what still moves with reduced motion. An inspection takes some seconds longer.
+- Design: full-page screenshots now include content that only appears on scroll.
 
 ## v2.10.0
 

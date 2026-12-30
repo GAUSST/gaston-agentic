@@ -15,7 +15,7 @@ JSX = 'export const App = () => <main>Requests</main>\n'
 
 def judged(**changes):
     return {'verdict': 'meets_direction', 'comparison': 'As dense as the references', 'icons': 'One outline set',
-            'controls': 'Own selects', 'imagery_and_charts': 'Charts use the palette',
+            'controls': 'Own selects', 'imagery_and_charts': 'Charts use the palette', 'motion': 'The list settles quickly',
             'weakest': [{'point': f'Point {n}', 'decision': 'keep', 'reason': 'Minor'} for n in range(3)], **changes}
 
 
@@ -154,6 +154,22 @@ class DesignReviewTests(unittest.TestCase):
         ui_quality.design_context(self.root, 'web', DIRECTION)
         self.assertIsNone(design_review.plan_note(self.root, ['Build a dashboard'], ['web/src']))
         self.assertIsNotNone(design_review.plan_note(self.root, ['Build a dashboard'], ['admin']))
+
+    def test_deals_starting_points_once_until_the_direction_is_settled(self):
+        first = design_review.starting_points(self.root, 'web')
+        self.assertEqual(set(first), set(design_review.STARTING_POINTS))
+        self.assertTrue(all(first[topic] in choices for topic, choices in design_review.STARTING_POINTS.items()))
+        self.assertEqual(first, design_review.starting_points(self.root, 'web'))
+        others = [design_review.starting_points(self.root, f'site{n}') for n in range(5)]
+        self.assertTrue(any(other != first for other in others))
+        ui_quality.design_context(self.root, 'web', DIRECTION)
+        self.assertIsNone(design_review.starting_points(self.root, 'web'))
+
+    def test_the_lead_gets_starting_points_when_reading_only(self):
+        import verification_mcp
+        with patch.object(verification_mcp, 'ROOT', self.root), patch.object(verification_mcp, '_authorized_delegate', return_value=True):
+            self.assertIn('starting_points', json.dumps(verification_mcp._ui_design({'project': 'web'})))
+            self.assertNotIn('starting_points', json.dumps(verification_mcp._ui_design({'project': 'web', 'decisions': DIRECTION})))
 
 
 if __name__ == '__main__':
