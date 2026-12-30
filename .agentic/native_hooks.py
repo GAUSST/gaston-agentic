@@ -101,7 +101,8 @@ def session_active(provider: str, role: str | None = None) -> bool:
     """Reconcile dead owners before interpreting a hook marker as activity."""
     from session_store import Store
     store = Store(ROOT)
-    return any(store.active(provider, r) for r in ((role,) if role else ('builder', 'reviewer')))
+    from session_store import ROLES
+    return any(store.active(provider, r) for r in ((role,) if role else ROLES))
 
 
 # Direct file-edit tools are the role boundary, not a list of all capabilities.
@@ -145,8 +146,9 @@ def block_native_builder_tool(event):
         paths=_event_edit_paths(tool,event)
         if not paths or any(not isinstance(name,str) for name in paths):
             raise ValueError('Unrecognized direct edit input')
-        for name in paths:
-            path_for(ROOT,name,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file'))
+        targets=[path_for(ROOT,name,scope=tool in ('mcp__filesystem__create_directory','mcp__filesystem__move_file')) for name in paths]
+        from parallel_builders import assert_builder_edit
+        assert_builder_edit(ROOT,os.environ.get('GASTON_BUILDER_TASK_ID'),[p.relative_to(ROOT.resolve()).as_posix() for p in targets])
     except (ValueError,OSError,RuntimeError,TypeError) as exc:
         print('Gaston Builder: '+str(exc),file=sys.stderr)
         raise SystemExit(2)
@@ -433,8 +435,10 @@ def receive(provider: str, event: dict) -> str:
         source = event.get('source', 'startup')
         if source in ('startup', 'resume'):
             from session_store import Store
-            with Store(ROOT).guard(provider, role):
-                atomic_json(active_file(provider,role), {
+            store = Store(ROOT)
+            slot = store.enrolled_slot(provider, sid) or role
+            with store.guard(provider, slot):
+                atomic_json(active_file(provider,slot), {
                     'root': str(ROOT.resolve()), 'session_id': sid,
                     'lease': os.environ.get('GASTON_SESSION_LEASE'),
                     'started_at': dt.datetime.now(dt.timezone.utc).isoformat()})
@@ -472,10 +476,12 @@ def receive(provider: str, event: dict) -> str:
             'project': str(ROOT.resolve())})
         return 'queued'
     if kind == 'SessionEnd':
-        lease = active_file(provider,role)
+        from session_store import Store
+        store = Store(ROOT)
+        slot = store.enrolled_slot(provider, sid) or role
+        lease = active_file(provider,slot)
         try:
-            from session_store import Store
-            with Store(ROOT).guard(provider, role):
+            with store.guard(provider, slot):
                 if lease.exists():
                     data = json.loads(lease.read_text(encoding='utf-8'))
                     if data.get('session_id') == sid and data.get('lease') == os.environ.get('GASTON_SESSION_LEASE'):

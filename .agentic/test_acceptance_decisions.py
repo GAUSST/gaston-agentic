@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import acceptance_audit
 import before_after
+import code_quality
 import developer_exceptions
 import eng
 import native_test_runner
@@ -61,6 +62,33 @@ class AcceptanceCase(unittest.TestCase):
     def assess(self):
         self.plan.pop('accepted_exceptions', None)
         return acceptance_audit.assess(self.folder, self.plan)[1]
+
+
+class ClearAnswerTests(AcceptanceCase):
+    def test_an_unreadable_declaration_is_named_with_the_expected_format(self):
+        (self.root/'gaston-native-tests.json').write_text('{"native_unit":{"argv":["make"],"reports":["o.xml"]}}', encoding='utf-8')
+        self.plan = {'selected_checks': [], 'missing_gates': ['native_unit:. (gaston-native-tests.json)']}
+        step = self.assess()['next_steps'][0]['set_up']
+        self.assertIn('exists but is ignored', step)
+        self.assertIn('"checks"', step)
+
+    def test_a_missing_declaration_shows_the_format(self):
+        self.plan = {'selected_checks': [], 'missing_gates': ['native_unit:. (gaston-native-tests.json)']}
+        step = self.assess()['next_steps'][0]['set_up']
+        self.assertIn('Declare the test command', step)
+        self.assertIn('timeout_seconds', step)
+
+    def test_a_command_that_ran_no_test_is_not_called_a_failed_test(self):
+        summary = self.run_checks({}, status='fail')
+        self.assertIn('before any test ran', summary['next_steps'][0]['why'])
+
+    def test_source_review_ignores_changed_configuration_and_names_strangers(self):
+        orch.put(self.folder/'build.json', {'changed_files': ['app.py', 'package.json']})
+        with patch.object(code_quality.acceptance_audit, 'revision_fingerprint', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'Cannot bind review'):
+                code_quality.record(self.folder, {'app.py': 'Clear.', 'package.json': 'One script.'}, [])
+        with self.assertRaisesRegex(ValueError, 'did not change: other.py'):
+            code_quality.record(self.folder, {'app.py': 'Clear.', 'other.py': 'Fine.'}, [])
 
 
 class ComparisonTests(AcceptanceCase):
