@@ -130,22 +130,28 @@ def report(folder):
             'note': 'Lead review attestation, not automated proof of semantic quality. No mandatory comment count or complexity score.'}
 
 
+def _first(names):
+    return ', '.join(names[:20])+(f' and {len(names)-20} more' if len(names)>20 else '')
+
+
 def record(folder, reviews, findings, resolution='',*,summary=None,reviewed_paths=None):
     paths = source_paths(folder)
     reviews={} if reviews is None else reviews
-    if not isinstance(reviews,dict) or set(reviews)-set(paths) or not all(_valid_record_note(note) for note in reviews.values()):
-        raise ValueError('Record concise factual review notes for actual changed source paths')
+    if not isinstance(reviews,dict) or not all(_valid_record_note(note) for note in reviews.values()):
+        raise ValueError('Record concise factual review notes: a changed source path and what you found in it')
+    # A changed README or package.json needs no source review; naming it is no mistake.
+    changed=set(task_runtime.read_record(folder/'build.json').get('changed_files',[]))
+    unknown=sorted(set(reviews)-set(paths)-changed)
+    if unknown:raise ValueError('reviews names files that this task did not change: '+_first(unknown))
+    reviews={p:note for p,note in reviews.items() if p in paths}
     if summary is not None or reviewed_paths is not None:
         if not isinstance(summary,str) or not summary.strip():
             raise ValueError('Add review_summary: what you found in the files of reviewed_paths')
         if not isinstance(reviewed_paths,list) or not reviewed_paths:
             raise ValueError('Add reviewed_paths: the source files that review_summary covers')
-        # A changed README or package.json needs no source review; naming it is no mistake.
-        changed=set(task_runtime.read_record(folder/'build.json').get('changed_files',[]))
         unknown=sorted({str(p) for p in reviewed_paths if p not in paths and p not in changed})
         if unknown:
-            raise ValueError('reviewed_paths names files that this task did not change: '+', '.join(unknown[:20])
-                             +(f' and {len(unknown)-20} more' if len(unknown)>20 else ''))
+            raise ValueError('reviewed_paths names files that this task did not change: '+_first(unknown))
         reviews={**{p:summary.strip() for p in reviewed_paths if p in paths},**reviews}
     if not reviews and paths:raise ValueError('None of the named files needs a source review; task_code_review lists those that do')
     if not isinstance(findings, list) or not all(isinstance(x, str) and x.strip() for x in findings):

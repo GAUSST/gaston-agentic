@@ -211,7 +211,12 @@ scope=json.loads((folder/'task.json').read_text())['write_scope'][0]
 sid=sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id')+1]
 started=time.time();name=f'{scope}/made-{int(started*1000)}.js'
 pathlib.Path(scope).mkdir(parents=True,exist_ok=True);pathlib.Path(name).write_text(sid)
-time.sleep({'web/src':3,'api/src':1}[scope])
+seen=pathlib.Path(os.environ['BUILDER_LOG']).with_name('started');seen.mkdir(exist_ok=True)
+(seen/f"{scope.split('/')[0]}{len(list(seen.iterdir()))}").write_text('')
+# The website is still in work until the API's correction has started.
+wanted={'web/src':('api',2),'api/src':('web',1)}[scope];limit=time.time()+60
+while len(list(seen.glob(wanted[0]+'*')))<wanted[1] and time.time()<limit:time.sleep(.05)
+time.sleep(.3)
 store=pathlib.Path.home()/'.claude/projects/p';store.mkdir(parents=True,exist_ok=True);(store/(sid+'.jsonl')).write_text('{}\n')
 with open(os.environ['BUILDER_LOG'],'a') as log:log.write(json.dumps({'scope':scope,'sid':sid,'resumed':'--resume' in sys.argv,'start':started,'end':time.time()})+'\n')
 print(json.dumps({'type':'result','subtype':'success','structured_output':{'status':'done','questions':[],'summary':'ok','changed_files':[name],'remaining_risks':[]},'usage':{}}))

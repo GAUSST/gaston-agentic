@@ -14,7 +14,7 @@ GUIDANCE = (
     'with fresh test results via run_native_project_tests. The verification plan uses the test command that a Go, Rust, .NET, '
     'Android, Python, PHP, Ruby or JavaScript project already shows. Where it finds none, or the wrong one, '
     'define project-owned gaston-native-tests.json with native_unit and, for server behavior, native_integration checks '
-    '(exact argv, reports, timeout). '
+    '({"version":1,"checks":{"native_unit":{"argv":[...],"reports":[...],"timeout_seconds":120}}}). '
     'reports are JUnit, TRX, Jest or RSpec files, or stdout:go, stdout:cargo or stdout:tap for tools that only print results. '
     'For React Native/Expo and native Android device acceptance define gaston-android-e2e.json '
     'with build_argv and a self-contained APK plus real Maestro flows. For stacks without '
