@@ -93,6 +93,8 @@ PLAN_SCHEMA = {
     'verification_checks': {'type': 'array', 'items': {'type': 'string'}}
   }
 }
+REMAINING_RISKS = ('Only what you could not do yourself, each with what stopped you. Anything you can still finish, test or rerun '
+                   'belongs in the work, not here. Empty when nothing is open.')
 BUILD_SCHEMA = {
   'type': 'object', 'additionalProperties': False,
   'required': ['status', 'questions', 'summary', 'changed_files', 'remaining_risks'],
@@ -101,7 +103,7 @@ BUILD_SCHEMA = {
     'questions': {'type': 'array', 'items': {'type': 'string'}},
     'summary': {'type': 'string'},
     'changed_files': {'type': 'array', 'items': {'type': 'string'}},
-    'remaining_risks': {'type': 'array', 'items': {'type': 'string'}}
+    'remaining_risks': {'type': 'array', 'items': {'type': 'string'}, 'description': REMAINING_RISKS}
   }
 }
 REVIEW_SCHEMA = {
@@ -842,6 +844,17 @@ def claude_prompt_refresh_args() -> list[str]:
     return []
 
 
+LEAD_FINISH_GUIDANCE = (
+    'The developer must be able to trust the result without checking it. Every open point the Builder reports or Gaston finds is work to '
+    'finish, not text to pass on: send back what can be done, and leave open only what truly needs the developer. Turn each correction into '
+    'a lasting check: a design or type that rules the mistake out, a lint rule, or a test. For a new application set up strict type and lint '
+    'rules that fail its checks, before the features. For state, money and concurrency ask for property-based tests with generated inputs. '
+    'Prove each requirement with a passing test; observe it in the running product when no test can show it. '
+    'Give results in the conversation, first what works, then the few points left open. Do not create Markdown reports, status files, plans '
+    'or handoff documents in the project unless the developer asks for one; Gaston keeps plans and evidence itself. '
+)
+
+
 def lead_runtime_brief() -> str:
     """Provider-independent role contract and fresh workspace facts."""
     try:
@@ -865,7 +878,7 @@ def lead_runtime_brief() -> str:
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh results from existing local test commands. When acceptance is held back, follow its next_steps: restore or explain tests that stopped running, and let only the developer accept work without a check. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
-            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE + ' ' + LEAD_ENGINEERING_GUIDANCE + ' ' + __import__('ui_quality').LEAD_GUIDANCE)
+            'Consult approved project context when relevant; preserve outstanding task IDs and decisions across native compaction and recovery. Keep logs private, tool output focused, and do not repeat unchanged work. Resume interrupted tasks without erasing history. If a Lead task was explicitly cancelled and its scoped modifications reverted, use abandon_empty_lead_task with developer confirmation; it verifies rollback, preserves history and reopens the plan item. Never fake completion or bypass workspace_not_idle. If blocked, diagnose and pursue safe alternatives. ' + repair_guidance + evolution_guidance + state + '. ' + PROJECT_INSTRUCTION_GUIDANCE + ' ' + LEAD_TOOL_GUIDANCE + ' ' + LEAD_ENGINEERING_GUIDANCE + ' ' + LEAD_FINISH_GUIDANCE + __import__('ui_quality').LEAD_GUIDANCE)
 
 def lead_safe_mcp_permissions() -> str:
     """Backward-compatible representation for documentation/legacy checks."""
@@ -1638,7 +1651,9 @@ def make_summary(rundir: Path) -> str:
     else:
         lines += review_lines(rundir, stage)
     lines += __import__('design_review').summary_lines(ROOT, rundir, stage)
-    risks = build.get('remaining_risks', [])
+    settled = __import__('completion').summary_lines(ROOT, rundir)
+    lines += settled
+    risks = [] if settled else build.get('remaining_risks', [])
     if risks: lines.append('**Known risks:** ' + '; '.join(str(x)[:120] for x in risks[:3]))
     questions = state.get('questions', [])
     if questions: lines.append('**Needs your decision:** ' + '; '.join(str(q)[:120] for q in questions[:3]))
@@ -1647,25 +1662,17 @@ def make_summary(rundir: Path) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def write_summary(rundir: Path):
-    path = rundir / 'SUMMARY.md'
-    path.write_text(make_summary(rundir), encoding='utf-8')
-    return path
-
-
 def print_summary(task_id: str | None = None):
     task_id = task_id or latest_task_id()
     if not task_id: fail('No completed run found')
     folder = run_dir(task_id)
     if not folder.exists(): fail('No such task')
     print(make_summary(folder))
-    print(f'Report: {folder / "SUMMARY.md"}')
 
 
 def save_state(rundir: Path, stage: str, **attrs):
     data = {'stage': stage, 'updated_at': stamp(), **attrs}
     write_json(rundir / 'state.json', data)
-    write_summary(rundir)
     friendly = stage.replace('_', ' ').upper()
     print(f'\n  [{friendly}]  {rundir.name}', flush=True)
     if stage in ('needs_input', 'risk_approval_required', 'checks_failed', 'checks_passed_review_missing',
@@ -1731,6 +1738,15 @@ BUILDER_REFERENCE_DOCUMENT_GUIDANCE = (
 )
 
 
+FINISH_GUIDANCE = (
+    'Finish the work instead of explaining what is missing. Before you report, go through everything you would list as a risk, limit or '
+    'untested case: if you can fix, test or rerun it now, do that. Only list what you could not do, with what stopped you. '
+    'A comment, a document or a final message never replaces the work: no TODO, skipped test, switched-off rule or "known limits" section '
+    'for something you can solve. Do not create Markdown files that the task does not name; what people need to run the project belongs in '
+    'its existing README. The Lead receives every open point and returns those that you could have finished. '
+)
+
+
 def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
     return (
       'You are the Builder: implement one requested scoped implementation slice. The Lead owns independent acceptance; add or update implementation tests and fixtures necessary to the authorized task, preserve independent acceptance intent, and report changes. '
@@ -1746,7 +1762,7 @@ def build_prompt(task: dict, plan: dict, *, repair: str = '') -> str:
       'Never stage, commit, stash, create branches, reset, clean, merge, or push unless '
       'the developer explicitly requested that exact Git operation. '
       'Do not ask the developer to commit or stash as a prerequisite. '
-      'Report only actual changed files and remaining implementation risks. '
+      'Report only actual changed files. ' + FINISH_GUIDANCE +
       'Complete the authorized implementation without asking whether to continue. Only return blocked and questions for an actual material unresolved requirement, risk or missing prerequisite that prevents safe progress. For a blocked result, state the exact failed operation, concrete error or missing prerequisite; do not return an unexplained no-op. If already satisfied, cite concrete source and test evidence. Make ordinary implementation decisions from the approved contract; do not guess consequential requirements. '
       'When the work is finished, end with JSON conforming to the provided schema.\n\nTASK:\n'
       + json.dumps(task,indent=2) + '\nPLAN:\n' + json.dumps(plan,indent=2) + __import__('ui_quality').design_brief(ROOT,task.get('write_scope',[]))
@@ -2467,10 +2483,9 @@ def show_sessions():
         state_file = rd/'state.json'
         state = load_json(state_file) if state_file.exists() else {}
         print(f'  {task_id}: {state.get("stage", "unknown").replace("_", " ")}')
-        summary_path = rd/'SUMMARY.md'
-        if summary_path.is_file():
-            for line in summary_path.read_text(encoding='utf-8').splitlines():
-                if line.startswith(('**Implemented', '**Checks:', '- ', '  - ', '**Failed/', '**Code review:', '**Independent review:', '**Top findings:', '**Needs your decision:', '**Blocker:')):
+        if (rd/'task.json').is_file():
+            for line in make_summary(rd).splitlines():
+                if line.startswith(('**Implemented', '**Checks:', '**Requirements:', '**Not settled yet:', '**Left open:', '- ', '  - ', '**Failed/', '**Code review:', '**Independent review:', '**Top findings:', '**Needs your decision:', '**Blocker:')):
                     print('  '+line.replace('**','')[:230])
         logs = sorted(rd.glob('*.log'))
         if logs:
@@ -2607,7 +2622,7 @@ def perform_auto_fix(handoff, stub):
     handoff['status']='verified' if stage=='ready_for_human_release_review' else 'blocked'
     handoff['completed_at']=stamp()
     write_json(stub.with_suffix('.json'),handoff)
-    print(f'  Feedback loop finished: {stage}. Report: '+str(run_dir(task_id)/'SUMMARY.md'),flush=True)
+    print(f'  Feedback loop finished: {stage}. Task records: '+str(run_dir(task_id)),flush=True)
     return handoff
 
 
@@ -3193,6 +3208,8 @@ def main(argv: list[str] | None = None) -> None:
     finish_interrupted_setup()
     require_setup_complete()
     recover_before_lead_start()
+    try: __import__('housekeeping').tidy(ROOT)
+    except OSError as exc: print('Old Gaston files not cleaned up: '+str(exc))
     cfg=load_config()
     if central_mode():
         try:
@@ -3238,7 +3255,6 @@ if __name__ == '__main__':
     finally:
         if ACTIVE_RUN is not None and (ACTIVE_RUN/'task.json').exists():
             try:
-                write_summary(ACTIVE_RUN)
                 # Only establish a baseline after code has undergone checks and review.
                 state_path=ACTIVE_RUN/'state.json'
                 if state_path.exists() and load_json(state_path).get('stage') in (
@@ -3248,6 +3264,6 @@ if __name__ == '__main__':
                 ensure_local_context()
                 print('\n'+'='*55+'\nFINAL DEVELOPMENT SUMMARY\n'+'='*55,flush=True)
                 print(make_summary(ACTIVE_RUN),flush=True)
-                print('Detailed evidence:',(ACTIVE_RUN/'SUMMARY.md').relative_to(ROOT),flush=True)
+                print('Detailed evidence:',ACTIVE_RUN.relative_to(ROOT),flush=True)
             except Exception as exc:
                 print(f'Could not produce final summary: {exc}',file=sys.stderr)

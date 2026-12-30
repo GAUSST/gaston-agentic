@@ -242,8 +242,7 @@ class StrictCompileReceiptTests(unittest.TestCase):
                      patch.object(eng,'provider_structured',side_effect=implementation), \
                      patch.object(eng.workspace_git,'existing_changes',return_value={}), \
                      patch.object(eng.workspace_git,'changed_existing_files',return_value=[]), \
-                     patch.object(builder_compile,'receipts',return_value=[{'project':'backend','status':status}]), \
-                     patch.object(eng,'write_summary'):
+                     patch.object(builder_compile,'receipts',return_value=[{'project':'backend','status':status}]):
                     live_builder_worker.process('demo-task')
                 build=orchestration.read_record(folder/'build.json')
                 self.assertEqual(build['status'],'done')

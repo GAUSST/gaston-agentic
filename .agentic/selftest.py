@@ -1924,8 +1924,7 @@ class V24LeadOwnsOutcomeTests(unittest.TestCase):
                  patch.object(eng,'save_state',side_effect=save), \
                  patch.object(eng,'provider_structured',side_effect=impl), \
                  patch.object(eng.workspace_git,'existing_changes',return_value={}), \
-                 patch.object(eng.workspace_git,'changed_existing_files',return_value=[]), \
-                 patch.object(eng,'write_summary'):
+                 patch.object(eng.workspace_git,'changed_existing_files',return_value=[]):
                 live_builder_worker.process('test-task')
             self.assertEqual(states,['implementing','awaiting_lead_review'])
             self.assertEqual(len(calls),1)

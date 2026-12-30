@@ -17,7 +17,6 @@ if __name__ == '__main__':
         if eng.ACTIVE_RUN is not None and (eng.ACTIVE_RUN/'task.json').exists():
             try:
                 rd=eng.ACTIVE_RUN
-                eng.write_summary(rd)
                 state_file=rd/'state.json'
                 if state_file.exists() and eng.load_json(state_file).get('stage') in (
                     'ready_for_human_release_review','changes_requested','checks_failed',
@@ -25,6 +24,6 @@ if __name__ == '__main__':
                     eng.remember_verified_tree(rd.name)
                 eng.ensure_local_context()
                 print('\nFINAL DEVELOPMENT SUMMARY\n'+eng.make_summary(rd),flush=True)
-                print('Detailed evidence:',(rd/'SUMMARY.md').relative_to(eng.ROOT),flush=True)
+                print('Detailed evidence:',rd.relative_to(eng.ROOT),flush=True)
             except Exception as exc:
                 print('Could not produce final summary:',exc,file=sys.stderr)

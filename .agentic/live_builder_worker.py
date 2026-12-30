@@ -93,6 +93,11 @@ def changed_paths(root, rd, previous, reported=(), *, after=None):
     return sorted(normalized-eng.workspace_git.not_project_work(root,normalized))
 
 
+CORRECTION_GUIDANCE=('For each defect in this correction, make the same mistake impossible or make it fail a check: first choose a design or type '
+    'that rules it out, otherwise a lint rule, otherwise a test. See a new test fail on the defect before you fix it. Look for the same mistake '
+    'elsewhere in the project and correct it too. Name each check in your summary as path::test name. ')
+
+
 def written_sources(root, rd, previous, reported=()):
     """Source in a folder named build, dist or target, known from who wrote it."""
     stated=set(previous.get('output_folder_sources') or [])|orch.lead_paths(rd)
@@ -301,6 +306,7 @@ def process(task_id):
                      + '\nRead the task/specification snapshots when needed to preserve all original requirements. '
                        'Stay within the requested task; the initial write scope coordinates work rather than restricting necessary edits. Run appropriate self-tests and fix discovered implementation defects before handoff. Independent acceptance belongs to the Lead. '
                        'Inspect the relevant code, self-review wiring, readability and contract consistency; explain non-obvious invariants near difficult logic, before returning JSON. '
+                     + CORRECTION_GUIDANCE + eng.FINISH_GUIDANCE
                      + eng.BUILDER_REFERENCE_DOCUMENT_GUIDANCE + ' Follow the engineering and interface guidance in your Gaston Builder role instructions. '
                      + '\nWrite scope: '+json.dumps(task.get('write_scope',[]),ensure_ascii=False)
                      + '\nPreviously changed paths: '+json.dumps(prior_paths[:PROMPT_PATHS],ensure_ascii=False)
@@ -404,7 +410,6 @@ def process(task_id):
                        **({'blocker':'builder_no_change','reason':outcome['developer_message']+' Inspect the attempt outcome and native provider log before deciding on a correction or takeover.'} if outcome['classification'] in ('no_change','no_reported_implementation_with_observed_delta') else {}))
     # No eng.verify(), no build-worker tests, no automatic repair. The Lead
     # independently runs relevant tests and directs any further edits.
-    eng.write_summary(rd)
 
 
 if __name__=='__main__':

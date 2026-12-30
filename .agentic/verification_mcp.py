@@ -159,14 +159,16 @@ _ui_review_schema={'type':'object','properties':{
     'required':['change'],'additionalProperties':False}
 _quality_notes={'type':'object','properties':{k:_str for k in code_quality.DIMENSIONS},'required':list(code_quality.DIMENSIONS),'additionalProperties':False}
 _code_review_fields={'reviews':{'type':'object','additionalProperties':{'anyOf':[_quality_notes,_str]}},'review_summary':_str,'reviewed_paths':_strings,'findings':_strings,'resolution':_str}
-_schema('review_work_slice','After reading every changed file, supply code_review, documentation_reviews (one entry for each changed document, plus __integration__ when there are any) and documentation_gaps (open problems, or []) in this one call, instead of separate task_code_review and record_code_review calls. A refusal names everything that is still missing. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. When the task changes screens, ui_review is required: change, the observed surfaces with screenshots or an explicit gap, findings, and for new or redesigned screens the quality judgement.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
+_open_points_schema={'type':'object','description':'Decision for each open point that wait_for_builder or a refusal lists, by its id. Have it finished first.','additionalProperties':{'type':'object','properties':{'result':{'type':'string','enum':['done','fine','left_open']},'note':_str,'proof':_strings},'required':['result'],'additionalProperties':False}}
+_requirements_schema={'type':'object','description':'Proof for each acceptance criterion, by its number in task_acceptance_report. proof: "test file::test name" or the name of a passing test. seen: what you observed, only when no test can show it.','additionalProperties':{'type':'object','properties':{'proof':_strings,'seen':_str},'additionalProperties':False}}
+_schema('review_work_slice','After reading every changed file, supply code_review, documentation_reviews (one entry for each changed document, plus __integration__ when there are any) and documentation_gaps (open problems, or []) in this one call, instead of separate task_code_review and record_code_review calls. A refusal names everything that is still missing. Record independent implementation and document review so dependent slices can proceed. Optional development checks are useful for diagnosis, but missing interim test receipts do not block review. Resolve known current failures and material engineering/readability findings; return concrete implementation corrections to Builder. No test or release pass is inferred. Verify the relevant combined work once implementation is complete. When the task changes screens, ui_review is required: change, the observed surfaces with screenshots or an explicit gap, findings, and for new or redesigned screens the quality judgement.',{'task_id':_str,'review_notes':_str,'documentation_reviews':{'type':'object','additionalProperties':_str},'documentation_gaps':_strings,'open_points':_open_points_schema,'ui_review':_ui_review_schema,'code_review':{'type':'object','description':'Independent source review of the files listed by wait_for_builder, recorded with this call under the record_code_review rules.','properties':_code_review_fields,'required':['findings'],'additionalProperties':False}},['task_id','review_notes'])
 _schema('record_ui_design','Read or merge project-specific established visual decisions into Gaston private working context. Use existing design tokens/components and approved decisions; omit decisions to read; before a direction is settled this also deals starting points for a new design. A design direction for new screens has decisions named audience, references, signature (the one thing people will remember), typography, colour, icons and motion, and where they matter depth, imagery and charts. Never copy secrets or modify authoritative briefs. Each source explains the approved requirement or canonical source/component.',{'project':_str,'decisions':{'type':'object','additionalProperties':{'type':'object','properties':{'rule':_str,'source':_str},'required':['rule','source'],'additionalProperties':False}}},['project'])
 _schema('prepare_checkpoint_acceptance','After all planned inspections and implementation slices are reviewed, prepare one integrated verification task. Inspect current pending_calls and execute only missing, failed or affected checks. No extra Builder or test run in this call.',{'plan_id':_str},['plan_id'])
 # Final checkpoint can record the same current-surface visual attestation.
 for _entry in TOOLS:
     if _entry['name']=='finalize_delegated_task':
-        _entry['inputSchema']['properties']['ui_review']=_ui_review_schema
-        _entry['description'] += ' When screens changed, supply a current ui_review; material findings and points to send back require correction.'
+        _entry['inputSchema']['properties'].update(ui_review=_ui_review_schema,open_points=_open_points_schema,requirements=_requirements_schema)
+        _entry['description'] += ' Every requirement needs proof: a test that passed, or what you observed when no test can show it. When screens changed, supply a current ui_review; material findings and points to send back require correction.'
 # Evidence-backed local learning and isolated toolkit evolution.
 _schema('learning_report','Refresh local evidence signals and observed token usage from executed tasks. No extra model calls, no speculative savings. Inspect causes before proposing corrections.',{},[])
 _schema('record_engineering_lesson','Record deduplicated evidence-backed prevention after a finalized project task or a validated toolkit candidate. Keep project facts local; never record secrets. Not a permission or policy override.',{'trigger':_str,'cause':_str,'prevention':_str,'evidence':_str,'scope':{'type':'string','enum':['project','toolkit']},'candidate_id':_str},['trigger','cause','prevention','evidence'])
@@ -1466,6 +1468,7 @@ def delegate_to_builder(goal, acceptance_criteria=None, risk='normal', specifica
             return response('blocked',task_id=task_id,reason='Cannot snapshot specification documents')
         _mark_builder_queued(folder)
         if item:orch.bind(ROOT,plan,item,task_id)
+        __import__('completion').remember(ROOT,folder)
     pid = _launch_builder(folder)
     if pid is None:
         return response('blocked',task_id=task_id,reason='Could not start the Builder worker; resume same task after diagnosing environment')
@@ -1752,7 +1755,8 @@ def git_commit(repository,paths,message,explicit_user_request=False,requested_by
 
 
 def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths=None,
-                            project=None,test_filter=None,supersedes_task_id=None,documentation_reviews=None,documentation_gaps=None,ui_review=None):
+                            project=None,test_filter=None,supersedes_task_id=None,documentation_reviews=None,documentation_gaps=None,ui_review=None,
+                            open_points=None,requirements=None):
     """Record actual Lead review for a deletion or other completed Builder task.
 
     Reuses only task-linked, post-Builder passing verification or runs a focused
@@ -1796,7 +1800,7 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     if len(set(deleted_paths)) != len(deleted_paths):
         return response('blocked',reason='Duplicate deleted paths')
     import design_review
-    problems,detail=_open_review_work(folder,documentation_reviews,documentation_gaps)
+    problems,detail=_open_review_work(folder,documentation_reviews,documentation_gaps,open_points=open_points,requirements=requirements,final=True)
     revision=acceptance_audit.revision_fingerprint(folder)
     problems+=design_review.open_work(ROOT,folder,ui_review,revision)
     if problems:return _review_blocked(problems,detail)
@@ -1869,6 +1873,7 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
     return response('pass',task_id=task_id,task_stage='ready_for_human_release_review',**({'already_failing_before_this_work':known} if known else {}),
                     verification_source=evidence_source,confirmed_deleted_paths=deleted_paths,
                     superseded_task=superseded,acceptance=coverage.get('acceptance',{}),
+                    **({'result_for_developer':told} if (told:=__import__('completion').for_developer(ROOT,folder)) else {}),
                     **({'design':design} if (design:=design_review.verdict(ROOT,folder)) else {}),
                     note=('The developer accepted this work without some of its checks. Name them when you report the result: '
                           +', '.join(x['label'] for x in coverage['acceptance']['accepted_without'].values())
@@ -1958,11 +1963,14 @@ def _pending_review(folder):
     try:
         quality=code_quality.report(folder)
         documents=documentation_review._required(folder)
+        import completion
+        left=completion.report(ROOT,folder)
     except (OSError,ValueError,TypeError,KeyError) as exc:
         return {'reason':f'Use task_code_review: {type(exc).__name__}'}
     planned=bool(orch.read_record(folder/'task.json').get('work_plan_id'))
     return {'source_files':quality.get('missing_files',[]),'documents':documents,
             'open_findings':quality.get('open_findings',[]),
+            **({'open_points':left['open_points'],'open_points_use':completion.HOW} if left.get('open_points') else {}),
             'next_step':'Read every listed file independently, then '+(
                 'call review_work_slice once with code_review and documentation_reviews.' if planned else
                 'record_code_review before finalizing.')}
@@ -2442,9 +2450,12 @@ def task_acceptance_report(task_id):
     summary['code_review']=quality
     if (docs['status']=='incomplete' or quality['status']=='incomplete' or (plan.get('document_review_only') and docs['status']!='pass')) and summary['status']!='fail':
         summary.update(status='incomplete',coverage='partial')
+    import completion
+    finished=completion.report(ROOT,folder,final=not _requires_integrated_checkpoint(folder),evidence=results) if completion.required(folder) else {'status':'not_required'}
+    if finished['status']!='not_required':summary['completion']=finished
+    if finished['status']=='incomplete' and summary['status']!='fail':summary.update(status='incomplete',coverage='partial')
     if build.get('scope_review_required'):summary.update(status='incomplete',coverage='partial',scope_review_required=build['scope_review_required'])
     if not _checkpoint_current(folder):summary.update(status='incomplete',coverage='partial',checkpoint_superseded_or_unfinished=True)
-    with redirect_stdout(sys.stderr):eng.write_summary(folder)
     return response('ready',task_id=task_id,acceptance=summary,recorded_checks=len(results),
                     lead_backend_verification=task_runtime.read_record(folder/'lead-backend-verification.json').get('outcome',{}).get('status'),toolkit_release=TOOLKIT_RELEASE,toolkit_build=TOOLKIT_BUILD,historical_verification_policy=task_runtime.read_record(folder/'state.json').get('acceptance_policy'))
 
@@ -2476,7 +2487,7 @@ def delegation_status(task_id):
                     blocker=state.get('blocker'),resumable=state.get('resumable',False),
                     scope_review_required=build.get('scope_review_required',[]),
                     lead_verification=lead_verification.get('outcome',{}).get('status'),
-                    evidence_paths=[str(x.relative_to(ROOT)) for x in (folder/'task.json',folder/'SUMMARY.md',folder/'verify.json',folder/'lead-backend-verification.json',folder/'verification-plan-lead.json',folder/'acceptance-evidence.json',folder/'lead-documentation-review.json',folder/'wait-events.jsonl',folder/'context-brief.json') if x.exists()])
+                    evidence_paths=[str(x.relative_to(ROOT)) for x in (folder/'task.json',folder/'verify.json',folder/'lead-backend-verification.json',folder/'verification-plan-lead.json',folder/'acceptance-evidence.json',folder/'lead-documentation-review.json',folder/'wait-events.jsonl',folder/'context-brief.json') if x.exists()])
 
 
 def _workspace_op(name, *args, **kwargs):
@@ -2584,6 +2595,7 @@ def start_lead_implementation(args):
         task=eng.load_json(folder/'task.json');task.update(owner='lead',work_plan_id=pid,work_item_id=iid,write_scope=item['paths']);eng.write_json(folder/'task.json',task)
         orch.put(folder/'build.json',{'status':'in_progress','changed_files':[],'questions':[],'implementation_owner':'lead'})
         orch.snapshot_native_lead_scope(ROOT,folder)
+        __import__('completion').remember(ROOT,folder)
         eng.save_state(folder,'lead_implementing',verification_owner='reviewer');orch.bind(ROOT,plan,item,tid)
     # Lead work starts at once, so only a run that already exists is used here.
     unknown=_tests_before(folder)
@@ -2698,7 +2710,7 @@ def _named(paths,limit=20):
     return ', '.join(paths[:limit])+(f' and {len(paths)-limit} more' if len(paths)>limit else '')
 
 
-def _open_review_work(folder,documents,gaps):
+def _open_review_work(folder,documents,gaps,*,open_points=None,requirements=None,final=False):
     """Record the document review, then name everything that is still open at once.
 
     A refusal that names one requirement at a time costs a round trip for each.
@@ -2726,7 +2738,9 @@ def _open_review_work(folder,documents,gaps):
         if missing:problems.append(f'code_review does not cover {len(missing)} changed source file'+('s: ' if len(missing)>1 else ': ')+_named(missing))
         if quality.get('open_findings'):problems.append('code_review still has open findings. Have them corrected, then record the review with findings [] and a resolution')
         detail['code_review']=quality
-    return problems,detail
+    import completion
+    unfinished,found=completion.open_work(ROOT,folder,open_points,requirements,final=final)
+    return problems+unfinished,{**detail,**found}
 
 
 def _review_blocked(problems,detail):
@@ -2751,7 +2765,7 @@ def review_work_slice(args):
         if not isinstance(args['code_review'],dict):raise ValueError('code_review must contain the source review fields')
         recorded=_code_review('record',{**args['code_review'],'task_id':f.name})
         if recorded.get('status')=='blocked':problems.append('code_review: '+recorded['reason'])
-    more,found=_open_review_work(f,args.get('documentation_reviews'),args.get('documentation_gaps'))
+    more,found=_open_review_work(f,args.get('documentation_reviews'),args.get('documentation_gaps'),open_points=args.get('open_points'))
     problems+=more;detail.update(found)
     evidence=acceptance_audit.current(f)
     failures=acceptance_audit.unresolved_failures(evidence)
@@ -3230,7 +3244,7 @@ CALLS={
        'workspace_database':lambda args:_workspace_op('database',args.get('action','connectivity'),args.get('schema','public'),args.get('table',''),args.get('columns'),args.get('limit',20)),
        'git_inspect':lambda args:git_inspect(args.get('repository'),args.get('diff',False),args.get('task_id')),
        'git_commit':lambda args:git_commit(args.get('repository'),args.get('paths'),args.get('message'),args.get('explicit_user_request',False),args.get('requested_by_user','')),
-       'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps'),args.get('ui_review')),
+       'finalize_delegated_task':lambda args:finalize_delegated_task(args.get('task_id'),args.get('reviewed',False),args.get('review_notes',''),args.get('deleted_paths'),args.get('project'),args.get('test_filter'),args.get('supersedes_task_id'),args.get('documentation_reviews'),args.get('documentation_gaps'),args.get('ui_review'),args.get('open_points'),args.get('requirements')),
        'request_docker_approval':lambda args:request_docker_approval(args.get('checks')),
        'explain_test_changes':explain_test_changes,
        'accept_without_check':lambda args:accept_without_check(**args),

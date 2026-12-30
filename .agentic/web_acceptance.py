@@ -243,6 +243,8 @@ def execute_with_diagnostics(argv, *, cwd, env, timeout, local, run=None):
         try:info['trace_count']=sum(1 for p in artifact_dir.rglob('trace.zip') if p.is_file() and not p.is_symlink())
         except OSError:info['trace_count']=None
         info['artifact_dir']=str(artifact_dir)
+        import housekeeping
+        housekeeping.plain_names(artifact_dir)
     result['browser_diagnostics']=info
     return result
 
