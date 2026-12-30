@@ -511,10 +511,10 @@ def run(root,project,*,routes=None,seconds=60,seed=None,visible=False):
     protect_private_path(path.parent)
     complete=not report.get('fatal')
     orch.put(path,{'project':project,'explored_at':time.time(),'source':source if complete else None,'routes':routes,'seed':seed,
-                   'with_tests':with_tests,'pages':report['pages'],'problems':problems,'steps':report['steps'],'without_backend':bool(report.get('apiFailures') or report.get('blockedWrites'))})
+                   'with_tests':with_tests,'pages':report['pages'],'problems':problems,'steps':report['steps'],'changes_not_sent':report.get('blockedWrites') or 0,'without_backend':bool(report.get('apiFailures') or report.get('blockedWrites'))})
     limits=[]
     if report.get('apiFailures'):limits.append(f"{report['apiFailures']} request(s) to its API failed because no backend runs with it here")
-    if report.get('blockedWrites'):limits.append(f"{report['blockedWrites']} change(s) were not sent: without a managed backend they could reach real data. If this check may change the data, set disposable_data to true in gaston-web-e2e.json")
+    if report.get('blockedWrites'):limits.append(f"{report['blockedWrites']} change(s) were not sent: without a managed backend they could reach real data. Give the check data of its own, then set \"disposable_data\": true in gaston-web-e2e.json")
     if report.get('limited'):limits.append('Time ended before every page was opened; use more seconds')
     if len(report['pages'])==1:limits.append('Only one page was found. If the rest needs signing in, provide visual_setup in gaston-web-e2e.json; give routes for pages nothing links to')
     if report.get('fatal'):limits.append('It ended early: '+report['fatal'])

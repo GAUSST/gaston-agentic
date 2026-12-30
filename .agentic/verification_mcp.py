@@ -153,7 +153,7 @@ _ui_review_schema={'type':'object','properties':{
         'required':['verdict','comparison','icons','controls','imagery_and_charts','motion','weakest'],'additionalProperties':False},
     'surfaces':{'type':'array','items':{'type':'object','properties':{
         'surface':_str,'state':_str,'viewport':_str,'observations':_str,
-        'evidence':_strings,'evidence_gap':_str},'required':['surface','state','viewport','observations'],'additionalProperties':False}},
+        'evidence':{**_strings,'description':'Paths of pictures inside the workspace. inspect_web_application saves them there; copy pictures taken elsewhere to local/visual-inspections/ in the private Gaston folder of the project first'},'evidence_gap':_str},'required':['surface','state','viewport','observations'],'additionalProperties':False}},
     'findings':{'type':'array','items':{'type':'object','properties':{
         'surface':_str,'severity':{'type':'string','enum':['material','minor']},'observed':_str,'expected':_str},
         'required':['surface','severity','observed','expected'],'additionalProperties':False}}},

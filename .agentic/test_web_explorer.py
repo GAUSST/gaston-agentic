@@ -117,6 +117,17 @@ class AcceptanceTests(Application):
         self.write('shop/pay.js', 'later change')
         self.assertIn('not_explored', self.points(folder))
 
+    def test_an_application_that_could_not_save_was_only_half_used(self):
+        folder = self.task()
+        self.finished(folder)
+        self.explore(report(blockedWrites=42))
+        point = self.points(folder)['saving_not_tried']
+        self.assertIn('disposable_data', point['text'])
+        with patch.object(web_explorer, 'available', return_value=True), self.assertRaisesRegex(ValueError, 'Run it'):
+            completion.record(self.root, folder, {point['id']: {'result': 'done', 'proof': ['shop/index.html::Shop']}})
+        self.explore(report())
+        self.assertEqual(self.points(folder), {})
+
     def test_logic_of_an_application_counts_and_its_tests_do_not(self):
         folder = self.task()
         self.write('shop/total.js', 'export const total = 1;')

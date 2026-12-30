@@ -116,6 +116,21 @@ class OpenPointTests(Project):
         self.build(folder, risks=['None.', 'No known risks', 'Aucun risque'], attempt=1)
         self.assertEqual([p['text'] for p in completion.points(self.root, folder)], ['The migration only ran on an empty database.'])
 
+    def test_a_remark_repeated_in_other_words_is_asked_once(self):
+        folder = self.task()
+        self.build(folder, risks=['The page follows the clock of the phone, so a wrong clock marks the wrong booking.', 'Prices ignore holidays.'])
+        self.build(folder, risks=['The page follows the clock of the phone, so a wrong clock marks a wrong booking as next.'], attempt=1)
+        self.assertEqual([p['text'] for p in completion.points(self.root, folder)],
+                         ['Prices ignore holidays.', 'The page follows the clock of the phone, so a wrong clock marks a wrong booking as next.'])
+
+    def test_code_that_only_its_author_reviewed_is_named(self):
+        folder = self.task()
+        self.build(folder)
+        orch.put(folder/'lead-edits.json', {'files': {'shop/total.js': {}, 'shop/tests/total.test.js': {}, 'README.md': {}}})
+        told = completion.for_developer(self.root, folder)
+        self.assertEqual(told['written_and_reviewed_by_lead'], ['shop/total.js'])
+        self.assertIn('nobody else reviewed', told['say'])
+
     def test_a_point_in_a_file_ends_with_its_correction_not_with_a_claim(self):
         folder = self.task()
         self.write('src/pay.py', '# TODO refund\n')

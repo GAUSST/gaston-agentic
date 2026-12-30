@@ -8,6 +8,7 @@ correction leave a check behind, and links every requirement to its proof.
 from __future__ import annotations
 
 from collections import Counter
+import difflib
 import hashlib
 import os
 from pathlib import Path
@@ -69,6 +70,7 @@ WHAT={
     'new_document':'A new document that the request does not name.',
     'correction':'A correction that needs a lasting check.',
     'app_problem':'Found by using the application.',
+    'saving_not_tried':'Using the application never saved, changed or deleted anything.',
     'not_explored':'Nobody has used the application since its last change.',
 }
 HOW=('Settle every point with open_points={id:{result,note,proof}}. First have the work finished: a point found in a file disappears once the '
@@ -230,7 +232,13 @@ def _remarks(folder):
     attempts=sorted((orch.read_record(p) for p in folder.glob('builder-outcome-*.json') if not p.is_symlink()),key=lambda r:r.get('revision') or 0)
     values=[r for row in attempts if row.get('provider_status')=='done' for r in row.get('provider_remaining_risks') or []]
     values+=orch.read_record(folder/'build.json').get('remaining_risks') or []
-    return [_point('builder_remark',folder.name,v) for v in values if isinstance(v,str) and v.strip() and not _NOTHING.match(v)]
+    kept=[]
+    for value in values:
+        if not isinstance(value,str) or not value.strip() or _NOTHING.match(value):continue
+        # A correction repeats earlier remarks in slightly other words. Its latest wording counts.
+        same=lambda old:difflib.SequenceMatcher(None,old.casefold(),value.casefold(),autojunk=False).ratio()>=.8
+        kept=[old for old in kept if not same(old)]+[value]
+    return [_point('builder_remark',folder.name,v) for v in kept]
 
 
 def corrections(folder):
@@ -271,6 +279,10 @@ def _app_points(root,folder,before):
             # The decision not to explore belongs to this source only.
             found.append({**_point('not_explored',project,f'Run explore_web_application(project="{project}") on the finished work.'),'id':_identity('not_explored',project,source)})
             continue
+        if row.get('changes_not_sent'):
+            found.append({**_point('saving_not_tried',project,f"{row['changes_not_sent']} change(s) were stopped to protect real data. Have this check use data of its own, such as "
+                'a temporary file or database that the webServer entry of playwright.config names, confirm that no real data is behind it, set "disposable_data": true in '
+                f'{project}/gaston-web-e2e.json and explore again.'),'id':_identity('saving_not_tried',project,source)})
         old=set(before.get('app_problems',{}).get(project,[]))
         for problem in row.get('problems',[]):
             if problem['key'] in old:continue
@@ -440,7 +452,7 @@ def record(root,folder,decisions=None,proofs=None):
             wrong.append(f'{key}: note must say why this is {value["result"]}');continue
         if value['result']=='done':
             if point['kind'] not in ('builder_remark','correction'):
-                wrong.append(f'{key}: still in {point['where']}. '+('Run it; ' if point['kind']=='not_explored' else 'Correct it and explore again; ' if point['kind']=='app_problem' else 'Do it; ' if point['kind']=='no_checks' else 'Correct the file; ')+'the point then disappears');continue
+                wrong.append(f'{key}: still in '+point['where']+'. '+('Run it; ' if point['kind'] in ('not_explored','saving_not_tried') else 'Correct it and explore again; ' if point['kind']=='app_problem' else 'Do it; ' if point['kind']=='no_checks' else 'Correct the file; ')+'the point then disappears');continue
             if not isinstance(proof,list) or not proof:
                 wrong.append(f'{key}: done needs proof');continue
             try:
@@ -491,6 +503,13 @@ def _narrowed(acceptance):
     return rows[:SHOWN]
 
 
+def _own_edits(folder):
+    """Code that the Lead wrote. Its only reviewer is its author."""
+    from code_quality import is_source
+    names={name for task in _tasks(folder) for name in orch.read_record(task/'lead-edits.json').get('files',{})}
+    return sorted(n for n in names if is_source(n) and not is_test(n))[:SHOWN]
+
+
 def for_developer(root,folder,acceptance=None):
     """What the developer must hear with the result, in the words already recorded."""
     state=report(root,folder,final=True)
@@ -498,9 +517,11 @@ def for_developer(root,folder,acceptance=None):
     result={'requirements_tested':state['requirements_tested'],'requirements_only_inspected':state['requirements_only_inspected'],
             'left_open':state['left_open'],'judged_fine':state['judged_fine']}
     if narrowed:=_narrowed(acceptance or {}):result['checked_in_part']=narrowed
+    if own:=_own_edits(folder):result['written_and_reviewed_by_lead']=own
     result['say']=('Lead with what works. '+('Name each left_open point in one plain sentence. ' if state['left_open'] else 'Nothing was left open. ')
                    +('Say which requirements no test covers. ' if state['requirements_only_inspected'] else '')
                    +('Say what checked_in_part did not run. ' if result.get('checked_in_part') else '')
+                   +('Say that nobody else reviewed the files in written_and_reviewed_by_lead. ' if own else '')
                    +'Do not write a report file unless the developer asked for one.')
     return result
 
