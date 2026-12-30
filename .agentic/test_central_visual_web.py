@@ -111,6 +111,36 @@ class VisualWebTests(unittest.TestCase):
         self.assertEqual(good,{})
 
     @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
+    def test_real_motion_is_filmed_and_measured(self):
+        modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
+        site=self.root/'plain';site.mkdir()
+        (site/'node_modules').symlink_to(modules,target_is_directory=True)
+        page='<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16px Arial}section{height:900px}%s</style><body>%s</body>'
+        (site/'index.html').write_text(page % (
+            '@keyframes arrive{from{transform:translateY(40px)}}@keyframes grow{from{width:10px}}@keyframes turn{to{rotate:360deg}}'
+            'h1{animation:arrive .8s}hr{width:200px;animation:grow .5s}i{display:block;width:20px;height:20px;animation:turn 2s linear infinite}.late{opacity:0}',
+            '<h1>Moving fixture</h1><hr><i></i><section></section><p class="late">Never shown to anyone</p><section></section>'),encoding='utf8')
+        (site/'calm.html').write_text(page % (
+            '@media(prefers-reduced-motion:no-preference){@keyframes arrive{from{transform:translateY(40px)}}h1{animation:arrive .8s}}',
+            '<h1>Calm fixture</h1><p>Short page</p>'),encoding='utf8')
+        result=visual_web.run(self.root,'plain',routes=['/','/calm.html'],widths=[800],full_page=True)
+        self.assertEqual(result['status'],'pass',result)
+        busy,calm=result['motion']
+        self.assertEqual((busy['status'],calm['status']),('completed','completed'),result['motion'])
+        self.assertGreaterEqual(busy['opening']['moves']['transform']['longestMs'],800)
+        self.assertEqual(busy['animatesLayout'],['width'])
+        self.assertEqual(busy['movesByItself'],['rotate'])
+        self.assertEqual(busy['hiddenTextAfterScroll'],{'count':1,'examples':['Never shown to anyone']})
+        self.assertIn('transform',busy['withReducedMotion']['moves'])
+        self.assertIn('transform',calm['opening']['moves'])
+        self.assertEqual(calm['withReducedMotion']['moves'],[])
+        self.assertEqual(calm['animatesLayout'],[])
+        self.assertEqual(len(busy['files']),10)
+        self.assertEqual(len(calm['files']),5)
+        for name in busy['files']+calm['files']:
+            self.assertEqual((self.root/name).read_bytes()[:3],b'\xff\xd8\xff')
+
+    @unittest.skipUnless(os.environ.get('GASTON_LIVE_WEB_MODULES'),'opt-in actual browser integration')
     def test_real_axe_diagnostics_find_unlabelled_button(self):
         modules=Path(os.environ['GASTON_LIVE_WEB_MODULES']).resolve()
         site=self.root/'plain';site.mkdir()

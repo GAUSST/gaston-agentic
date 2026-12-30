@@ -1,8 +1,8 @@
 # Publishing and updating Gaston
 
-## v2.10.1
+## v3.0.0
 
-Gaston now aims for premium design on every project, terminal questions are arrow-key menus, and projects that start empty get their test tools. Your commands, saved models and reasoning levels stay the same.
+Gaston now aims for premium design on every project, with motion that means something, terminal questions are arrow-key menus, and projects that start empty get their test tools. Your commands, saved models and reasoning levels stay the same.
 
 ### After you update
 
@@ -36,6 +36,10 @@ If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). O
 - Design: when a task changes screens, the Lead must judge how good they look, apart from defects, and name the three weakest points. Screens that look basic go back to the Builder. The task summary gives design its own line, and says so when nobody could see the real screens. This applies to tasks started after the update.
 - Design: the direction must now fit your product and not just look current. The Lead weighs three different directions, looks at real leading products when it can, and settles one memorable element taken from your product's own subject. Websites, working screens and phone apps each get their own rules.
 - Design: web screenshots come with measured signs of a basic look, such as arrows typed as icons, unstyled dropdowns, enlarged pictures or cut-off text. The Lead fixes each one or explains it.
+- Design: each new product gets its own starting points for the opening, story, type, light and main action, dealt by chance, so that your projects do not all begin from the same page. The Lead drops a point that does not suit the product.
+- Design: motion is now part of the plan. A website gets a rehearsed opening and one to three moments where scrolling shows something about your product. A working screen gets quick, quiet answers. People who ask their system for less motion get short fades instead.
+- Design: web inspections also film the page while it opens and while it scrolls. They report what moves, late frames, jumping layout, text that never appears and what still moves with reduced motion. An inspection takes some seconds longer.
+- Design: full-page screenshots now include content that only appears on scroll.
 
 ## v2.10.0
 

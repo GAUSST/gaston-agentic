@@ -32,8 +32,18 @@ it already has; do not restyle unrelated surfaces for a small fix.
 Start with the product, not with a style. What does it do, for whom, where do
 they use it, and what does its world look like: its materials, tools, documents,
 places, colours, words? Then sketch three clearly different directions in two
-lines each, different in idea, layout and typeface and not only in colour, and choose the one that fits the product and its audience best.
-Record why. The first idea is usually the one every other site already has.
+lines each, different in idea, layout and typeface and not only in
+colour, and choose the one that fits the product and its audience best. Record why. The first idea is usually the one every other site already has.
+
+For a new website, app or redesign, call record_ui_design without decisions before
+you sketch. Gaston deals this product a starting point each for the opening, the
+story, type, light and the action. Build at least one of the three directions on
+them, and take single points into the others. They are there to leave the usual page,
+not to replace judgement: compare the directions as pictures, and drop a point that
+makes the page poorer, colder, more like a tool or document, or that the user's words
+rule out. A page that is only different has not won anything; it must also be one that
+people want. The parts of a page (header, opening, story, offer, request, footer) are
+all yours to shape: a new opening with the usual rest is still the usual page.
 
 - audience: who uses it, where, how often, and the one thing each screen must
   make obvious.
@@ -55,14 +65,21 @@ Record why. The first idea is usually the one every other site already has.
   empty states where they speed up recognition. Typed characters such as arrows,
   triangles or ticks, and emoji, are not icons. An icon alone has an accessible
   name.
-- depth, imagery, charts and motion, where they matter: surfaces and layering;
-  where good pictures come from and how they are made consistent; chart style;
-  what moves and why.
+- motion: what moves, when and why, in a few lines. A site that sells needs a
+  planned sequence; a working screen needs quick, quiet answers. See section 5.
+- depth, imagery and charts, where they matter: surfaces and layering; where good
+  pictures come from and how they are made consistent; chart style.
 
 Swap test: put another product's name on the design. If it still fits, it is a
 template; go back to the product's world. Looks that models fall into without
 thinking, and that need a reason from the brief: cream background with a serif
-headline and a terracotta or rust accent; near-black with one neon accent; purple
+headline and a terracotta or rust accent; a high-contrast fashion serif for anything
+old or handmade, with a short headline cut into two parts; a text column on the left
+and a picture on the right as the first view; a heavy condensed headline in white at
+the left over a darkened full-width photograph, with a yellow or orange pill button
+and an outlined one beside it; a dry two-line headline that ends in a full stop; a
+pinned graphic beside a list of dated steps; a closing form as a white card on the
+right of a coloured band; near-black with one neon accent; purple
 or blue gradients; newspaper columns with hairlines; a grid of identical rounded
 cards with a row of totals on top; small capital labels above every heading; one
 coloured or italic word in a headline.
@@ -89,8 +106,10 @@ want something else, update the direction and correct what exists.
 
 ## 3. Know what the screen is for
 
-- It sells (website, landing page): the first view shows the real thing being
-  sold, says plainly what it is, and offers one clear next step; price or offer is
+- It sells (website, landing page): the first view makes people want it before it
+  explains or lets them operate anything: the real thing being sold, large and
+  beautiful, one line they would repeat, what it is, and one clear next step. A
+  price list, slider, table or map comes right after, not instead. Price or offer is
   easy to find. Sections differ in rhythm because their content differs. Real,
   licensed photographs or real product screens carry it. Without them, say so and
   build around type, data or drawing done well, never grey boxes or crude shapes
@@ -122,14 +141,12 @@ want something else, update the direction and correct what exists.
 - Charts use the palette, have readable labels and direct values, and answer a
   question. Patterns support colour; they do not replace it.
 - Pictures are sharp, well cropped, alike in light and colour, and show the
-  subject. Never invent people, places or brands as real.
+  subject. Never show one larger than its own pixels: a 1024 pixel photograph does
+  not fill a desktop screen, so give it a smaller frame. No other company's name or
+  badge in view, and the same photograph appears once. Never invent people, places or brands as real.
 - Finish: tabular numerals where figures line up; an outer corner radius equals
   the inner one plus the padding; soft layered shadows instead of one grey blur;
   balanced headline wrapping; icons aligned by eye with their text.
-- Motion explains a change: 100 to 250 ms for small elements, up to 400 ms for
-  dialogs and sheets, easing out, exits faster than entrances, only opacity and
-  transform. Nothing people do all day is animated. At most one staged entrance;
-  no fade-in on every section. Respect reduced motion.
 - Complete journeys: loading, empty, filtered-empty, error, permission, success
   and disabled states, each designed. Every control does what it says; a form
   never claims to have sent something it did not.
@@ -148,6 +165,45 @@ want something else, update the direction and correct what exists.
 - Decoration must earn its place: no gratuitous motion, arbitrary cards or
   badges, or default kit styling.
 
+## 5. Make it move with intent
+
+On a site that sells, motion is part of the design, not an extra. A page where only
+button colours change feels unfinished; a page where every section fades up feels
+like a template. Plan three layers:
+
+1. The opening: one rehearsed sequence of about 0.8 to 1.6 seconds in which the
+   signature comes alive and the headline, picture and action arrive in order. The
+   first painted frame already has its final layout from the stylesheet, not from a
+   script, and looks composed, the headline is readable within half a
+   second, and nothing waits for it.
+2. The story: one to three places where scrolling itself shows something, such as
+   a process that advances, a picture that opens up, a line that draws, a before
+   that becomes an after. Tie each to the subject, and make them differ. Text people
+   came to read is never hidden until they scroll, and a picture that opens starts as
+   it enters and is complete before it reaches the middle: no blank frames and no
+   small stranded pictures, least of all on a phone.
+3. The answers: controls respond at once. Press 100 to 150 ms, menus and state
+   changes 150 to 250, dialogs, sheets and moving layouts 250 to 450. Leaving is
+   faster than arriving. Things open from where they were called, and an item that
+   opens into a detail keeps its identity.
+
+A working screen has only the third layer, plus motion that shows a value really
+changed. Nobody waits for it, and nothing done all day is animated. A phone app uses
+the platform's own transitions and gestures.
+
+Craft: one easing family, such as cubic-bezier(.16, 1, .3, 1) for arriving, no
+reflex bounce. Animate transform, opacity, clip-path or stroke, never layout. Use
+CSS, scroll timelines behind @supports, or the motion library the project already
+has. The finished state is the base style, so the page is complete without scripts,
+without support and in print. Loops stop when out of view, and anything that moves
+by itself for over five seconds can be paused. With reduced motion, travel and
+scrubbing go and short fades and state changes stay.
+
+Look at it moving. Take frames through the opening and at several scroll positions,
+with normal and reduced motion. inspect_web_application records frames and reports
+what moved, late frames, text that stayed hidden and movement left under reduced
+motion.
+
 Builder: open the running screens with the native browser or device tools at a
 phone, a middle and a wide width, and in the main states. Work in rounds: look at
 the picture next to the direction and references, name the three things that look
@@ -157,7 +213,7 @@ and evidence gaps. Do not claim visual acceptance from code or passing tests. Do
 not call the private Lead verifier. If tools cannot run, report the missing
 prerequisite and let the Lead verify.
 
-## 5. Judge quality apart from defects
+## 6. Judge quality apart from defects
 
 Lead: look at the actual screenshots and interactions, not only the diff. Do two
 separate passes.
@@ -166,12 +222,12 @@ separate passes.
 2. Quality: put the screens next to the direction and, where you can, next to
    pictures of the references. Would a demanding customer believe this is a
    product worth paying for? Is the signature really there? Does it pass the swap
-   test? Say what you see for icons, controls, imagery and charts. Name the three
-   weakest points every time, and send back whatever makes the screen look basic.
-   Missing or typed icons, unstyled controls, plain charts, uneven pictures and
-   flat hierarchy are findings, not preferences. inspect_web_application lists
-   measured signs of a basic look; answer each one, by fixing it or by saying why
-   it is right here.
+   test? Say what you see for icons, controls, imagery, charts and motion. Name the
+   three weakest points every time, and send back whatever makes the screen look
+   basic. Missing or typed icons, unstyled controls, plain charts, uneven pictures,
+   flat hierarchy and a lifeless or restless page are findings, not preferences.
+   inspect_web_application lists measured signs of a basic look; answer each one,
+   by fixing it or by saying why it is right here.
 
 A clean defect pass never answers the quality question, and measured signs never
 prove that a screen is good. Do not approve a design you only checked for defects,
@@ -184,7 +240,7 @@ LEAD_GUIDANCE = (
     'For any user-visible UI change apply gaston-ui-ux (bundled design workflow). The bar is a leading paid product of the same '
     'kind, not a screen without defects. Discover existing tokens/components and approved visual decisions before delegation. '
     'For a new product or redesign, record the direction with record_ui_design before any code (audience, references, typography, '
-    'colour, icons, the one signature people will remember, and depth, imagery, charts, motion where they matter), after weighing three '
+    'colour, icons, motion, the one signature people will remember, and depth, imagery, charts where they matter), after weighing three '
     'different directions and looking at real references when a browser or web tool is available. Put it in the delegated goal, and do not add style bans the developer did not ask for. Make the first visible slice one key screen, judge it, show the developer its screenshots and '
     'continue without waiting. Check actual rendering independently, including related shared-component consumers. Inspect the '
     'screenshots, not merely a successful capture status, in two passes: defects, then quality against the direction, naming the '
@@ -197,7 +253,7 @@ BUILDER_GUIDANCE = (
     'For user-visible work apply gaston-ui-ux and relevant installed native design skills. The bar is a leading paid product of '
     'the same kind. Reuse approved design tokens and components; preserve visual direction and prior decisions. Use one real icon '
     'set, never typed characters as icons, and design the controls, charts and states. Inspect rendered UI using available native '
-    'browser/device tools, evaluate hierarchy, alignment, responsiveness, states, accessibility and interactions, work in at least two '
+    'browser/device tools, evaluate hierarchy, alignment, responsiveness, motion, states, accessibility and interactions, work in at least two '
     'rounds for a new screen (look, name the three most basic-looking things, improve them), and fix defects before handoff. Report actual screenshots/checks or concrete verification gaps; '
     'no claims based solely on build or unit tests. Never use the private Lead verifier. '
 )
