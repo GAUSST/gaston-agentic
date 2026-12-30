@@ -203,7 +203,7 @@
     ".agentic/design_review.py": "a80146fc152c1b1d9455c53b96aa3ac8aca286920f966eb6c878216f225f2f28",
     ".agentic/test_design_review.py": "818c2ecd1fd3e015035859531d84204ad85e196e8b32fa1f952d4401d88ba228",
     ".agentic/project_tools.py": "ac0593c16a7f0ad2f128345c39b20eb98a43124dafcb922bfdc6d36d1493c417",
-    ".agentic/test_project_tools.py": "64844ff31aca02ace40dff00116746922742bfa23c74f31fecbb23659cd0881f",
+    ".agentic/test_project_tools.py": "3ae0ce058c51c7892b58e639e286a07bdfaa9a3ebe03a7093c730472f3e38b18",
     ".agentic/terminal_menu.py": "c3d7ae4a3caad9fc63d454b1d07d2cfea653cad6acaa8d5aae1ba7b7884c2039",
     ".agentic/test_terminal_menu.py": "b32775d09898136062bdf4c8826749c2f5cfda7739115ad8374ecfb2ae586953"
   },

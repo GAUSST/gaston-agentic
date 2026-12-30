@@ -5,6 +5,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
@@ -322,13 +323,21 @@ class RealProcessTests(unittest.TestCase):
             (root/'.gaston/config.json').write_text(json.dumps(
                 {'preferences': {'builder': 'claude', 'reviewer': 'claude', project_tools.LATER: True}}))
             (root/'package.json').write_text(WEB)
+            started, start = [], subprocess.Popen
+
+            def remember(*args, **options):
+                started.append(start(*args, **options))
+                return started[-1]
             with patch.dict(os.environ, {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(root), 'PATH': str(root/'nothing')}):
-                project_tools.check(root)
-                # A fast machine can finish before this look, so only the recorded result counts.
-                # Were running() wrong while the worker still works, it would say "installing" below.
+                with patch.object(project_tools.subprocess, 'Popen', side_effect=remember):
+                    project_tools.check(root)
                 deadline = time.monotonic() + 60
                 while project_tools.running(root) and time.monotonic() < deadline:
                     time.sleep(.1)
+                early = project_tools.status(root)
+                # The result is recorded just before the process ends. Windows keeps its log open until then.
+                self.assertEqual([process.wait(timeout=60) for process in started], [0])
+                self.assertEqual(early, project_tools.status(root), 'not reported as finished too early')
                 log, result = (root/'.gaston/local'/project_tools.LOG).read_text(), project_tools.status(root).get('browser')
             self.assertEqual(result, {'status': 'failed', 'reason': 'Node.js 20 or newer is not installed.'}, log)
 
