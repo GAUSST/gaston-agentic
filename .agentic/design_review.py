@@ -295,7 +295,9 @@ def verdict(root, folder) -> dict | None:
         text = 'small change, checked on the real screens'
     if gaps:
         text += '. Not seen: '+'; '.join(gaps)
-    return {'status': 'judged_with_gaps' if gaps else 'judged', 'text': text}
+    pictures = list(dict.fromkeys(str(Path(root)/name) for surface in surfaces for name in surface.get('evidence_hashes', {})))
+    return {'status': 'judged_with_gaps' if gaps else 'judged', 'text': text,
+            **({'show_the_developer': pictures[:6]} if pictures else {})}
 
 
 def summary_lines(root, folder, stage) -> list[str]:

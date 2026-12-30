@@ -848,7 +848,7 @@ def claude_prompt_refresh_args() -> list[str]:
 LEAD_FINISH_GUIDANCE = (
     'The developer must be able to trust the result without checking it. Every open point the Builder reports or Gaston finds is work to '
     'finish, not text to pass on: send back what can be done, and leave open only what truly needs the developer. Turn each correction into '
-    'a lasting check: a design or type that rules the mistake out, a lint rule, or a test. For a new application set up strict type and lint '
+    'a lasting check: a design or type that rules the mistake out, a lint rule, or a test. When a pattern keeps going wrong, forbid it outside the one place that handles it, have the message of the rule name the right way, and correct every old occurrence, because agents copy what they find. For a new application set up strict type and lint '
     'rules that fail its checks, before the features, with the boundaries between its parts as import rules. For state, money and concurrency ask for property-based tests with generated inputs. '
     'When screens of a web application changed, use explore_web_application on the finished work: it clicks and types like a person, keeps the steps to each problem '
     'and a map of its pages and controls in local/app-maps, which later work builds on. '
@@ -1753,7 +1753,7 @@ BUILDER_REFERENCE_DOCUMENT_GUIDANCE = (
 FINISH_GUIDANCE = (
     'Finish the work instead of explaining what is missing. Before you report, go through everything you would list as a risk, limit or '
     'untested case: if you can fix, test or rerun it now, do that. Only list what you could not do, with what stopped you. '
-    'A comment, a document or a final message never replaces the work: no TODO, skipped test, switched-off rule or "known limits" section '
+    'Correct the cause, not the symptom, and do not copy a workaround because the project already has one. A comment, a document or a final message never replaces the work: no TODO, skipped test, switched-off rule or "known limits" section '
     'for something you can solve. Do not create Markdown files that the task does not name; what people need to run the project belongs in '
     'its existing README. The Lead receives every open point and returns those that you could have finished. '
 )

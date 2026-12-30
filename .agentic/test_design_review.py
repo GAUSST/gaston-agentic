@@ -115,6 +115,8 @@ class DesignReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             design_review.record(self.root, folder, self.review(quality=judged(weakest=[])), 'r1')
         self.assertEqual(design_review.verdict(self.root, folder)['status'], 'judged')
+        shown = design_review.verdict(self.root, folder)['show_the_developer']
+        self.assertTrue(shown and all(Path(p).is_file() for p in shown), shown)
 
     def test_unchanged_look_needs_only_a_reason(self):
         folder = self.task('refactor', [self.write('web/App.tsx', JSX)])

@@ -518,7 +518,7 @@ def for_developer(root,folder,acceptance=None):
             'left_open':state['left_open'],'judged_fine':state['judged_fine']}
     if narrowed:=_narrowed(acceptance or {}):result['checked_in_part']=narrowed
     if own:=_own_edits(folder):result['written_and_reviewed_by_lead']=own
-    result['say']=('Lead with what works. '+('Name each left_open point in one plain sentence. ' if state['left_open'] else 'Nothing was left open. ')
+    result['say']=('Lead with what works. When design.show_the_developer lists pictures, link them: they show the result faster than words. '+('Name each left_open point in one plain sentence. ' if state['left_open'] else 'Nothing was left open. ')
                    +('Say which requirements no test covers. ' if state['requirements_only_inspected'] else '')
                    +('Say what checked_in_part did not run. ' if result.get('checked_in_part') else '')
                    +('Say that nobody else reviewed the files in written_and_reviewed_by_lead. ' if own else '')
