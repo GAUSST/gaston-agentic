@@ -27,7 +27,8 @@ EMPTY_COMMAND=re.compile(r"""(?:-l?c|-command)\s+(?:''|"")\s*$""",re.I)
 
 def workspace_facts(root, project, folder=None):
     """Tell the Builder what it would otherwise mistake for a blocker."""
-    facts=['Serena is optional. If its tools are missing or fail, search and read files with your other tools and go on.']
+    facts=['Serena is optional. If its tools are missing or fail, search and read files with your other tools and go on.',
+           'Before you report, stop every server and other background process that you started.']
     if folder is not None:facts.append(parallel_builders.prompt_facts(root,folder))
     repos=eng.workspace_git.repositories(root,project if isinstance(project,dict) else {})
     root=Path(root).resolve()
@@ -327,7 +328,7 @@ def process(task_id):
     else:
         task_prompt=eng.build_prompt(task,plan)+'\nTASK-SPECIFIC WORKSPACE MAP:\n'+context_brief.render(brief)
         if previous.get('interrupted'):
-            task_prompt+='\nThis is the same interrupted task. Prior partial edits remain in the workspace. Inspect '+str((rd/'build.json').relative_to(eng.ROOT))+' and actual scoped changes before continuing; do not redo completed implementation.'
+            task_prompt+='\nThis is the same interrupted task. Any partial edits remain in the workspace. Inspect '+str((rd/'build.json').relative_to(eng.ROOT))+' and actual scoped changes before continuing; do not redo completed implementation.'
         if task.get('specifications'):
             task_prompt += ('\nTASK SPECIFICATIONS: Read each snapshot_path in TASK completely before implementation. '
                             'These task-local copies preserve the exact delegated documents; original_path is provenance.\n')

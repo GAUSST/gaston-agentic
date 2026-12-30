@@ -328,7 +328,7 @@ def assess(folder,plan):
     if accepted:
         plan['accepted_exceptions']=accepted
         summary=summarize(plan,rows)
-    steps=next_steps(plan,summary)
+    steps=next_steps(plan,summary,Path(folder).resolve().parents[2])
     import before_after
     latest={}
     for row in rows:latest[(row.get('gate'),(row.get('parameters') or {}).get('project') or (row.get('evidence') or {}).get('project'))]=row
@@ -359,16 +359,17 @@ def unresolved_failures(evidence):
     return list(failures.values())
 
 
-def next_steps(plan,summary):
+def next_steps(plan,summary,root=None):
     """How each check that is not set up can be completed, or decided on."""
-    import developer_exceptions
+    import developer_exceptions,native_stack
     steps=[]
     for name in summary.get('missing_configured_gates',[]):
         base,_,project=developer_exceptions.identify(plan,name).partition(':')
         prefix='' if project in ('','.') else project+'/'
-        setup={'native_unit':f'Declare the test command in {prefix}gaston-native-tests.json',
-               'native_integration':f'Declare the server integration tests in {prefix}gaston-native-tests.json',
+        setup={'native_unit':f'Declare the test command in {prefix}gaston-native-tests.json: '+native_stack.FORMAT,
+               'native_integration':f'Declare the server integration tests in {prefix}gaston-native-tests.json: '+native_stack.FORMAT,
                'web_e2e':'Add Playwright tests to '+(project or 'the web project')}.get(base,'Set up this check')
+        if root is not None and base in native_stack.KINDS:setup=native_stack.problem(root,project or '.') or setup
         steps.append({'gate':name,'set_up':setup,'otherwise':'If that is not possible or not worth it here, ask the developer with accept_without_check.'})
     return steps
 
