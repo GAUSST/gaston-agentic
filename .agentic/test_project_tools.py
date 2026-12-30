@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import platform
 from pathlib import Path
 import tempfile
 import time
@@ -28,6 +29,7 @@ class ProjectCase(unittest.TestCase):
         self.local.mkdir(parents=True)
         self.save({'later': True})
         self.browser, self.error, self.installs, self.started = False, None, 0, []
+        platform.uname()  # Python 3.11 and older run a command for this once on Windows; Popen is replaced below.
         for item in (patch.dict(os.environ, {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(self.root),
                                              'GASTON_LEAD_TOKEN': 'secret', 'NO_COLOR': '1'}),
                      patch.object(playwright_tools, 'HARNESS', Path('.gaston/local/playwright-tests')),
@@ -322,7 +324,8 @@ class RealProcessTests(unittest.TestCase):
             (root/'package.json').write_text(WEB)
             with patch.dict(os.environ, {'GASTON_ENGINE_MODE': 'central', 'GASTON_ENGINE_PROJECT': str(root), 'PATH': str(root/'nothing')}):
                 project_tools.check(root)
-                self.assertTrue(project_tools.running(root))
+                # A fast machine can finish before this look, so only the recorded result counts.
+                # Were running() wrong while the worker still works, it would say "installing" below.
                 deadline = time.monotonic() + 60
                 while project_tools.running(root) and time.monotonic() < deadline:
                     time.sleep(.1)
