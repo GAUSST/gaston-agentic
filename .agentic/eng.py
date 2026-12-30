@@ -321,6 +321,15 @@ def refresh_workspace_checks(cfg: dict, *, persist: bool = False) -> dict:
     return updated
 
 
+def refresh_at_start(cfg: dict) -> dict:
+    """Look at the project again, save what changed and mention removed checks."""
+    with slow_step('looking for the applications in this project'):
+        updated = refresh_workspace_checks(cfg, persist=True)
+        removed = workspace_checks.removed_copy_checks(ROOT, cfg, updated)
+    if removed: print(workspace_checks.removal_notice(removed), flush=True)
+    return updated
+
+
 def task_path(task_id: str):
     if not task_id or not all(c.isalnum() or c in '-_' for c in task_id):
         fail('Task IDs may contain only letters, digits, hyphens, and underscores')
@@ -1475,11 +1484,18 @@ def models_command(operation='show', role=None, name=None):
         if operation=='show':
             print('Change models by running dev models interactively.')
         return
-    while True:
+    import terminal_menu
+    choice=None
+    if terminal_menu.available():
+        print('\nChange a model?')
+        choice=terminal_menu.select([('1','Change the Builder'),('2','Change the Lead'),('','Keep them as they are')],
+                                    default='',letters={'b':'1','l':'2','k':''},escape='')
+    while choice is None:
         choice=input('Choose role (1 = Builder, 2 = Engineering Lead) [default: Keep current]: ').strip()
-        if not choice: return
-        if choice in ('1','2'): break
-        print('Invalid role; please choose again.')
+        if choice not in ('','1','2'):
+            print('Invalid role; please choose again.')
+            choice=None
+    if not choice: return
     assigned_role, provider=assigned[int(choice)-1]
     key=f'{provider}_{assigned_role}'
     print(f'\n{provider.capitalize()} {assigned_role} model:')
@@ -2060,6 +2076,9 @@ def ask(label: str, default: str) -> str:
     default_choice = 'yes' if default in ('yes', 'oui') else 'no'
     french = '(oui/non)' in label
     clean_label = label.replace(' (yes/no)', '').replace(' (oui/non)', '').strip()
+    import terminal_menu
+    if terminal_menu.available():
+        return 'yes' if terminal_menu.confirm(clean_label, default_choice == 'yes', lang='fr' if french else 'en', indent=2) else 'no'
     allowed = ('oui/non', 'Oui' if default_choice=='yes' else 'Non') if french else ('yes/no', 'Yes' if default_choice=='yes' else 'No')
     while True:
         suffix = f'[défaut : {allowed[1]}]' if french else f'[default: {allowed[1]}]'
@@ -2090,6 +2109,8 @@ def setup_project(non_interactive: bool = False, yes: bool = False, language: st
                  'claude_builder':'','claude_reviewer':''},
       'preferences': {'builder':'codex','reviewer':'claude', 'mobile_e2e':'maestro'},
       'policy_files':DEFAULT_POLICIES.copy(), 'checks':[]}
+    import project_tools
+    project_tools.wait(ROOT, language or current.get('preferences', {}).get('setup_language') or 'en')
     with SESSIONS.lead_gate():
         import project_move
         project_move.reconcile(ROOT, interactive=not non_interactive,
@@ -2631,7 +2652,8 @@ def create_codex_lead_session(model: str) -> bool:
         return bool(created)
 
 
-def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None):
+def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role: str | None = None, *, refreshed: bool=False):
+    """refreshed: this start already looked for the project's applications."""
     cfg=load_config(); prefs=cfg.get('preferences',{})
     if not command_exists(agent): fail(agent+' CLI unavailable; install/authenticate first')
     if role is None:
@@ -2641,11 +2663,7 @@ def chat_command(agent: str, handoff_after: bool=True, visual: bool=False, role:
     if role=='reviewer':
         settle_open_chats()
     try:
-        with slow_step('looking for the applications in this project'):
-            saved=cfg
-            cfg=refresh_workspace_checks(cfg,persist=True)
-            removed=workspace_checks.removed_copy_checks(ROOT,saved,cfg)
-        if removed: print(workspace_checks.removal_notice(removed),flush=True)
+        if not refreshed:cfg=refresh_at_start(cfg)
         with slow_step('checking the Git repositories and changed files'):
             workspace_git.prepare_tracking(ROOT,cfg.get('project'))
     except (OSError,ValueError,RuntimeError) as exc:
@@ -3186,13 +3204,19 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, ValueError) as exc:
             print('Gaston UI tooling setup incomplete: '+str(exc))
         from native_hooks import refresh_central_provider_hooks
+        import project_tools
         import readiness
         refresh_central_provider_hooks(ROOT)
-        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=cfg.get('preferences',{}).get('setup_language') or 'en')
+        lang=cfg.get('preferences',{}).get('setup_language') or 'en'
+        project_tools.wait(ROOT, lang)
+        # The steps below depend on the applications the project has now, not at the last start.
+        cfg=refresh_at_start(cfg)
+        readiness.offer_open_steps(ROOT, cfg, LOCAL, lang=lang)
+        project_tools.report_finished(ROOT, lang)
     lead=cfg.get('preferences',{}).get('reviewer')
     if lead not in ('codex','claude'):
         fail('Engineering Lead is not configured. Run dev init.')
-    chat_command(lead,role='reviewer')
+    chat_command(lead,role='reviewer',**({'refreshed':True} if central_mode() else {}))
 
 if __name__ == '__main__':
     try:

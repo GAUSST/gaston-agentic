@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib
 import json
+import random
 import re
 import time
 
@@ -17,9 +18,10 @@ import ui_quality
 POLICY = 1
 CHANGES = ('new_or_redesigned', 'small_change', 'no_visual_change')
 # What a direction must settle before the first screen, and how it may be spelled.
-DIRECTION = {'audience': ('audience',), 'references': ('references',), 'typography': ('typography',),
-             'colour': ('colour', 'color'), 'icons': ('icons',)}
-QUALITY_TEXTS = ('comparison', 'icons', 'controls', 'imagery_and_charts')
+DIRECTION = {'audience': ('audience',), 'references': ('references',), 'signature': ('signature',), 'typography': ('typography',),
+             'colour': ('colour', 'color'), 'icons': ('icons',),
+             'motion': ('motion',)}
+QUALITY_TEXTS = ('comparison', 'icons', 'controls', 'imagery_and_charts', 'motion')
 WEAKEST = 3
 MARKUP = ('.css', '.scss', '.sass', '.less', '.styl', '.html', '.htm', '.vue', '.svelte', '.astro', '.xaml', '.axaml',
           '.storyboard', '.xib', '.cshtml', '.razor', '.erb', '.haml', '.twig', '.ejs', '.hbs', '.pug', '.jsp', '.blade.php')
@@ -33,6 +35,47 @@ CODE = {'.jsx': _JSX, '.tsx': _JSX,
 NOT_SCREENS = {'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', 'testing', 'fixtures', '__mocks__', 'coverage',
                'reports', 'test-results', 'playwright-report', 'node_modules', 'vendor'}
 _TEST_NAME = re.compile(r'(?:[._-](?:test|spec|stories)\.[a-z]+|_test\.dart|Test\.(?:kt|java|swift))$')
+# Models return to the same page again and again, whatever the product is. A few
+# points dealt by chance start each product somewhere else; they are not a style.
+STARTING_POINTS = {
+    'opening': (
+        'The subject at real scale, so large that only part of it fits the view, with the headline in its quiet area.',
+        'A close detail of a material filling most of the view, with one short line set at its edge.',
+        'A tall picture on one side from top to bottom, and a wide calm field with very large type beside it.',
+        'Two pictures of clearly unequal size that touch or overlap, with the headline crossing from one to the other.',
+        'One object cut free from its background, large on a field of one strong colour.',
+        'The name or promise set across the full width, with the picture showing through, behind or between its letters.',
+        'A picture that opens from a small window to its full frame while the headline settles beside it.',
+        'The same subject at three moments, side by side across the full width, under one large line.',
+        'A bright scene with much sky, wall or water, where small precise text is placed like a label on a map.'),
+    'story': (
+        'Sideways: a strip of large pictures and short texts that moves across as the page moves down.',
+        'One large picture that changes in place while short captions replace each other.',
+        'A large picture with its parts explained where they are, not in a list beside it.',
+        'Contrasting scales: one full-width moment, then a dense group, then a single large fact.',
+        'A spread like a well-made magazine, with columns of unequal width and pictures across the gap.',
+        'One continuous line or object that runs through all sections and changes on the way.',
+        'Layers that lift off one after another to show what is underneath.'),
+    'type': (
+        'A wide typeface with presence for the headline, and a quiet text face for the rest.',
+        'A sturdy slab or old-style face with character, large and tightly set.',
+        'A soft, slightly rounded face at a very large size with short lines.',
+        'A lively book serif at a large size, with its italic for one role only.',
+        'A light or regular weight set very large, where size and space make the order instead of boldness.',
+        'A geometric face with large figures as the main ornament.',
+        'A humanist sans with drawn, uneven strokes that feels made by hand.'),
+    'light': (
+        'Bright daylight: light ground, with strong colour coming from the subject itself.',
+        'One strong colour across most of the page, with text in its darkest or lightest shade.',
+        'The colour of one real material of the product, sampled from it, and its natural neighbours.',
+        'Colours change from section to section following the time or the process.',
+        'Dark and rich, lit like a stage, with the light falling only on the subject.'),
+    'action': (
+        'The request is one sentence with gaps to fill in.',
+        'The action starts inside the content, at the item it concerns, and opens there.',
+        'A single step first, such as a date or a choice, and the rest after it.',
+        'A slim bar that keeps the current choice and price while the visitor reads.',
+        'A full view of its own, set as carefully as the opening, with a picture.')}
 _SCREEN_WORDS = re.compile(r'\b(?:screens?|dashboards?|web ?sites?|landing|front-?end|ui|ux|user interfaces?|redesign|'
                            r'(?:web|mobile|desktop|android|ios|flutter|react native) apps?|(?:home|web) ?pages?)\b', re.I)
 
@@ -102,6 +145,21 @@ def _directions(root, names) -> dict[str, str | None]:
         owners = [key for key, value in data.items() if Path(name).is_relative_to(Path(key)) and not missing_direction(value)]
         result[name] = max(owners, key=lambda key: len(Path(key).parts)) if owners else None
     return result
+
+
+def starting_points(root, project) -> dict | None:
+    """Deal a product its own starting points once, until its direction is settled."""
+    from project_layout import project_state
+    key = Path(project).as_posix()
+    if not missing_direction(_designs(root).get(key)):
+        return None
+    root = Path(root).resolve()
+    path = ui_quality._safe(root, project_state(root).relative_to(root).as_posix()+'/local/ui-design-start.json')
+    dealt = ui_quality._read(path)
+    if not isinstance(dealt.get(key), dict):
+        dealt[key] = {topic: random.choice(choices) for topic, choices in STARTING_POINTS.items()}
+        ui_quality._write(path, (json.dumps(dealt, indent=2)+'\n').encode())
+    return dealt[key]
 
 
 def _judged_against(root, names) -> dict[str, str]:
@@ -277,6 +335,7 @@ def plan_note(root, texts, paths=()) -> str | None:
             Path(path).is_relative_to(Path(key)) or Path(key).is_relative_to(Path(path)) for path in paths)) for key, value in data.items()):
         return None
     return ('This work seems to include screens, and no design direction is recorded for them. Before the Builder starts, record one '
-            'with record_ui_design (decisions: '+', '.join(DIRECTION)+'; add depth, imagery, charts and motion where they matter), '
-            'and make the first visible slice one key screen. Existing products: record the design they already have. '
+            'with record_ui_design (decisions: '+', '.join(DIRECTION)+'; add depth, imagery and charts where they matter), '
+            'and make the first visible slice one key screen. Call record_ui_design without decisions first: it deals starting points. '
+            'Existing products: record the design they already have. '
             'Ignore this if nothing visible changes.')

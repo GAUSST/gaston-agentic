@@ -18,6 +18,7 @@ import threading
 import time
 from setup_i18n import CURRENT_LANGUAGE, translate
 from model_menu import effort_choices, valid_model_id
+import terminal_menu as menu
 import terminal_ui as ui
 import host_setup
 
@@ -31,6 +32,8 @@ def tr(lang: str, english: str, french: str) -> str:
 
 def choose_language(saved: str) -> str:
     """Ask for the setup language; an empty answer returns the saved one."""
+    if menu.available():
+        return menu.select([('en', 'English'), ('fr', 'Français')], default=saved, letters={'e': 'en', 'f': 'fr'}, escape=saved)
     print('  1. English')
     print('  2. Français')
     default_label = 'Français' if saved == 'fr' else 'English'
@@ -297,6 +300,9 @@ def ok_bin(binary):
 
 def yesno(question, default=False, *, interactive=True, lang='en', read=None, write=None):
     if not interactive: return False
+    if read in (None, input) and menu.available():
+        chosen_lang = CURRENT_LANGUAGE.get() if lang == 'en' else lang
+        return menu.confirm(translate(question.strip(), chosen_lang), default, lang=chosen_lang)
     read = input if read is None else read
     write = print if write is None else write
     effective_lang = CURRENT_LANGUAGE.get() if lang == 'en' else lang
@@ -682,6 +688,10 @@ def select_database_engine(preferences, *, interactive, lang='en', change=False)
         return default
     ui.section(tr(lang,'Choose one database environment for this workspace:',
                   'Choisissez un seul environnement de base de données :'), indent=4)
+    if menu.available():
+        print(tr(lang,'    Existing database data is preserved.','    Les données existantes sont conservées.'))
+        return menu.select([('postgresql','PostgreSQL'),('mysql','MySQL'),('none',tr(lang,'No database','Sans base de données'))],
+                           default=default,escape=default,indent=4)
     print('    1. PostgreSQL')
     print('    2. MySQL')
     print(tr(lang,'    3. No database','    3. Sans base de données'))

@@ -69,6 +69,9 @@ def _settle_finished_work(root: Path, data: Path) -> None:
 
 def _assert_no_active_workers(root: Path, data: Path) -> None:
     _settle_finished_work(root, data)
+    import project_tools
+    if project_tools.running(root):
+        raise RuntimeError('Gaston is still installing test tools for this project; try again in a few minutes')
     local = data / 'local'
     active = local / 'native-hooks' / 'active'
     locks = local / 'locks'
@@ -129,7 +132,8 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
         output('    ' + line)
     output('  Application files, legacy .agentic, external provider transcripts')
     output('  and the globally installed engine/CLI will NOT be removed.')
-    selection = input_fn('Mode [keep/erase] (default: keep; other answers cancel): ').strip().lower()
+    from uninstall import choose_mode
+    selection = choose_mode(input_fn, 'Mode [keep/erase] (default: keep; other answers cancel): ')
     if selection not in ('', 'keep', 'erase'):
         output('Cancelled. No files changed.')
         return False
@@ -168,8 +172,11 @@ def uninstall_project(root: Path, *, input_fn=input, output=print) -> bool:
         except OSError:
             pass
         output('Gaston project adapter removed. Project context preserved.')
-    from linux_userns import uninstall_notice
-    notice = uninstall_notice()
-    if notice:
-        output(notice)
+    from linux_userns import clean_up
+    from setup_wizard import yesno
+    try:
+        clean_up(root, interactive=input_fn is input, ask=yesno, output=output)
+    except (EOFError, KeyboardInterrupt):
+        # The project itself is done. What remains is named again at the next uninstall.
+        output('\nWhat Gaston set up on this machine for isolated checks stays.')
     return True
