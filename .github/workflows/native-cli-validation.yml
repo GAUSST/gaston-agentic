@@ -166,7 +166,7 @@ jobs:
       - name: Acceptance for every stack, test comparison and Builder progress
         shell: bash
         run: |
-          for name in stack_checks result_formats acceptance_decisions builder_activity trial_faults; do
+          for name in stack_checks result_formats acceptance_decisions builder_activity trial_faults parallel_builders; do
             python -m unittest discover -s .agentic -p "test_$name.py" -v
           done
         env:
