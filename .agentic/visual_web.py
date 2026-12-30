@@ -153,8 +153,8 @@ const inspectMotion = async (page, context, route, width, prepareCapture) => {
   const results = [], errors = [], failed = [], motion = [];
   try {
     browser = await chromium.launch({ headless: !cfg.visible });
-    const context = await browser.newContext({ serviceWorkers: 'block' });
-    const origins = new Set([new URL(cfg.base).origin, ...(cfg.api ? [new URL(cfg.api).origin] : [])]);
+    const context = await browser.newContext({ serviceWorkers: 'block', storageState: cfg.storageState });
+    const origins = new Set([cfg.base, ...(cfg.api ? [cfg.api] : []), ...(cfg.origins || [])].map(address => new URL(address).origin));
     await context.route('**/*', route => {
       const u = new URL(route.request().url());
       return origins.has(u.origin) || ['data:', 'blob:'].includes(u.protocol) ? route.continue() : route.abort('blockedbyclient');
@@ -364,6 +364,72 @@ def _static_ready_port(process, ready, deadline):
     raise RuntimeError('Owned static server did not report its listening port')
 
 
+# Starts the servers the way the project's own browser tests do, so that an API
+# and its data are there. Always new servers: one that is already running can
+# belong to work with real data.
+TEST_CONFIG=r'''
+import given from %(config)s;
+import { dirname, isAbsolute, resolve } from 'node:path';
+const base: any = (given as any)?.default ?? given, home = dirname(%(config)s), at = (p: any) => typeof p !== 'string' || isAbsolute(p) ? p : resolve(home, p);
+const servers = [base.webServer ?? []].flat();
+const files = (value: any) => Array.isArray(value) ? value.map(at) : value === undefined ? undefined : at(value);
+const use = { ...base.use, ...(base.projects?.find((p: any) => /chrom/i.test(p.name ?? '')) ?? base.projects?.[0])?.use };
+const address = (s: any) => s.url ?? (s.port ? `http://127.0.0.1:${s.port}` : undefined);
+const { globalSetup, globalTeardown } = base;
+export default {
+  testDir: %(output)s, testMatch: /explore\.spec\.ts$/, outputDir: %(output)s + '/tests', timeout: %(timeout)d, workers: 1, retries: 0, reporter: 'line',
+  globalSetup: files(globalSetup), globalTeardown: files(globalTeardown),
+  webServer: servers.map((s: any) => ({ ...s, cwd: at(s.cwd ?? '.'), reuseExistingServer: false })),
+  use: { ...use, trace: 'off', video: 'off', screenshot: 'off' },
+  metadata: { base: use.baseURL ?? servers.map(address).filter(Boolean).at(-1), origins: servers.map(address).filter(Boolean), signedIn: typeof use.storageState === 'string' ? at(use.storageState) : use.storageState },
+};
+'''
+TEST_SPEC=r'''
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+const { test } = require(%(module)s);
+test('uses the application', async ({}, info: any) => {
+  const { base, origins, signedIn } = info.config.metadata, cfg = JSON.parse(readFileSync(%(output)s + '/cfg.json', 'utf8'));
+  if (!base) throw new Error('The Playwright configuration names no baseURL or webServer address');
+  const known = typeof signedIn !== 'string' || existsSync(signedIn) ? signedIn : undefined;
+  const done = spawnSync(process.execPath, [%(output)s + '/browser.cjs', JSON.stringify({ ...cfg, base, origins, storageState: known })], { stdio: 'inherit' });
+  if (done.status) throw new Error('The browser run ended with ' + done.status);
+});
+'''
+
+
+def test_setup(root,project):
+    """(folder, config, runner) of the browser tests that start this application, or None."""
+    root=Path(root).resolve();suites=workspace_checks.web_layout(root)[1]
+    for rel in [project,*sorted(r for r,owner in suites.items() if owner==project)]:
+        folder=(root/rel).resolve()
+        if not folder.is_relative_to(root):continue
+        configs=[folder/n for n in workspace_checks.CONFIGS if (folder/n).is_file() and not (folder/n).is_symlink()]
+        runner=workspace_checks.installed_package(root,folder,'@playwright/test/cli.js')
+        if len(configs)==1 and runner and re.search(r'\bwebServer\b',configs[0].read_text(encoding='utf-8',errors='replace')):return folder,configs[0],runner
+    return None
+
+
+def _vite_serves(folder):
+    """Vite also comes with Vitest, in projects that another server delivers."""
+    return (folder/'index.html').is_file() or any(
+        re.search(r'\broot\s*[:,]',path.read_text(encoding='utf-8',errors='replace')) for path in folder.glob('vite.config.*') if path.is_file())
+
+
+def _several_servers(setup):
+    return bool(setup) and bool(re.search(r'\bwebServer\b["\']?\s*:\s*\[',setup[1].read_text(encoding='utf-8',errors='replace')))
+
+
+def _run_with_tests(setup,node,output,script,cfg,env,timeout):
+    folder,config,runner=setup;q=lambda value:json.dumps(Path(value).as_posix())
+    values={'config':q(config),'output':q(output),'module':q(runner.parent),'timeout':timeout*1000}
+    (output/'browser.cjs').write_text(script.replace('JSON.parse(process.argv[1])','JSON.parse(process.argv[2])'),encoding='utf-8')
+    (output/'cfg.json').write_text(json.dumps(cfg),encoding='utf-8')
+    (output/'explore.config.ts').write_text(TEST_CONFIG%values,encoding='utf-8')
+    (output/'explore.spec.ts').write_text(TEST_SPEC%values,encoding='utf-8')
+    return web.execute_owned([node,str(runner),'test','--config',str(output/'explore.config.ts')],cwd=folder,env=env,timeout=timeout+120,log_dir=output)
+
+
 def _contract(root, project, routes, widths, height, visible):
     folder = web._project(root, project)
     if type(visible) is not bool:
@@ -382,8 +448,8 @@ def _contract(root, project, routes, widths, height, visible):
     node = shutil.which('node')
     vite = workspace_checks.installed_package(root, folder, 'vite/bin/vite.js')
     static=not (folder/'package.json').exists() and (folder/'index.html').is_file() and not (folder/'index.html').is_symlink()
-    if not node or (not static and vite is None):
-        raise ValueError('Visual runner requires Node and existing local Vite or a standalone index.html; no automatic installation')
+    if not node or (not static and vite is None and not test_setup(root,project)):
+        raise ValueError('Visual runner requires Node and existing local Vite, a standalone index.html, or a Playwright configuration with webServer; no automatic installation')
     if static:vite=None
     import playwright_tools
     manifest = (workspace_checks.installed_package(root, folder, '@playwright/test/package.json')
@@ -411,7 +477,7 @@ def _contract(root, project, routes, widths, height, visible):
     return folder,node,vite,module,backend,setup,api_env
 
 
-def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_page=False,explorer=None):
+def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_page=False,explorer=None,with_tests=False):
     """Start the application and inspect its look, or run explorer's script on it instead."""
     root=Path(root).resolve()
     routes=['/'] if routes is None else routes
@@ -421,7 +487,10 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
             raise ValueError('full_page must be boolean')
         folder,node,vite,module,backend,setup,api_env=_contract(root,project,routes,widths,height,visible)
         descriptor=folder/'gaston-web-e2e.json'
-        ready_selector=json.loads(descriptor.read_text(encoding='utf-8')).get('visual_ready_selector') if descriptor.is_file() else None
+        settings=json.loads(descriptor.read_text(encoding='utf-8')) if descriptor.is_file() else {}
+        ready_selector=settings.get('visual_ready_selector')
+        started=test_setup(root,project) if not backend else None
+        if started and not (with_tests or _several_servers(started) or not _vite_serves(folder)):started=None
         if ready_selector is not None and (not isinstance(ready_selector,str) or not ready_selector.strip() or len(ready_selector)>500):
             raise ValueError('visual_ready_selector must be a nonempty Playwright selector')
         from ui_quality import axe_script
@@ -436,13 +505,43 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
     except (OSError,ValueError,TypeError,AttributeError) as exc:
         return {'status':'blocked','project':project,'reason':str(exc)}
 
+    def report_on(result,code):
+        report=json.loads((output/'report.json').read_text(encoding='utf-8'))
+        if explorer:
+            result.update(status='pass',exploration=report)
+            return result
+        captures=report.get('results',[])
+        complete=len(captures)==len(routes)*len(widths) and all(
+            re.fullmatch(r'route-\d+-\d+\.png',x.get('file','')) and (output/x['file']).is_file() and (output/x['file']).stat().st_size>0 for x in captures)
+        summaries=[]
+        for capture in captures:
+            if not re.fullmatch(r'route-\d+-\d+\.png',capture.get('file','')):
+                continue
+            summary={**capture,'path':(output/capture['file']).relative_to(root).as_posix()}
+            # Full geometry is retained privately in report.json rather than
+            # repeating up to forty DOM hints for every screenshot in model context.
+            summary['diagnostics']={k:v for k,v in capture.get('diagnostics',{}).items()
+                                    if k not in ('smallControls','outsideControls')}
+            summaries.append(summary)
+        motion=[{**row,'files':[(output/name).relative_to(root).as_posix() for name in row.get('files',[])
+                                if re.fullmatch(r'motion-\d+-(?:open-\d{4}ms|scroll-\d)\.jpg',name) and (output/name).is_file()]}
+                for row in report.get('motion',[])]
+        result.update(motion=motion,status='pass' if code==0 and complete and not report.get('errors') else 'fail',
+                      screenshots=summaries,diagnostic_report=(output/'report.json').relative_to(root).as_posix(),
+                      page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
+                      note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently. '
+                           'basicLookSigns are measured facts: fix each one or say why it is right here. None found does not mean the page looks good. '
+                           'motion is measured at the widest width on the first two routes, at rest and while scrolling: look at its frames, and explain late frames, layout shift, '
+                           'animated layout, hidden text and what still moves with reduced motion. Slow frames can also come from this computer.')
+        return result
+
     def inspect(api=None):
         env=web._environment()
         if visible:
             from playwright_tools import desktop_display_environment
             env.update(desktop_display_environment())
         port=None
-        if vite is not None:
+        if vite is not None and not started:
             try:
                 with socket.socket() as sock:
                     sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -456,10 +555,25 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
             if api_env:env[api_env]=api
         result={'status':'blocked','project':project,'visual_only':True,'frontend_url':base,
                 'backend_url':api,'authenticated_fixture':bool(setup),'artifacts':output.relative_to(root).as_posix(),
-                'visible':visible,'frontend_kind':'static' if vite is None else 'vite'}
+                'visible':visible,'frontend_kind':'playwright_webServer' if started else 'static' if vite is None else 'vite'}
         frontend=browser=None
+        settings_for_page={'module':str(module.resolve()),'api':api,'setup':str(setup) if setup else None,
+             'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output),
+             'fullPage':full_page,'motionProbe':MOTION_PROBE,'readySelector':ready_selector,'axe':str(axe) if axe else None,
+             # Without a backend of its own, a change could reach data that somebody still needs.
+             'writes':bool(api) or settings.get('disposable_data') is True,
+             **{k:v for k,v in (explorer or {}).items() if k!='script'}}
+        script=explorer['script'] if explorer else SCRIPT;limit=explorer['seconds']+240 if explorer else 360
         try:
             with (output/'frontend.log').open('wb') as log:
+                if started:
+                    done=_run_with_tests(started,node,output,script,settings_for_page,env,limit);code=done.get('exit_code')
+                    if not (output/'report.json').is_file():
+                        said=re.sub(r'\x1b\[[\d;]*m','',(done.get('stdout') or '')+(done.get('stderr') or ''))
+                        cause=next((line.strip() for line in said.splitlines() if re.search(r'(?i)error|timed out|already used',line)),done.get('reason') or '')
+                        result['reason']='The servers of the Playwright configuration did not start: '+cause[:300]
+                        return result
+                    return report_on(result,code)
                 ready_file=output/'static-port'
                 command=([sys.executable,'-I','-c',STATIC_SERVER,str(folder),str(ready_file)] if vite is None
                          else [node,str(vite),'--host','127.0.0.1','--port',str(port),'--strictPort'])
@@ -486,40 +600,11 @@ def run(root,project,*,routes=None,widths=None,height=900,visible=False,full_pag
                     cause=next((line.strip() for line in re.sub(r'\x1b\[[\d;]*m','',said).splitlines() if re.search(r'(?i)\berror\b',line)),'')
                     if cause:result['reason']+=': '+cause[:300]
                     return result
-                cfg={'module':str(module.resolve()),'base':base,'api':api,'setup':str(setup) if setup else None,
-                     'routes':routes,'widths':widths,'height':height,'visible':visible,'output':str(output),
-                     'fullPage':full_page,'motionProbe':MOTION_PROBE,'readySelector':ready_selector,'axe':str(axe) if axe else None}
-                if explorer:cfg.update({k:v for k,v in explorer.items() if k!='script'})
+                cfg={**settings_for_page,'base':base}
                 with (output/'browser.log').open('wb') as blog:
-                    browser=subprocess.Popen([node,'-e',explorer['script'] if explorer else SCRIPT,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
-                    code=browser.wait(timeout=explorer['seconds']+240 if explorer else 360)
-                report=json.loads((output/'report.json').read_text(encoding='utf-8'))
-                if explorer:
-                    result.update(status='pass',exploration=report)
-                    return result
-                captures=report.get('results',[])
-                complete=len(captures)==len(routes)*len(widths) and all(
-                    re.fullmatch(r'route-\d+-\d+\.png',x.get('file','')) and (output/x['file']).is_file() and (output/x['file']).stat().st_size>0 for x in captures)
-                summaries=[]
-                for capture in captures:
-                    if not re.fullmatch(r'route-\d+-\d+\.png',capture.get('file','')):
-                        continue
-                    summary={**capture,'path':(output/capture['file']).relative_to(root).as_posix()}
-                    # Full geometry is retained privately in report.json rather than
-                    # repeating up to forty DOM hints for every screenshot in model context.
-                    summary['diagnostics']={k:v for k,v in capture.get('diagnostics',{}).items()
-                                            if k not in ('smallControls','outsideControls')}
-                    summaries.append(summary)
-                motion=[{**row,'files':[(output/name).relative_to(root).as_posix() for name in row.get('files',[])
-                                        if re.fullmatch(r'motion-\d+-(?:open-\d{4}ms|scroll-\d)\.jpg',name) and (output/name).is_file()]}
-                        for row in report.get('motion',[])]
-                result.update(motion=motion,status='pass' if code==0 and complete and not report.get('errors') else 'fail',
-                              screenshots=summaries,diagnostic_report=(output/'report.json').relative_to(root).as_posix(),
-                              page_error_count=len(report.get('errors',[])),request_failure_count=len(report.get('failed',[])),
-                              note='Actual screenshots and diagnostic hints, not visual quality or formal E2E acceptance. Review artifacts, redirects, state and accessibility results independently. '
-                                   'basicLookSigns are measured facts: fix each one or say why it is right here. None found does not mean the page looks good. '
-                                   'motion is measured at the widest width on the first two routes, at rest and while scrolling: look at its frames, and explain late frames, layout shift, '
-                                   'animated layout, hidden text and what still moves with reduced motion. Slow frames can also come from this computer.')
+                    browser=subprocess.Popen([node,'-e',script,json.dumps(cfg)],cwd=folder,env=env,stdin=subprocess.DEVNULL,stdout=blog,stderr=subprocess.STDOUT,**popen_kwargs())
+                    code=browser.wait(timeout=limit)
+                return report_on(result,code)
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.TimeoutExpired) as exc:
             result.update(status='blocked',reason='Visual runner failed: '+type(exc).__name__+'; inspect private logs')
         finally:

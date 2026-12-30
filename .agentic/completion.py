@@ -41,6 +41,13 @@ _SKIPPED=re.compile(
 _SWITCHED_OFF=re.compile(
     r'\beslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*type:\s*ignore|#\s*noqa|@SuppressWarnings\b|//\s*nolint'
     r'|@phpstan-ignore|@psalm-suppress|rubocop:disable|//\s*ignore(?:_for_file)?:|biome-ignore|#\[allow\(')
+_ASSERTION=re.compile(r'\bassert\w*\b|\bexpect\w*\s*[(.]|\bshould\b|\brequire\.\w+\(|\bverify\(|\bt\.(?:Error|Fatal)f?\(')
+# Files that decide how strictly the project is checked.
+_RULES=re.compile(r'(?:^|/)(?:package\.json|composer\.json|pyproject\.toml|setup\.cfg|tox\.ini|Makefile|\.?eslintrc[\w.]*|eslint\.config\.\w+|biome\.jsonc?|'
+                  r'tsconfig[\w.-]*\.json|\.?ruff\.toml|\.?mypy\.ini|\.flake8|phpstan[\w.-]*|\.rubocop\.yml|analysis_options\.yaml|(?:vite|vitest|jest|playwright)\.config\.\w+|\.github/workflows/[^/]+\.ya?ml)$')
+_LOOSER=re.compile(
+    r'''["']off["']|["'][\w@/-]+["']\s*:\s*(?:0\s*,?\s*$|\[\s*0\b)|"(?:strict\w*|no(?:Implicit|Unchecked|Unused|Fallthrough|Property)\w+)"\s*:\s*false|\|\|\s*(?:true|exit 0)\b|continue-on-error:\s*true|passWithNoTests'''
+    r'''|ignore_errors\s*=\s*true|ignore_missing_imports\s*=\s*true|ignoreErrors|ignoreBuildErrors\s*:\s*true|ignoreDuringBuilds\s*:\s*true|\bEnabled:\s*false|:\s*ignore\s*$''',re.I)
 _LIMITS=re.compile(
     r"(?i)\b(?:known (?:limits?|limitations?|issues?|gaps?|problems?)|limitations?|not (?:yet )?(?:implemented|supported|done|covered|tested)"
     r"|(?:still )?(?:doesn['’]t|does not) work|future work|remaining (?:work|risks?)|to ?do|limites?|restrictions connues|reste à faire|à faire|non (?:implémenté|testé|couvert)\w*|manques?|lacunes?)\b")
@@ -54,6 +61,9 @@ WHAT={
     'unfinished_code':'Unfinished code.',
     'skipped_test':'A test that does not run.',
     'switched_off_check':'A type or lint check that was switched off.',
+    'looser_rules':'A setting that makes the checks of this project less strict.',
+    'weaker_test':'A test file that checks less than before.',
+    'no_checks':'New code that no lint or type rule looks at.',
     'shortcut_comment':'A comment that excuses a shortcut.',
     'stated_limit':'A document describes this limit instead of removing it.',
     'new_document':'A new document that the request does not name.',
@@ -119,6 +129,10 @@ def _limit_points(name,text):
 
 def points_in(name,text):
     from code_quality import is_source
+    if _RULES.search(name):
+        rules=[_point('looser_rules',name,line) for line in text.splitlines() if len(line)<2000 and _LOOSER.search(line)
+               and not _COMMENT.match(line)]
+        return rules+(list(_code_points(name,text)) if is_source(name) else [])
     if Path(name).suffix.lower() in DOCUMENTS:return list(_limit_points(name,text))
     return list(_code_points(name,text)) if is_source(name) else []
 
@@ -137,21 +151,22 @@ def project_files(root,everything=False):
             dirs[:]=[];continue
         for name in names:
             relative=(inside/name).as_posix()
-            if not workspace_snapshot.excluded(relative) and (everything or is_source(name) or Path(name).suffix.lower() in DOCUMENTS):yield relative
+            if not workspace_snapshot.excluded(relative) and (everything or _RULES.search(relative) or is_source(name) or Path(name).suffix.lower() in DOCUMENTS):yield relative
         if time.monotonic()>deadline:raise TimeoutError
 
 
 def remember(root,folder):
     """Record what was already open, so that a task only answers for its own work."""
-    root=Path(root).resolve();known={};names=[];complete=True
+    root=Path(root).resolve();known={};names=[];complete=True;assertions={}
     try:
         for name in project_files(root):
-            names.append(name)
-            found=Counter(p['id'] for p in points_in(name,_text(root/name)))
+            names.append(name);text=_text(root/name)
+            if is_test(name):assertions[name]=len(_ASSERTION.findall(text))
+            found=Counter(p['id'] for p in points_in(name,text))
             if found:known[name]=dict(found)
     except (OSError,TimeoutError):complete=False
     import web_explorer
-    orch.put(Path(folder)/BEFORE,{'recorded_at':time.time(),'complete':complete,'points':known,'files':names,'app_problems':web_explorer.known_problems(root)})
+    orch.put(Path(folder)/BEFORE,{'recorded_at':time.time(),'complete':complete,'points':known,'files':names,'assertions':assertions,'app_problems':web_explorer.known_problems(root)})
 
 
 def _tasks(folder):
@@ -197,8 +212,10 @@ def _file_points(root,folder,tasks,before):
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root):continue
         # After an incomplete scan nobody can tell old from new in an unseen file.
         if not before.get('complete') and name not in files:continue
-        left=Counter(known.get(name,{}))
-        for point in points_in(name,_text(path)):
+        left=Counter(known.get(name,{}));text=_text(path)
+        had=before.get('assertions',{}).get(name,0);has=len(_ASSERTION.findall(text)) if had else 0
+        if has<had:found.append(_point('weaker_test',name,f'{had} assertions before this work, {has} now. Restore what they checked, or say where it is checked now.'))
+        for point in points_in(name,text):
             if left[point['id']]>0:left[point['id']]-=1
             else:found.append(point)
         if (Path(name).suffix.lower() in DOCUMENTS and name not in files and Path(name).stem.lower() not in _USUAL_DOCUMENTS
@@ -220,6 +237,21 @@ def corrections(folder):
     rows=[orch.read_record(p) for p in folder.glob('revision-request*.json') if not p.is_symlink()]
     rows=[r for r in rows if isinstance(r.get('feedback'),str) and r.get('continuation')!='clarification']
     return [_point('correction',f"{folder.name} revision {r.get('number')}",r['feedback']) for r in sorted(rows,key=lambda r:r.get('number') or 0)]
+
+
+def _rule_points(root,folder,before):
+    """A project that this work started has to look at its own code."""
+    import project_checks,stack_inventory
+    known=set(before.get('files',[]));found=[]
+    if not before.get('complete'):return []
+    from code_quality import is_source
+    for row in stack_inventory.discover(root):
+        project=row['path'];prefix='' if project=='.' else project+'/'
+        if any(is_source(name) and name.startswith(prefix) for name in known):continue
+        if not any(is_source(name) and not is_test(name) and name.startswith(prefix) and Path(name).suffix.lower() not in ('.html','.css','.sql') for name in _changed(folder)):continue
+        if not project_checks.judges_code(root,project,row['technologies']):
+            found.append(_point('no_checks',project,'Set up strict lint and type rules for this new project, as a script or configuration that Gaston can run, and correct what they find.'))
+    return found
 
 
 def _app_points(root,folder,before):
@@ -251,7 +283,7 @@ def points(root,folder,*,application=True):
     root=Path(root).resolve();folder=Path(folder);tasks=_tasks(folder);before=_before(tasks)
     if before is None:return []
     found=_file_points(root,folder,tasks,before)
-    if application:found+=_app_points(root,folder,before)
+    if application:found+=_app_points(root,folder,before)+_rule_points(root,folder,before)
     for task in tasks:
         if (task/BEFORE).is_file():found+=_remarks(task)+corrections(task)
     return list({p['id']:p for p in found}.values())
@@ -306,6 +338,9 @@ def check_proof(root,proof,passing=None,changed=()):
     if separator and not Path(name).is_absolute() and '..' not in Path(name).parts and (root/name).is_file():
         if (root/name).is_symlink() or not (root/name).resolve().is_relative_to(root) or Path(name).parts[0] in ('.gaston','.agentic','.git'):
             raise ValueError('Proof must be a file of the project: '+name)
+        # Reports show a parameterised test with its values, the file its template.
+        shown=len(text)>=3 and is_test(name) and [n for n in names if text.casefold() in n.casefold()]
+        if shown:return judged(shown)
         if len(text)<3 or text not in _text(root/name):raise ValueError(f'{name} does not contain: {text or "(nothing given)"}')
         if not is_test(name):return 'file'
         matching=[n for n in names if text.casefold() in n.casefold()]
@@ -405,7 +440,7 @@ def record(root,folder,decisions=None,proofs=None):
             wrong.append(f'{key}: note must say why this is {value["result"]}');continue
         if value['result']=='done':
             if point['kind'] not in ('builder_remark','correction'):
-                wrong.append(f'{key}: still in {point['where']}. '+('Run it; ' if point['kind']=='not_explored' else 'Correct it and explore again; ' if point['kind']=='app_problem' else 'Correct the file; ')+'the point then disappears');continue
+                wrong.append(f'{key}: still in {point['where']}. '+('Run it; ' if point['kind']=='not_explored' else 'Correct it and explore again; ' if point['kind']=='app_problem' else 'Do it; ' if point['kind']=='no_checks' else 'Correct the file; ')+'the point then disappears');continue
             if not isinstance(proof,list) or not proof:
                 wrong.append(f'{key}: done needs proof');continue
             try:
@@ -446,14 +481,26 @@ def open_work(root,folder,decisions,proofs,*,final):
     return problems,{'completion':state} if problems else {}
 
 
-def for_developer(root,folder):
+def _narrowed(acceptance):
+    """Checks that the Lead chose to run in part or not at all, with the reason given."""
+    rows=[]
+    for gate,rule in (acceptance.get('focused_checks') or {}).items():
+        if isinstance(rule,dict):rows.append({'check':gate,'ran':'only selected tests','reason':str(rule.get('reason') or '')[:300]})
+    for row in acceptance.get('excluded_client_checks') or []:
+        if isinstance(row,dict):rows.append({'check':row.get('gate') or row.get('name') or row.get('project'),'ran':'nothing','reason':str(row.get('reason') or '')[:300]})
+    return rows[:SHOWN]
+
+
+def for_developer(root,folder,acceptance=None):
     """What the developer must hear with the result, in the words already recorded."""
     state=report(root,folder,final=True)
     if state['status']=='not_required':return {}
     result={'requirements_tested':state['requirements_tested'],'requirements_only_inspected':state['requirements_only_inspected'],
             'left_open':state['left_open'],'judged_fine':state['judged_fine']}
+    if narrowed:=_narrowed(acceptance or {}):result['checked_in_part']=narrowed
     result['say']=('Lead with what works. '+('Name each left_open point in one plain sentence. ' if state['left_open'] else 'Nothing was left open. ')
                    +('Say which requirements no test covers. ' if state['requirements_only_inspected'] else '')
+                   +('Say what checked_in_part did not run. ' if result.get('checked_in_part') else '')
                    +'Do not write a report file unless the developer asked for one.')
     return result
 

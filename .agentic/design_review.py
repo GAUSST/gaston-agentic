@@ -334,6 +334,12 @@ def plan_note(root, texts, paths=()) -> str | None:
     if any(not missing_direction(value) and (not paths or any(
             Path(path).is_relative_to(Path(key)) or Path(key).is_relative_to(Path(path)) for path in paths)) for key, value in data.items()):
         return None
+    begun = [(key, missing_direction(value)) for key, value in data.items() if value and any(
+        Path(path).is_relative_to(Path(key)) or Path(key).is_relative_to(Path(path)) for path in paths)]
+    if begun:
+        key, topics = begun[0]
+        return ('The recorded design of '+key+' does not say anything about '+', '.join(topics)+'. If this work changes screens, add '
+                'what the product already has or should get with record_ui_design. Ignore this if nothing visible changes.')
     return ('This work seems to include screens, and no design direction is recorded for them. Before the Builder starts, record one '
             'with record_ui_design (decisions: '+', '.join(DIRECTION)+'; add depth, imagery and charts where they matter), '
             'and make the first visible slice one key screen. Call record_ui_design without decisions first: it deals starting points. '

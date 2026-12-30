@@ -183,6 +183,8 @@ class CaptureTests(AcceptanceCase):
         notes = before_after.capture(self.root, self.folder)
         self.assertEqual(self.runs, 0)
         self.assertIn('take longer', notes[0])
+        # The developer hears that nothing was compared.
+        self.assertEqual(before_after.not_recorded(self.folder), notes)
 
     def test_docker_is_used_where_the_last_checks_needed_it(self):
         before_after.remember(self.root, GATE, '.', {'outcomes_file': 'x.json', 'docker_allowed': True}, 'older')

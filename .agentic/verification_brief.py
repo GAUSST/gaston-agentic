@@ -266,7 +266,8 @@ def produce(root: Path, task: dict, build: dict, cfg: dict, *, review_only_docum
         if not scope or scope['project']!=check['cwd'] or name in explicit_checks:continue
         gate=next((s for s in refreshed.get('checks',[]) if s.get('name')==name and s.get('cwd','.')==check['cwd']),{})
         if name.split('__',1)[0]=='web_verify':
-            if not slice_only and not local_checks or check['cwd'] not in direct_web:continue
+            # Final acceptance runs all of them: a selection could leave out linting or types.
+            if not slice_only or check['cwd'] not in direct_web:continue
             if gate and (gate.get('managed_by')!=workspace_checks.MANAGED or gate.get('always')):continue
             try:
                 available=local_scripts(root/check['cwd'])

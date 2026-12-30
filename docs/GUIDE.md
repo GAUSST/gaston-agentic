@@ -161,12 +161,20 @@ Work is accepted only when nothing is left open without a decision:
   first. The Lead names to you what truly has to stay open, with the reason.
 - Each requirement points to a test that passed and shows the change. The Lead tells
   you which ones it could only inspect.
+- The project's own linting, type, unit test and build checks pass. Problems that were
+  there before are reported and not blamed on the new work. Loosened rules, tests that
+  check less than before, and a new project without any lint or type rules count as open.
 - Each correction leaves a check behind, so that the same mistake cannot return.
-- Changed screens of a local Vite or static website are used the way people do: Gaston
+- Changed screens of a website are used the way people do: Gaston
   opens the pages, clicks, types unusual values, goes back and reloads. Problems come
-  with their steps and a picture, and the next run repeats those steps first. Without
-  a backend started for the check, changes are not sent, so your data stays untouched.
+  with their steps and a picture, and the next run repeats those steps first. This
+  works for Vite and static sites, and for any site whose Playwright configuration
+  starts it with `webServer`, together with its API. Changes are not sent unless Gaston
+  manages the backend or `gaston-web-e2e.json` contains `"disposable_data": true`, so
+  your data stays untouched.
   This finds problems; it does not prove that there are none.
+- The result names the checks that the Lead ran only in part or not at all, and what
+  could not be compared with the state before the work.
 
 This applies to work that starts after the update. Gaston gives results in the
 conversation and writes no report files. Its old `SUMMARY.md` files and old browser

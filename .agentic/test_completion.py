@@ -225,6 +225,18 @@ class RequirementTests(Project):
         self.assertEqual((report['status'], report['requirements_tested'], len(report['requirements_only_inspected'])), ('pass', 0, 1))
         self.assertIn('0 proven by a passing test, 1 only inspected', '\n'.join(completion.summary_lines(self.root, folder)))
 
+    def test_the_developer_hears_which_checks_the_lead_narrowed(self):
+        folder = self.task()
+        self.build(folder)
+        self.give(folder, seen='Opened the page and saw the refund.')
+        self.assertNotIn('checked_in_part', completion.for_developer(self.root, folder, {}))
+        told = completion.for_developer(self.root, folder, {
+            'focused_checks': {'web_e2e': {'project': 'shop', 'reason': 'Only refunds changed', 'selections': []}},
+            'excluded_client_checks': [{'name': 'flutter_tests', 'project': 'app', 'reason': 'It does not use refunds'}]})
+        self.assertEqual([(r['check'], r['ran']) for r in told['checked_in_part']],
+                         [('web_e2e', 'only selected tests'), ('flutter_tests', 'nothing')])
+        self.assertIn('checked_in_part', told['say'])
+
     def test_the_whole_goal_needs_no_separate_proof_beside_its_criteria(self):
         goal = completion.WHOLE_GOAL[0]+'Add refunds'
         self.assertEqual(list(completion.requirements(self.task(criteria=[goal, 'Rounded down']))), [2])

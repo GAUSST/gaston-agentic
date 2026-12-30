@@ -284,14 +284,14 @@ def summarize(plan: dict, evidence: list[dict]) -> dict:
                     or type(receipt.get('tests')) is not int or type(receipt.get('skipped')) is not int
                     or not 0<=receipt['skipped']<receipt['tests']):
                 continue
+        comparison=(e.get('evidence') or {}).get('comparison')
+        if comparison:compared[gate]=comparison
         if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):
             scoped_evidence.setdefault(gate,[]).append(e)
             continue
         if gate in plan.get('full_backend_gates',[]) and e.get('result')=='pass' and (e.get('parameters') or {}).get('test_filter') is not None:
             continue
         latest[gate]=e.get('result')
-        comparison=(e.get('evidence') or {}).get('comparison')
-        if comparison:compared[gate]=comparison
     for check in checked:
         gate=check.get('name','')
         if gate.startswith(('web_e2e','web_verify')) or check.get('test_selections'):

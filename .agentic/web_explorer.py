@@ -43,7 +43,7 @@ const { pathToFileURL } = require('url');
 const cfg = JSON.parse(process.argv[1]);
 const { chromium } = require(cfg.module);
 const began = Date.now(), left = () => cfg.seconds*1000-(Date.now()-began);
-const home = new URL(cfg.base).origin, own = new Set([home, ...(cfg.api ? [new URL(cfg.api).origin] : [])]);
+const home = new URL(cfg.base).origin, own = new Set([home, ...[cfg.api, ...(cfg.origins || [])].filter(Boolean).map(address => new URL(address).origin)]);
 const pages = new Map(), found = new Map(), tried = new Map(), blockedOrigins = new Set(), repeated = [];
 const count = {steps:0, walks:0, blockedWrites:0, apiFailures:0};
 let trail = [], step = {}, state = cfg.seed >>> 0, limited = false;
@@ -165,7 +165,7 @@ const watch = page => {
     if (['script', 'stylesheet', 'image', 'font', 'media'].includes(kind)) {if (!/favicon/.test(url.pathname)) note('missing_file', url.pathname+' answers '+status);}
     else if (opened && status < 500) note('broken_link', pattern(url.href)+' answers '+status, '', step.from && step.from !== pattern(url.href) ? ', linked from '+step.from : '');
     else if (status >= 500) {
-      if (cfg.api || !['fetch', 'xhr'].includes(kind)) note('server_error', request.method()+' '+pattern(url.href)+' answers '+status);
+      if (cfg.api || cfg.origins || !['fetch', 'xhr'].includes(kind)) note('server_error', request.method()+' '+pattern(url.href)+' answers '+status);
       else {count.apiFailures++; step.apiFailed = true;}
     }
   });
@@ -320,13 +320,13 @@ const choose = async page => {
     let context, page, prepare;
     const start = async () => {
       if (context) await context.close().catch(() => {});
-      context = await browser.newContext({serviceWorkers:'block', acceptDownloads:false});
+      context = await browser.newContext({serviceWorkers:'block', acceptDownloads:false, storageState:cfg.storageState});
       await context.route('**/*', route => {
         const request = route.request(), url = new URL(request.url());
         if (['data:', 'blob:'].includes(url.protocol)) return route.continue();
         if (!own.has(url.origin)) {blockedOrigins.add(url.origin); step.stopped = true; return route.abort('blockedbyclient');}
         // Without its own backend for this run, the application could reach data that somebody still needs.
-        if (!cfg.api && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {count.blockedWrites++; step.stopped = true; return route.abort('blockedbyclient');}
+        if (!cfg.writes && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {count.blockedWrites++; step.stopped = true; return route.abort('blockedbyclient');}
         return route.continue();
       });
       page = await context.newPage();
@@ -479,13 +479,20 @@ def run(root,project,*,routes=None,seconds=60,seed=None,visible=False):
     try:source=fingerprint(root,project)
     except (OSError,TimeoutError,ValueError):return {'status':'blocked','project':project,'reason':'Could not read the source of this project'}
     repeat=[{'key':p['key'],'steps':p['steps']} for p in earlier.get('problems',[]) if p.get('steps')][:REPEATED]
-    outcome=visual_web.run(root,project,routes=routes,widths=[1280],visible=visible,
-                           explorer={'script':SCRIPT,'seconds':seconds,'seed':seed,'repeat':repeat})
+    def use(with_tests):
+        return visual_web.run(root,project,routes=routes,widths=[1280],visible=visible,with_tests=with_tests,
+                              explorer={'script':SCRIPT,'seconds':seconds,'seed':seed,'repeat':repeat})
+    with_tests=earlier.get('with_tests') is True
+    outcome=use(with_tests)
+    if not with_tests and (outcome.get('exploration') or {}).get('apiFailures') and visual_web.test_setup(root,project):
+        # Its data comes from an API that the project's browser tests know how to start.
+        fuller=use(True)
+        if (fuller.get('exploration') or {}).get('pages'):outcome,with_tests=fuller,True
     # With a managed backend the browser's own result is one part of the outcome.
     browser=outcome.get('browser') if isinstance(outcome.get('browser'),dict) else {}
     outcome={**browser,**outcome}
     report=outcome.pop('exploration',None)
-    result={'status':outcome.get('status'),'project':project,'seed':seed,**{k:outcome[k] for k in ('reason','artifacts','backend_project','process_cleanup') if outcome.get(k)}}
+    result={'status':outcome.get('status'),'project':project,'seed':seed,**{k:outcome[k] for k in ('reason','artifacts','backend_project','process_cleanup','frontend_kind') if outcome.get(k)}}
     if report is None or outcome.get('status')=='blocked' or not report.get('pages'):
         return {**result,'status':'blocked','reason':outcome.get('reason') or (report or {}).get('fatal') or 'The application could not be opened; inspect the private logs'}
     problems,solved=_combined(earlier,report,earlier.get('source')==source)
@@ -504,10 +511,10 @@ def run(root,project,*,routes=None,seconds=60,seed=None,visible=False):
     protect_private_path(path.parent)
     complete=not report.get('fatal')
     orch.put(path,{'project':project,'explored_at':time.time(),'source':source if complete else None,'routes':routes,'seed':seed,
-                   'pages':report['pages'],'problems':problems,'steps':report['steps'],'without_backend':bool(report.get('apiFailures') or report.get('blockedWrites'))})
+                   'with_tests':with_tests,'pages':report['pages'],'problems':problems,'steps':report['steps'],'without_backend':bool(report.get('apiFailures') or report.get('blockedWrites'))})
     limits=[]
     if report.get('apiFailures'):limits.append(f"{report['apiFailures']} request(s) to its API failed because no backend runs with it here")
-    if report.get('blockedWrites'):limits.append(f"{report['blockedWrites']} change(s) were not sent: without a managed backend they could reach real data")
+    if report.get('blockedWrites'):limits.append(f"{report['blockedWrites']} change(s) were not sent: without a managed backend they could reach real data. If this check may change the data, set disposable_data to true in gaston-web-e2e.json")
     if report.get('limited'):limits.append('Time ended before every page was opened; use more seconds')
     if len(report['pages'])==1:limits.append('Only one page was found. If the rest needs signing in, provide visual_setup in gaston-web-e2e.json; give routes for pages nothing links to')
     if report.get('fatal'):limits.append('It ended early: '+report['fatal'])

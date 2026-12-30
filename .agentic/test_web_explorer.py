@@ -1,5 +1,6 @@
 """Using the application like a person finds planted mistakes, and only those."""
 import os
+import socket
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -181,6 +182,34 @@ class RealBrowserTests(Application):
         fixed = web_explorer.run(self.root, 'shop', seconds=15, seed=5)
         self.assertEqual((fixed['status'], len(fixed['solved_since_last_time'])), ('pass', 5), fixed)
         self.assertIn('textbox "Find"', web_explorer.map_text(self.root))
+
+    def test_an_application_starts_the_way_its_browser_tests_start_it(self):
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        (self.root/'shop/index.html').unlink()
+        self.write('shop/package.json', '{"name":"shop","dependencies":{"@playwright/test":"1"}}')
+        self.write('shop/playwright.config.ts', f'''import {{ defineConfig }} from '@playwright/test';
+export default defineConfig({{ testDir: 'e2e', webServer: {{ command: 'node server.cjs', url: 'http://127.0.0.1:{port}', reuseExistingServer: true }} }});''')
+        self.write('shop/e2e/a.spec.ts', '')
+        page = PAGE % ('Orders', 'Orders', '''<ul id="rows"></ul><script>fetch('/rows').then(r => r.json()).then(all => {
+            for (const row of all) {const b = document.createElement('button'); b.textContent = 'Open ' + row.name;
+              b.onclick = () => fetch('/changed', {method: 'POST'}).then(() => row.customer.name); rows.append(b);}});</script>''')
+        self.write('shop/server.cjs', f'''const page = {page!r}; let changes = 0;
+require('http').createServer((q, r) => {{ if (q.method === 'POST') require('fs').writeFileSync('changed.txt', String(++changes));
+  if (q.url === '/rows') {{ r.setHeader('content-type', 'application/json'); r.end('[{{"name":"Ana"}}]'); }}
+  else {{ r.setHeader('content-type', 'text/html'); r.end(page); }} }}).listen({port}, '127.0.0.1');''')
+        self.assertTrue(web_explorer.available(self.root, 'shop'))
+        found = web_explorer.run(self.root, 'shop', seconds=15, seed=2)
+        self.assertEqual(found['frontend_kind'], 'playwright_webServer', found)
+        self.assertIn('POST /changed after a double click', ' '.join(p['what'] for p in found['problems']))
+        self.assertIn('button "Open Ana"', web_explorer.map_text(self.root))
+        self.assertFalse((self.root/'shop/changed.txt').exists())
+        # The project says that this data may change, so what follows the change is seen too.
+        self.write('shop/gaston-web-e2e.json', '{"disposable_data": true}')
+        found = web_explorer.run(self.root, 'shop', seconds=15, seed=2)
+        self.assertTrue((self.root/'shop/changed.txt').exists())
+        self.assertIn("reading 'name'", ' '.join(p['what'] for p in found['problems']))
 
     def test_without_its_own_backend_nothing_is_changed(self):
         self.site('''<form onsubmit="event.preventDefault(); fetch('/orders', {method: 'POST'})"><button>Order</button></form>''', '')

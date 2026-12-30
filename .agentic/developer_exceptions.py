@@ -16,7 +16,7 @@ from project_layout import project_state
 RECORD='accepted-exceptions.json'
 LABELS={'web_e2e':'Browser tests','api_integration':'Checks against the running application','native_unit':'Automated tests',
         'native_integration':'Server integration tests','backend_verify':'Java tests','flutter_tests':'Flutter tests',
-        'flutter_analyze':'Flutter code analysis','mobile_e2e':'Tests on an Android device','web_verify':'Local web checks'}
+        'flutter_analyze':'Flutter code analysis','mobile_e2e':'Tests on an Android device','web_verify':'Linting, types, unit tests and build'}
 
 GONE='some tests no longer run'
 

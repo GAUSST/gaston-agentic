@@ -476,6 +476,7 @@ def design_context(root, project, decisions=None):
     """Persistent per-project working design decisions; never edit authoritative briefs."""
     root=Path(root).resolve()
     from project_layout import project_state
+    if not isinstance(project,str) or not project:raise ValueError('Name the project folder in project, or . for the whole workspace')
     rel=Path(project)
     # The direction comes before the code, so the folder of a new product may not exist yet.
     if rel.is_absolute() or '..' in rel.parts or not (root/rel).resolve().is_relative_to(root) or ((root/rel).exists() and not (root/rel).is_dir()):
@@ -569,7 +570,7 @@ def review_record(root, folder, review, revision):
         hashes = {}
         for relative in evidence:
             if not isinstance(relative, str) or Path(relative).is_absolute() or '..' in Path(relative).parts:
-                raise ValueError('UI evidence must be workspace-relative')
+                raise ValueError('Give UI evidence as a path relative to the workspace. Copy pictures taken elsewhere to '+__import__('project_layout').project_state_name()+'/local/visual-inspections/ first')
             path = _safe(root, relative)
             if not path.is_file() or path.stat().st_size == 0 or path.stat().st_size > 100*1024*1024:
                 raise ValueError('UI evidence is missing, empty, or too large: '+relative)

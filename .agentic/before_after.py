@@ -20,6 +20,7 @@ BEFORE='tests-before.json'
 EXPLAINED='test-changes.json'
 # Waiting longer than this before every piece of work costs more than it tells.
 BUDGET_SECONDS=180
+NOT_RECORDED='tests-not-recorded.json'
 SHOWN=20
 KINDS=('backend','native_unit','native_integration','web_verify')
 
@@ -172,7 +173,13 @@ def capture(root,folder,*,run=True,budget=BUDGET_SECONDS,notify=None):
             continue
         saved[key]={'recorded_at':time.time(),'outcomes':outcomes,'access':reached}
         orch.put(folder/BEFORE,saved)
+    if notes or (folder/NOT_RECORDED).is_file():orch.put(folder/NOT_RECORDED,{'reasons':notes})
     return notes
+
+
+def not_recorded(folder):
+    """What this work could not be compared with, for the developer."""
+    return sorted({text for related in _related(folder) for text in _read(related/NOT_RECORDED).get('reasons',[]) if isinstance(text,str)})[:10]
 
 
 def keep_outcomes(root,folder,result):

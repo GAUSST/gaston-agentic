@@ -1901,12 +1901,14 @@ def finalize_delegated_task(task_id,reviewed=False,review_notes='',deleted_paths
                 eng.save_state(prior,'superseded',lead_verified=True,superseded_by=task_id,
                                reason='Verified deletion task removed all files from this earlier task')
             superseded=supersedes_task_id
+    import before_after
     coverage=task_acceptance_report(task_id)
     known=sorted({name for row in coverage.get('acceptance',{}).get('test_comparison',{}).values() for name in row.get('already_failing',[])})
     return response('pass',task_id=task_id,task_stage='ready_for_human_release_review',**({'already_failing_before_this_work':known} if known else {}),
+                    **({'not_compared_with_before':missed} if (missed:=before_after.not_recorded(folder)) else {}),
                     verification_source=evidence_source,confirmed_deleted_paths=deleted_paths,
                     superseded_task=superseded,acceptance=coverage.get('acceptance',{}),
-                    **({'result_for_developer':told} if (told:=__import__('completion').for_developer(ROOT,folder)) else {}),
+                    **({'result_for_developer':told} if (told:=__import__('completion').for_developer(ROOT,folder,coverage.get('acceptance'))) else {}),
                     **({'design':design} if (design:=design_review.verdict(ROOT,folder)) else {}),
                     note=('The developer accepted this work without some of its checks. Name them when you report the result: '
                           +', '.join(x['label'] for x in coverage['acceptance']['accepted_without'].values())
@@ -2648,7 +2650,7 @@ def _orchestration_action(action, args):
 def _tests_before(folder):
     import before_after
     try:
-        with redirect_stdout(sys.stderr):return before_after.capture(ROOT,folder,run=False)
+        with redirect_stdout(sys.stderr):return before_after.capture(ROOT,folder,budget=60)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError):return []
 
 
@@ -2669,10 +2671,10 @@ def start_lead_implementation(args):
         orch.snapshot_native_lead_scope(ROOT,folder)
         __import__('completion').remember(ROOT,folder)
         eng.save_state(folder,'lead_implementing',verification_owner='reviewer');orch.bind(ROOT,plan,item,tid)
-    # Lead work starts at once, so only a run that already exists is used here.
+    # A failure that was already there must not look like this work's fault, nor hide it.
     unknown=_tests_before(folder)
     return response('ready',task_id=tid,plan_id=pid,**({'tests_before_not_recorded':unknown,
-        'tests_before_note':'Run these complete suites before editing if existing failures could be confused with yours; the result is remembered.'} if unknown else {}),next_step='Use native editors or lead_edit_files in the scoped project; then complete_lead_implementation captures actual changes and run independent verification')
+        'tests_before_note':'These suites could not be recorded before your work. If one fails later, check whether it failed before, and tell the developer that it was not compared.'} if unknown else {}),next_step='Use native editors or lead_edit_files in the scoped project; then complete_lead_implementation captures actual changes and run independent verification')
 
 
 def take_over_builder_task(args):
@@ -2789,6 +2791,8 @@ def _open_review_work(folder,documents,gaps,*,open_points=None,requirements=None
     """
     problems,detail=[],{}
     supplied=set(documents) if isinstance(documents,dict) else set()
+    # Without documents there is nothing to map: an answer about gaps is enough.
+    if documents is None and gaps is not None and not documentation_review._required(folder):documents={}
     try:doc=documentation_review.record(folder,documents,gaps)
     except (ValueError,OSError) as exc:
         problems.append('documentation: '+str(exc))

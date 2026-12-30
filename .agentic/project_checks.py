@@ -51,10 +51,11 @@ def commands(root,project):
     return found
 
 
-def judges_code(root,project):
+def judges_code(root,project,technologies=()):
     """Whether anything other than tests and a build looks at the code."""
-    return any(name not in SCRIPTS['build']+SCRIPTS['format']+('pint','go vet') for name in commands(root,project)) or any(
-        (Path(root)/project/n).is_file() for n in ('go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','analysis_options.yaml'))
+    return any(name not in SCRIPTS['build']+SCRIPTS['format']+('pint','go vet') for name in commands(root,project)) or bool(
+        # Their compilers check the types.
+        set(technologies)&{'Go','Rust','.NET','Java / JVM','Android','Swift / Apple','Flutter'})
 
 
 def applies(root,project):

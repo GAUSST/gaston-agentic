@@ -81,7 +81,7 @@ def run_local(root, project, *, execute, local_check=None, timeout=600):
         if not names:raise ValueError('This project has no unit test, lint, type or build script')
         if any(chosen.get(n,['npm'])[0]=='npm' for n in names):
             if not npm:raise ValueError('Require installed npm')
-            if workspace_checks.installed_package(root, folder, '') is None and _needs_packages(folder):
+            if workspace_checks.installed_package(root, folder, '') is None and (web or _needs_packages(folder)):
                 raise ValueError('Project dependencies are missing; prepare them explicitly')
         if local_check is not None:
             if not isinstance(local_check,str) or local_check not in names:
@@ -117,6 +117,7 @@ def _backend_for(root, folder):
             raise ValueError('Linked web E2E descriptor')
         cfg = json.loads(descriptor.read_text(encoding='utf-8'))
         rel = cfg.get('backend_project')
+        if rel is None and isinstance(cfg,dict) and cfg.get('frontend') is None:return None  # Other settings only.
         if not isinstance(rel,str) or Path(rel).is_absolute() or '..' in Path(rel).parts:
             raise ValueError('backend_project must be workspace-relative')
         candidate = (root/rel).resolve()
