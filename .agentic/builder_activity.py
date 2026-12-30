@@ -33,6 +33,21 @@ def _command(value) -> str | None:
     return 'running ' + text if text else None
 
 
+def edited_paths(folder: Path, *, since: float = 0) -> set[str]:
+    """Every file this task's logs show being edited with a provider's edit tool."""
+    found = set()
+    for log in Path(folder).glob('build*.log'):
+        try:
+            if log.is_symlink() or log.stat().st_mtime < since:
+                continue
+            reader = Activity(folder)
+            reader.read(log)
+        except OSError:
+            continue
+        found |= reader.changed
+    return found
+
+
 class Activity:
     """Follow the newest log of one task; each call reads only what was added."""
 
@@ -66,7 +81,10 @@ class Activity:
         if newest != self.log or newest.stat().st_size < self.position:
             self.log, self.position, self.latest = newest, 0, None
             self.changed.clear()
-        with newest.open('rb') as stream:
+        self.read(newest)
+
+    def read(self, log: Path):
+        with log.open('rb') as stream:
             stream.seek(self.position)
             for raw in stream:
                 if not raw.endswith(b'\n'):

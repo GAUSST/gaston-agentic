@@ -25,7 +25,9 @@ import uuid
 import native_conversations
 
 PROVIDERS = ('codex', 'claude')
-ROLES = ('builder', 'reviewer')
+# Each Builder that works at the same time as others has its own conversation.
+BUILDER_SLOTS = ('builder', 'builder-2', 'builder-3')
+ROLES = (*BUILDER_SLOTS, 'reviewer')
 # Covers helpers that are still shutting down, not ones that were left behind.
 PROVIDER_EXIT_GRACE_SECONDS = 5
 
@@ -655,15 +657,20 @@ class Store:
             self.save(data)
             return old
 
-    def enrolled_role(self, provider, session_id):
+    def enrolled_slot(self, provider, session_id):
+        """The saved conversation with this ID: a Builder's own one, or the Lead's."""
         if provider not in PROVIDERS or not valid_id(session_id): return None
         data = self.load()
         builder, reviewer = self._configured_roles()
-        for role, selected in (('builder',builder),('reviewer',reviewer)):
-            if selected == provider:
+        for role in ROLES:
+            if provider == (reviewer if role == 'reviewer' else builder):
                 entry = data['sessions'][provider][role]
                 if entry and entry['id']==session_id: return role
         return None
+
+    def enrolled_role(self, provider, session_id):
+        found = self.enrolled_slot(provider, session_id)
+        return 'builder' if found in BUILDER_SLOTS else found
 
     def selected(self):
         builder, reviewer = self._configured_roles()
@@ -757,7 +764,11 @@ class Store:
             yield
 
     def _live_children(self, roles=None):
-        """PIDs of running provider processes that Gaston recorded for these roles."""
+        """PIDs of running provider processes that Gaston recorded for these roles.
+
+        A Builder's worker counts too: it starts its provider a moment before
+        it can record it.
+        """
         known = []
         for provider in PROVIDERS:
             for role in roles or ROLES:
@@ -766,6 +777,8 @@ class Store:
                     child = (owner or {}).get('child')
                     if child and process_state(child) == 'live':
                         known.append(child['pid'])
+                    if owner and role in BUILDER_SLOTS and process_state(owner) == 'live':
+                        known.append(owner['pid'])
                 except (RuntimeError, OSError, ValueError):
                     continue
         return known

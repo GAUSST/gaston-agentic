@@ -62,9 +62,10 @@ def remember(root,kind,project,result,source):
     name=result.get('outcomes_file')
     if not name or not source:return
     path=_latest(root)
-    rows=_read(path)
-    rows[_key(kind,project)]={'outcomes_file':name,'source':source,'recorded_at':time.time(),'seconds':result.get('seconds'),'access':access(result)}
-    orch.put(path,rows)
+    with orch.mutation_guard(root):  # Two Builders can get here at the same moment.
+        rows=_read(path)
+        rows[_key(kind,project)]={'outcomes_file':name,'source':source,'recorded_at':time.time(),'seconds':result.get('seconds'),'access':access(result)}
+        orch.put(path,rows)
 
 
 def _related(folder):

@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 import eng
 import context_brief
+import parallel_builders
 import orchestration as orch
 import task_runtime
 
@@ -24,9 +25,10 @@ PROMPT_PATHS=200
 EMPTY_COMMAND=re.compile(r"""(?:-l?c|-command)\s+(?:''|"")\s*$""",re.I)
 
 
-def workspace_facts(root, project):
+def workspace_facts(root, project, folder=None):
     """Tell the Builder what it would otherwise mistake for a blocker."""
     facts=['Serena is optional. If its tools are missing or fail, search and read files with your other tools and go on.']
+    if folder is not None:facts.append(parallel_builders.prompt_facts(root,folder))
     repos=eng.workspace_git.repositories(root,project if isinstance(project,dict) else {})
     root=Path(root).resolve()
     if root not in repos and not (root/'.git').exists():
@@ -323,13 +325,13 @@ def process(task_id):
         if task.get('specifications'):
             task_prompt += ('\nTASK SPECIFICATIONS: Read each snapshot_path in TASK completely before implementation. '
                             'These task-local copies preserve the exact delegated documents; original_path is provenance.\n')
-    task_prompt+=workspace_facts(eng.ROOT,cfg.get('project'))
+    task_prompt+=workspace_facts(eng.ROOT,cfg.get('project'),rd)
     prompt_bytes=len(task_prompt.encode('utf8'))
     attempt=orch.read_record(rd/'worker.json').get('attempt') or 'local'
     orch.put(rd/f"handoff-{revision['number'] if revision else 0}-{attempt}.json",{'prompt_bytes':prompt_bytes,'mode':'delta' if revision else 'initial','created_at':time.time()})
     build_file=rd/(f"build-revision-{revision['number']}.json" if revision else 'build.json')
     # Scope helper and native edit guard to this exact active worker attempt.
-    keys={'GASTON_BUILDER_TASK_ID':task_id,'GASTON_BUILDER_ATTEMPT':attempt}
+    keys={'GASTON_BUILDER_TASK_ID':task_id,'GASTON_BUILDER_ATTEMPT':attempt,'GASTON_BUILDER_SLOT':parallel_builders.slot(rd)}
     old_env={key:os.environ.get(key) for key in keys};os.environ.update(keys)
     invoked=time.monotonic()
     try:built=eng.provider_structured(builder,task_prompt,eng.BUILD_SCHEMA,build_file,cfg,'build')
@@ -345,7 +347,12 @@ def process(task_id):
     try:after=eng.workspace_git.existing_changes(eng.ROOT,cfg.get('project'))
     except (OSError,ValueError) as exc:after=None;observation_error=str(exc)
     else:prior_files=eng.workspace_git.same_content_as_before(eng.ROOT,prior_files,after)
-    outcome=implementation_outcome(rd,built,prior_files,after,scope,
+    others={}
+    if isinstance(after,dict):
+        elsewhere=[p for p in set(prior_files)|set(after) if prior_files.get(p)!=after.get(p) and not (scope and orch.within(p,scope))]
+        others=parallel_builders.changes_by_others(eng.ROOT,rd,elsewhere,reported)
+    without=lambda files:{p:v for p,v in files.items() if p not in others} if isinstance(files,dict) else files
+    outcome=implementation_outcome(rd,built,without(prior_files),without(after),scope,
                     provider=builder,revision=revision.get('number',0) if revision else 0,
                     attempt=attempt,elapsed=time.monotonic()-invoked,
                     observation_error=observation_error,written=written)
@@ -380,7 +387,7 @@ def process(task_id):
                 # valid proof of compilation. The independent Lead must still
                 # execute real current tests before accepting the implementation.
                 built['compile_preflight_advisory']=blockers
-    observation=orch.scope_observation(eng.ROOT,rd,prior_files,after,scope,outside,written=written)
+    observation=orch.scope_observation(eng.ROOT,rd,prior_files,after,scope,outside,written=written,others=others)
     if observation['settled_outside_scope']:built['outside_scope_not_from_builder']=observation['settled_outside_scope']
     else:built.pop('outside_scope_not_from_builder',None)
     if observation['pending_paths']:
