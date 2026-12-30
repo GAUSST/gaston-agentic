@@ -40,7 +40,8 @@ def reconcile_tasks(root):
             continue
         # A dead Python wrapper does not imply its Codex/Claude child died.
         builder = state.get('builder') or store._configured_roles()[0]
-        if builder not in ('claude', 'codex') or store.active(builder, 'builder'):
+        from parallel_builders import slot
+        if builder not in ('claude', 'codex') or store.active(builder, slot(folder)):
             continue
         prior = orch.read_record(folder/'build.json')
         orch.put(folder/'build.json', {**prior, 'status': 'blocked', 'interrupted': True,

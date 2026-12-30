@@ -91,6 +91,12 @@ merely because another Gaston project uses it.
 - Builder: scoped implementation, self-review, focused development tests
   and revisions; substantial implementation is delegated by default.
 
+The Lead decides from the work how many Builders to use, up to three at once.
+Each one works in its own application, such as the API, the website and the mobile
+app. Gaston refuses to start a second Builder in the same application, or in one
+built from it, because they would break each other's builds and tests. That work
+waits its turn. Several Builders finish sooner but use your allowance faster.
+
 Use `dev models` to modify the selected role models and reasoning effort later.
 Both lists come from the tools you have installed: Codex choices from your Codex
 CLI, Claude choices from your Claude Code. To see newer models, update that tool.

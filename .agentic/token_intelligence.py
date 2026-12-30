@@ -165,7 +165,7 @@ def delta(before, after, *, new_session=False):
             'last_context_tokens':after['last_context_tokens'],'session_peak_context_tokens':after['peak_context_tokens'],'context_window':after['context_window']}
 
 
-def builder_rotation(root, provider, existing, task_id, *, current=None):
+def builder_rotation(root, provider, existing, task_id, *, current=None, slot='builder'):
     """Fresh execution context per independent task, same task for corrections.
 
     Missing ownership is legacy state, so rotate once on upgrade. A high
@@ -174,7 +174,8 @@ def builder_rotation(root, provider, existing, task_id, *, current=None):
     """
     if not existing:return 'new_session'
     from task_runtime import read_record
-    binding=read_record(project_state(root)/'local'/f'builder-context-{provider}.json')
+    from parallel_builders import context_file
+    binding=read_record(context_file(root,provider,slot))
     if binding.get('session_id')!=existing['id'] or binding.get('task_id')!=task_id:
         return 'new_task'
     if current is not None and (current.get('last_context_tokens') or 0)>=BUILDER_CONTEXT_ROTATE:
@@ -195,16 +196,16 @@ def builder_rotation(root, provider, existing, task_id, *, current=None):
     return 'same_task'
 
 
-def begin_builder(store, root, provider, existing, path, *, role):
+def begin_builder(store, root, provider, existing, path, *, role, slot='builder'):
     """Called inside the provider's role lock. Limit changes to live tasks."""
     path=Path(path); root=Path(root)
     try: relative=path.resolve().relative_to((project_state(root)/'runs').resolve())
     except ValueError: return existing, None, None
     if role!='builder' or len(relative.parts)!=2 or not path.name.startswith('build'):return existing,None,None
     before=snapshot(provider,existing['id']) if existing else None
-    decision=builder_rotation(root,provider,existing,relative.parts[0],current=before)
+    decision=builder_rotation(root,provider,existing,relative.parts[0],current=before,slot=slot)
     if existing and decision!='same_task':
-        store.rotate(provider,'builder'); existing=None;before=None
+        store.rotate(provider,slot); existing=None;before=None
     return existing,before,decision
 
 
@@ -220,7 +221,7 @@ def attempt_log(path):
     return log
 
 
-def finish_builder(root, provider, sid, path, before, decision, *, returncode=None, requested_options=None):
+def finish_builder(root, provider, sid, path, before, decision, *, returncode=None, requested_options=None, slot='builder'):
     if decision is None:return
     import orchestration
     after=snapshot(provider,sid) if sid else None
@@ -231,7 +232,8 @@ def finish_builder(root, provider, sid, path, before, decision, *, returncode=No
     orchestration.put(Path(path).with_suffix('.usage.json'),{'provider':provider,'session_id':sid,'rotation':decision,'returncode':returncode,'recorded_at':time.time(),'usage':measured,'source':'native_counter_delta' if measured else 'unavailable',
         'requested_options':requested_options,'observed_turn_options':effective})
     if not sid:return
-    orchestration.put(project_state(root)/'local'/f'builder-context-{provider}.json',{'session_id':sid,'task_id':Path(path).parent.name,'last_context_tokens':after.get('last_context_tokens') if after else None,'recorded_at':time.time()})
+    from parallel_builders import context_file
+    orchestration.put(context_file(root,provider,slot),{'session_id':sid,'task_id':Path(path).parent.name,'last_context_tokens':after.get('last_context_tokens') if after else None,'recorded_at':time.time()})
 
 
 def lead_context(root, provider, sid):
