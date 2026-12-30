@@ -1,5 +1,35 @@
 # Publishing and updating Gaston
 
+## v3.1.0
+
+Work is accepted only when nothing is left open, Gaston uses your finished web app like a person before it says done, and up to three Builders can work at once. Your commands, saved models and reasoning levels stay the same.
+
+### After you update
+
+- **Close any open Gaston conversation and start `dev` again** to use the new version. You do not need a new `dev init`.
+- **Expect tasks to take longer.** More is checked before the Lead says that work is done, and several Builders at once use your allowance faster.
+- **Tasks that were already running** keep the acceptance rules they started with.
+- **If your web app has an API,** let its Playwright configuration start both with test data. Then Gaston can also try saving, changing and deleting. See [the guide](GUIDE.md).
+
+If you update from v2.7.0 or older, also read the steps under [v2.8.0](#v280). On Ubuntu 24.04 and later, read [v2.9.1](#v291) too.
+
+### Everything that changed
+
+- Nothing stays open without a decision. What the Builder reports as a risk, unfinished code, skipped tests, switched-off checks, comments that excuse a shortcut and "known limits" sections must be finished first. The Lead names to you what truly has to stay open, with the reason.
+- Each requirement needs proof: a test that passed and shows the change. The Lead tells you which ones it could only inspect.
+- Each correction leaves a lasting check behind, such as a test or a lint rule, so that the same mistake cannot return.
+- The linting, type, unit test and build checks of every changed project must pass at the end. Until now, those of a web app could be missing without anyone saying so. Problems from before the work are reported, not blamed on it.
+- Loosened rules, tests that check less than before, and new projects without lint or type rules are open points.
+- Gaston uses a changed web app the way people do: it opens pages, clicks, types unusual values, goes back and reloads. Each problem comes with its steps and a picture, and the next run repeats those steps first. It finds problems; it does not prove that there are none.
+- This works for Vite and static sites, and for any site that its Playwright configuration starts with `webServer`. Changes are only sent when Gaston manages the backend or `gaston-web-e2e.json` contains `"disposable_data": true`, so your data stays untouched. An app that could never save anything during the check is an open point.
+- The pages and controls found this way become a map for the Builder, so that it knows which part of the app you mean.
+- The result names checks that ran only in part or not at all, what could not be compared with the state before the work, and code that only the Lead reviewed. It links pictures of the finished screens.
+- The Lead can give work to up to three Builders at once, each in its own application, such as the API, the website and the mobile app. Work in the same application, or in one built from it, waits its turn.
+- Gaston no longer writes a `SUMMARY.md` for each task. The old ones and old browser recordings in its private folder are removed at the next `dev`. Your own documents are never touched.
+- A `gaston-native-tests.json` that cannot be read is named with the reason and the expected format, instead of being ignored.
+- A command that stopped before any test ran is no longer described as failing tests.
+- When a web app does not start for an inspection, the answer quotes the error.
+
 ## v3.0.0
 
 Gaston now aims for premium design on every project, with motion that means something, terminal questions are arrow-key menus, and projects that start empty get their test tools. Your commands, saved models and reasoning levels stay the same.
