@@ -877,7 +877,7 @@ def lead_runtime_brief() -> str:
         evolution_guidance='Stage, review, validate and queue reproducible toolkit fixes for idle startup. '
     return ('Gaston Lead runtime capabilities: use native Codex/Claude tools (including Bash, editors, planning, plugins and subagents) under native permissions. Gaston adds coordination, evidence and continuity, not a replacement for native tools. '
             'Lead owns architecture, investigations, independent testing and acceptance; delegate substantial project implementation to Builder by default, even without Serena; use native edits for small Lead-owned changes, test setup and justified takeover after actual delegation failure or review findings. Use git_inspect and workspace_overview when useful. Preserve unrelated work; coordinate actual overlapping work and active verification; do not bypass provider permissions. '
-            'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While Builder runs, do independent work, then register one wait_for_builder subscription; if it is already active, use its original notification. Do not repeatedly wait or poll. Use native diagnostics for actual tool failures. '
+            'Use plan_work when helpful, or delegate one coherent scoped task directly with goals, criteria and relevant preflight. Use actual findings to decide correction, continuation or takeover, not a fixed retry count. While a Builder runs, start every other item listed in builders_can_start_together that you are ready to brief, do independent work, then register one wait_for_builder subscription (task_ids for several Builders); if it is already active, use its original notification. Do not repeatedly wait or poll. Use native diagnostics for actual tool failures. '
             'For scoped Lead implementation, start_lead_implementation before editing; complete_lead_implementation captures real native changes. lead_edit_files is optional. Review actual diffs and tests, record evidence and material findings; reuse unchanged evidence. Task-linked checks and final acceptance still require real current results. Never infer a test pass, compliance or deployment readiness. '
             'Run relevant real project tests, including service/API/DB and client effects where justified; run_native_project_tests can link fresh results from existing local test commands. When acceptance is held back, follow its next_steps: restore or explain tests that stopped running, and let only the developer accept work without a check. Use scoped Docker via allow_docker=true for cached local fixtures without additional approval; no Internet access implied. Normal development may retrieve public documentation and project dependencies over the Internet without separate Gaston approval. Isolated acceptance checks remain offline unless explicitly authorized online. Obtain explicit developer approval before production operations, destructive changes, commits, publication, privileged system installs or transmitting private project data. '
             'Reason deeply about system architecture, boundaries, domain/data contracts, reliability, concurrency, security, maintainability and consequential tradeoffs. Avoid unjustified abstractions and arbitrary complexity. '
@@ -1279,9 +1279,10 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
     write_json(schema_file, schema)
     session_role = 'build' if role in ('build','plan') else 'reviewer'
     session_role = 'builder' if session_role == 'build' else session_role
-    with SESSIONS.locked('codex',session_role):
-        existing = SESSIONS.get('codex',session_role)
-        existing,before,rotation=ti.begin_builder(SESSIONS,ROOT,'codex',existing,path,role=session_role)
+    slot = builder_slot() if session_role == 'builder' else session_role
+    with SESSIONS.locked('codex',slot):
+        existing = SESSIONS.get('codex',slot)
+        existing,before,rotation=ti.begin_builder(SESSIONS,ROOT,'codex',existing,path,role=session_role,slot=slot)
         permissions = (codex_lead_permission_args(interactive=False) if session_role == 'reviewer'
                        else codex_builder_permission_args(sandbox, interactive=False))
         effort_args=codex_effort_args('codex',session_role)
@@ -1348,14 +1349,14 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
                 except OSError:pass
             mismatch=bool(existing and observed and observed!=existing['id'])
             if not existing and observed:
-                SESSIONS.bind('codex', observed, status='initializing',role=session_role)
+                SESSIONS.bind('codex', observed, status='initializing',role=slot)
             if rotation is not None and not mismatch:
-                try:ti.finish_builder(ROOT,'codex',observed or (existing or {}).get('id'),path,before,rotation,returncode=result.returncode if result is not None else None,requested_options=requested_options)
+                try:ti.finish_builder(ROOT,'codex',observed or (existing or {}).get('id'),path,before,rotation,returncode=result.returncode if result is not None else None,requested_options=requested_options,slot=slot)
                 except (OSError,ValueError,TypeError,KeyError) as exc:print('Token telemetry unavailable: '+type(exc).__name__,flush=True)
         if mismatch:
             fail('Codex resumed a DIFFERENT session. Refusing to rebind; inspect CLI version and logs.')
         if result.returncode:
-            if SESSIONS.get('codex',session_role): SESSIONS.mark('codex', 'attention',role=session_role)
+            if SESSIONS.get('codex',slot): SESSIONS.mark('codex', 'attention',role=slot)
             if role=='build' and result.returncode==124 and result.stderr=='Timed out':
                 if log.name.startswith('report-'):
                     fail(f'The Builder finished its turn but did not report in {CODEX_REPORT_TIMEOUT_SECONDS}s; its edits and session are preserved. Resume the same task. Inspect {log}')
@@ -1363,21 +1364,28 @@ def codex_structured(prompt: str, schema: dict, path: Path, model: str,
             quota = codex_usage_limit_in_output(result.stdout)
             if quota is not None:
                 fail(codex_usage_limit_failure(quota, session_role=session_role,
-                     session_preserved=bool(SESSIONS.get('codex',session_role)), path=path, log=log))
+                     session_preserved=bool(SESSIONS.get('codex',slot)), path=path, log=log))
             fail(f'Codex {role} failed. Session was not silently replaced; inspect {log}')
-        if not SESSIONS.get('codex',session_role):
+        if not SESSIONS.get('codex',slot):
             fail('Codex produced no thread.started ID; cannot guarantee persistent reuse. Inspect CLI JSON log, then bind explicitly.')
         if not output_target.exists():
-            SESSIONS.mark('codex', 'attention',role=session_role)
+            SESSIONS.mark('codex', 'attention',role=slot)
             fail(f'Codex {role} returned no structured output; session preserved')
         try:
             data = load_json(output_target)
         except SystemExit:
-            SESSIONS.mark('codex','attention',role=session_role)
+            SESSIONS.mark('codex','attention',role=slot)
             raise
         os.replace(output_target,path)
-        SESSIONS.mark('codex', 'ready',role=session_role)
+        SESSIONS.mark('codex', 'ready',role=slot)
         return data
+
+
+def builder_slot() -> str:
+    """The conversation that Gaston chose for this Builder; the only one unless several work."""
+    from session_store import BUILDER_SLOTS
+    value = os.environ.get('GASTON_BUILDER_SLOT')
+    return value if value in BUILDER_SLOTS else BUILDER_SLOTS[0]
 
 
 def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
@@ -1390,14 +1398,15 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
             return claude_structured(prompt, schema, path, config.get('models',{}).get('claude_reviewer',''), role=role)
         # Dedicated Claude builder session, used only when Claude is explicitly
         # selected as builder (not the registered read-only reviewer).
-        with SESSIONS.locked('claude','builder'):
-            existing = recover_claude_session('builder')
-            existing,before,rotation=ti.begin_builder(SESSIONS,ROOT,'claude',existing,path,role='builder')
+        slot = builder_slot()
+        with SESSIONS.locked('claude',slot):
+            existing = recover_claude_session(slot)
+            existing,before,rotation=ti.begin_builder(SESSIONS,ROOT,'claude',existing,path,role='builder',slot=slot)
             if existing:
                 session_args = ['--resume', existing['id']]
             else:
                 session_id = str(uuid.uuid4())
-                SESSIONS.bind('claude', session_id, status='initializing',role='builder')
+                SESSIONS.bind('claude', session_id, status='initializing',role=slot)
                 session_args = ['--session-id', session_id]
             model = config.get('models', {}).get('claude_builder', '')
             cmd = ['claude', '-p', *session_args,
@@ -1418,10 +1427,10 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                                      **({'timeout':BUILDER_PROVIDER_TIMEOUT_SECONDS} if role=='build' else {}))
             finally:
                 if rotation is not None:
-                    try:ti.finish_builder(ROOT,'claude',SESSIONS.get('claude','builder')['id'],path,before,rotation,returncode=result.returncode if result is not None else None)
+                    try:ti.finish_builder(ROOT,'claude',SESSIONS.get('claude',slot)['id'],path,before,rotation,returncode=result.returncode if result is not None else None,slot=slot)
                     except (OSError,ValueError,TypeError,KeyError) as exc:print('Token telemetry unavailable: '+type(exc).__name__,flush=True)
             if result.returncode:
-                SESSIONS.mark('claude', 'attention',role='builder')
+                SESSIONS.mark('claude', 'attention',role=slot)
                 if role=='build' and result.returncode==124 and result.stderr=='Timed out':
                     fail(f'Builder execution deadline reached ({BUILDER_PROVIDER_TIMEOUT_SECONDS}s); partial work and session preserved. Resume the same task if needed. Inspect {log}')
                 fail(f'Claude build failed; session preserved. Inspect {path.with_suffix(".log")}')
@@ -1432,10 +1441,10 @@ def provider_structured(provider: str, prompt: str, schema: dict, path: Path,
                 if isinstance(data, str): data = json.loads(data)
                 if not isinstance(data, dict): raise ValueError('Not a JSON object')
             except (KeyError, ValueError, json.JSONDecodeError) as exc:
-                SESSIONS.mark('claude', 'attention',role='builder')
+                SESSIONS.mark('claude', 'attention',role=slot)
                 fail(f'Claude build did not produce structured output: {exc}')
             write_json(path, data)
-            SESSIONS.mark('claude', 'ready',role='builder')
+            SESSIONS.mark('claude', 'ready',role=slot)
             return data
     fail(f'Unsupported provider {provider}')
 
@@ -2406,8 +2415,9 @@ def show_incomplete_session_diagnostics(reason):
                         print('  Blocker:',blocker)
     except (OSError,ValueError):
         print('  Setup status is unreadable; preserved.')
+    from session_store import ROLES
     for provider in ('codex','claude'):
-        for role in ('builder','reviewer'):
+        for role in ROLES:
             if (SESSIONS.locks/f'{provider}-{role}').exists() or SESSIONS.marker(provider,role).exists():
                 print(f'  Ownership record: {provider}/{role} (preserved; not reconciled)')
     show_native_process_diagnostics()
@@ -2426,13 +2436,16 @@ def show_sessions():
     print('')
     hooks_ok = native_hooks_installed(ROOT)
     print('Sessions')
-    for role in ('builder','reviewer'):
-        provider = prefs.get(role, 'codex' if role=='builder' else 'claude')
+    from session_store import ROLES
+    for role in ROLES:
+        provider = prefs.get('reviewer', 'claude') if role=='reviewer' else prefs.get('builder', 'codex')
         if provider not in ('codex','claude'):
             continue
         entry = SESSIONS.get(provider,role)
-        label = f'  {("Lead" if role=="reviewer" else "Builder"):<9} {provider.capitalize():<7}'
+        label = f'  {("Lead" if role=="reviewer" else role.capitalize().replace("-"," ")):<9} {provider.capitalize():<7}'
         if not entry:
+            if role not in ('builder','reviewer'):
+                continue  # Exists only once several Builders have worked together.
             print(label+' Not created — open dev' if role=='reviewer' else label+' Not created — created on first delegation')
             continue
         locked = (SESSIONS.locks/f'{provider}-{role}').exists()
@@ -2948,8 +2961,9 @@ def hooks_command(operation: str, *, yes=False, agent: str | None = None):
         return
     if operation == 'status':
         print('Native hooks:', 'installed' if native_hooks_installed(ROOT) else 'MISSING')
+        from session_store import ROLES
         for name in ('codex','claude'):
-            for role in ('builder','reviewer'):
+            for role in ROLES:
                 entry=SESSIONS.get(name,role)
                 if entry:
                     print(f'  {name}/{role}:',entry['id'], '| native active' if session_active(name,role) else '| idle')

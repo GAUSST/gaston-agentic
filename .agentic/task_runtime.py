@@ -200,6 +200,32 @@ def wait_worker(folder: Path, *, timeout_seconds: int=BUILDER_WAIT_SECONDS, canc
         if fd is not None:os.close(fd)
 
 
+class _EitherEvent:
+    """Set when the caller cancels, or when another watched Builder finished first."""
+    def __init__(self, *events):self.events=[event for event in events if event is not None]
+    def is_set(self):return any(event.is_set() for event in self.events)
+
+
+def wait_first(folders, *, cancel_event=None, progress=None):
+    """Wait until one of several Builders finishes. Returns its folder, or None if cancelled."""
+    from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
+    from threading import Event, Lock
+    others=Event();lock=Lock();doing={}
+    def report(folder):
+        def update(elapsed, stage):
+            with lock:
+                doing[folder.name]=stage
+                if folder==folders[0]:progress(elapsed,'; '.join(f'{name}: {text}' for name,text in doing.items()))
+        return update
+    with ThreadPoolExecutor(max_workers=len(folders)) as pool:
+        jobs={pool.submit(wait_worker,folder,cancel_event=_EitherEvent(cancel_event,others),
+                          progress=report(folder) if progress else None):folder for folder in folders}
+        try:done,_=wait(jobs,return_when=FIRST_COMPLETED)
+        finally:others.set()
+        finished=[job for job in jobs if job in done and job.result().get('status')!='cancelled']
+    return jobs[finished[0]] if finished else None
+
+
 def _legacy_cli_usage(folder: Path) -> dict:
     """Legacy logs only: CLI usage can be a resumed thread lifetime counter."""
     counts={'input_tokens':0,'cached_input_tokens':0,'output_tokens':0}

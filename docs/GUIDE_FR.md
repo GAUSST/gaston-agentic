@@ -60,7 +60,7 @@ Le Builder travaille sur une tâche délimitée pendant que le Lead reste dispon
 
 1. **Comprendre** — Analyser les besoins et l’architecture existante.
 2. **Planifier** — Définir le périmètre et les critères d’acceptation.
-3. **Déléguer** — Confier une tâche délimitée au Builder.
+3. **Déléguer** — Confier une tâche délimitée au Builder. Jusqu’à trois Builders peuvent travailler en même temps, chacun dans une application différente.
 4. **Développer** — Implémenter les changements et corrections.
 5. **Examiner** — Contrôler le code et la documentation.
 6. **Valider** — Exécuter les tests pertinents.

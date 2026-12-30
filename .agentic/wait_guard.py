@@ -61,9 +61,16 @@ def finish(folder, lease, attempt, outcome, *, cancelled=False):
         phase = 'settled'
     else:
         phase = 'pending'
+    if outcome.get('status') == 'other_builder_finished':
+        row['nudged'] = False  # The Lead made progress; remind it of this one again.
     row.update(phase=phase, result=outcome.get('status'), finished_at=time.time())
     row.pop('waiter', None)
     atomic_json(folder / RECORD, row)
+
+
+def collected(folder, lease):
+    """Whether the Lead already has the outcome of this attempt."""
+    return _current(folder, lease).get('phase') == 'settled'
 
 
 def pending(root, lease):
@@ -92,14 +99,17 @@ def pending(root, lease):
 
 def stop_reason(root, lease):
     """One native follow-up per attempt; never create an infinite Stop loop."""
-    for folder, row in pending(root, lease):
-        if row.get('nudged'):
-            continue
-        row['nudged'] = True
-        atomic_json(folder / RECORD, row)
-        return (f'Gaston: task {folder.name} has an uncollected Builder outcome. '
+    waiting = pending(root, lease)
+    if any(not row.get('nudged') for _, row in waiting):
+        for folder, row in waiting:
+            row['nudged'] = True
+            atomic_json(folder / RECORD, row)
+        names = [folder.name for folder, _ in waiting]
+        what = f'task {names[0]} has' if len(names) == 1 else f'tasks {", ".join(names)} have'
+        call = f'task_id="{names[0]}"' if len(names) == 1 else 'task_ids=[' + ', '.join(f'"{name}"' for name in names) + ']'
+        return (f'Gaston: {what} an uncollected Builder outcome. '
                 'Complete any ready independent Lead work, then call '
-                f'mcp__gaston_verify__wait_for_builder(task_id="{folder.name}") directly. '
+                f'mcp__gaston_verify__wait_for_builder({call}) directly. '
                 'Do not substitute Bash, sleep, process polling, a background shell or a progress-only final response. '
                 'If the tool is unavailable or fails, report its exact error; do not pretend to be waiting.')
     return None
